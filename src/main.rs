@@ -39903,6 +39903,10 @@ impl Storm {
                 .child(
                     div()
                         .id("pr-doc-brief")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
                         .px_1p5()
                         .py(px(1.))
                         .rounded_md()
@@ -39914,6 +39918,15 @@ impl Storm {
                             d.cursor_pointer()
                                 .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TOUR_MARK)))
                         })
+                        // the same book the brief's own tab carries, so the
+                        // button and the thing it opens read as one
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .font_family(ICON_FONT)
+                                .text_size(px(10.))
+                                .child(IC_BRIEF),
+                        )
                         .child(match building {
                             true => "Writing it…",
                             false => "Brief",
