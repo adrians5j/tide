@@ -42063,10 +42063,14 @@ impl Render for Workspace {
             // of their own: fourteen in flight was a list taller than the window
             let cols = self.switcher_grid(&filtered, cx);
             let has_free = filtered.iter().any(|&i| self.ws_is_free(i, cx));
-            let busy_cols = cols.len() - usize::from(has_free);
+            let busy_cols = cols.len().saturating_sub(usize::from(has_free));
+            // never narrower than one column: a filter that matches nothing has
+            // no columns at all, and the panel drew as a blue thread down the
+            // middle of the window
             let w = (busy_cols as f32 * SWITCH_COL_W
                 + if has_free { SWITCH_FREE_W + 17.0 } else { 0.0 }
                 + 16.0)
+                .max(SWITCH_COL_W)
                 .min(f32::from(win.width) - 48.0);
             // The panel is anchored (fixed top, so the input never moves under the
             // cursor while typing) and sizes itself to its content up to a cap —
@@ -42241,7 +42245,7 @@ impl Render for Workspace {
                                                     )
                                             })
                                             .child(div().flex_shrink_0().text_color(rgb(MUTED)).child("⎇"))
-                                            .child(branch_name_el(&branch).flex_shrink_0())
+                                            .child(branch_name_el(&branch))
                                             .child(div().flex_grow(1.0).min_w(px(0.)))
                                             // and the pull request at the other end,
                                             // coloured by its checks. The state pill
@@ -42341,15 +42345,33 @@ impl Render for Workspace {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .flex_shrink_0()
-                    .w(px(if is_free_col { SWITCH_FREE_W } else { SWITCH_COL_W } - 16.0))
-                    .px_1();
+                    .px_1()
+                    .when(is_free_col, |d| d.flex_shrink_0().w(px(SWITCH_FREE_W - 16.0)))
+                    // busy columns share what the panel has, so a panel the
+                    // window has capped gives three narrower columns rather
+                    // than three that run off the end of it
+                    .when(!is_free_col, |d| d.flex_1().min_w(px(0.)));
                 for pos in col {
                     if let Some(row) = rows.get_mut(*pos).and_then(Option::take) {
                         column = column.child(row);
                     }
                 }
                 grid = grid.child(column);
+            }
+            // and say so, rather than leaving an empty box to puzzle over
+            if filtered.is_empty() {
+                grid = grid.child(
+                    div()
+                        .flex_1()
+                        .px_3()
+                        .py_2()
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTED))
+                        .child(match self.switcher_query.text.trim() {
+                            "" => "No workspaces open".to_string(),
+                            q => format!("No workspace matches \"{q}\""),
+                        }),
+                );
             }
             // tally across every project (not just the filtered rows) so the
             // header answers "what's the state of my fleet" at a glance
@@ -42474,9 +42496,14 @@ const SWITCH_COL_ROWS: usize = 7;
 /// Busy columns at most, so the panel can't grow wider than a laptop screen.
 /// Past this the columns get taller and the list scrolls, as it used to.
 const SWITCH_MAX_COLS: usize = 3;
-/// How wide one column of busy workspaces is, and the narrower free column.
-/// A free row has no branch chips and no pull request number on it.
-const SWITCH_COL_W: f32 = 430.0;
+/// How wide a column of busy workspaces wants to be, and the narrower free
+/// column. A free row has no branch chips and no pull request number on it.
+///
+/// The busy ones are what the panel asks for, not what it gets: the panel is
+/// capped at the window, and the columns share whatever is left, so three
+/// columns on a small screen are three narrow ones rather than three that
+/// hang off the edge.
+const SWITCH_COL_W: f32 = 500.0;
 const SWITCH_FREE_W: f32 = 250.0;
 
 /// How the switcher lays its rows out: the busy ones down one column at a
@@ -48905,7 +48932,11 @@ mod switcher_grid_tests {
         assert_eq!(two[2], vec![14], "the free one, on its own");
         // and with nothing busy the free column is the only one
         assert_eq!(switcher_columns(&flags(0, 2)), vec![vec![0, 1]]);
+        // nothing matching has no columns at all, which the panel has to
+        // survive: it drew itself 16px wide the first time round
         assert!(switcher_columns(&flags(0, 0)).is_empty());
+        assert_eq!(switcher_move(&[], 0, 0, 1), 0);
+        assert_eq!(switcher_move(&[], 3, 1, 0), 3);
         // past the cap the columns get taller rather than wider
         let many = switcher_columns(&flags(40, 0));
         assert_eq!(many.len(), SWITCH_MAX_COLS);
