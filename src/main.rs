@@ -41008,6 +41008,7 @@ impl Workspace {
 
     /// Project indices matching the type-to-filter query (name or branch).
     fn switcher_matches(&self, cx: &App) -> Vec<usize> {
+        // (the ordering this returns is what switcher_columns lays out)
         let q = self.switcher_query.text.to_lowercase();
         let mut out: Vec<usize> = (0..self.projects.len())
             .filter(|&i| {
@@ -41029,6 +41030,12 @@ impl Workspace {
         // free ones last, order otherwise untouched (a stable sort)
         out.sort_by_key(|&i| self.ws_is_free(i, cx));
         out
+    }
+
+    /// The columns the switcher draws, as positions into `filtered`.
+    fn switcher_grid(&self, filtered: &[usize], cx: &App) -> Vec<Vec<usize>> {
+        let free: Vec<bool> = filtered.iter().map(|&i| self.ws_is_free(i, cx)).collect();
+        switcher_columns(&free)
     }
 
     /// True when nobody is on this workspace: it's a slot to claim, not work in
@@ -41061,23 +41068,26 @@ impl Workspace {
                     self.switch_to(pi, cx);
                 }
             }
-            // ↑↓ walk every row, paused or not — ⌘E is where you go to pick one
+            // The arrows walk the grid the list is actually drawn in: up and
+            // down inside a column, left and right between them. Every row is
+            // walked, paused or not — ⌘E is where you go to pick one
             // deliberately; only ⌥Tab's rotation skips paused workspaces.
-            // ←→ belong to the text field (caret motion)
-            "down" => {
-                let n = filtered.len();
-                if n > 0 {
-                    self.switcher_sel = (self.switcher_sel + 1) % n; // wrap to first
-                }
-                self.switcher_scroll.scroll_to_item(self.switcher_sel);
-                cx.notify();
-            }
-            "up" => {
-                let n = filtered.len();
-                if n > 0 {
-                    self.switcher_sel = (self.switcher_sel + n - 1) % n; // wrap to last
-                }
-                self.switcher_scroll.scroll_to_item(self.switcher_sel);
+            //
+            // Plain ←→ used to be caret motion in the filter box. A filter is a
+            // few characters you retype rather than edit, and the columns need
+            // the keys more; ⌥← and ⇧← still reach the field for word motion
+            // and selection.
+            "down" | "up" | "left" | "right"
+                if !(ev.keystroke.modifiers.alt || ev.keystroke.modifiers.shift) =>
+            {
+                let (dx, dy) = match key {
+                    "down" => (0, 1),
+                    "up" => (0, -1),
+                    "left" => (-1, 0),
+                    _ => (1, 0),
+                };
+                let cols = self.switcher_grid(&filtered, cx);
+                self.switcher_sel = switcher_move(&cols, self.switcher_sel, dx, dy);
                 cx.notify();
             }
             _ => {
@@ -42067,8 +42077,16 @@ impl Render for Workspace {
                 window.focus(&self.switcher_focus, cx);
             }
             let win = window.viewport_size();
-            let w = 520.0_f32;
             let filtered = self.switcher_matches(cx);
+            // busy workspaces down one column at a time, free ones in a column
+            // of their own: fourteen in flight was a list taller than the window
+            let cols = self.switcher_grid(&filtered, cx);
+            let has_free = filtered.iter().any(|&i| self.ws_is_free(i, cx));
+            let busy_cols = cols.len() - usize::from(has_free);
+            let w = (busy_cols as f32 * SWITCH_COL_W
+                + if has_free { SWITCH_FREE_W + 17.0 } else { 0.0 }
+                + 16.0)
+                .min(f32::from(win.width) - 48.0);
             // The panel is anchored (fixed top, so the input never moves under the
             // cursor while typing) and sizes itself to its content up to a cap —
             // no row-height estimate to get wrong, and the list only scrolls when
@@ -42076,9 +42094,8 @@ impl Render for Workspace {
             let left = ((f32::from(win.width) - w) / 2.0).max(0.);
             let top = (f32::from(win.height) * 0.12).max(56.0);
             let max_h = (f32::from(win.height) - top - 56.0).max(200.0);
-            // vertical list, one full-width row per matching project
-            let mut grid = div().flex().flex_col().gap_1().px_2().pb_2();
-            let mut free_seen = false;
+            // one element per matching project, dealt into the columns below
+            let mut rows: Vec<AnyElement> = Vec::new();
             for (pos, &i) in filtered.iter().enumerate() {
                 let paused = self.projects[i].read(cx).ws_paused;
                 let client = self.projects[i].read(cx).ws_client.clone();
@@ -42102,16 +42119,8 @@ impl Render for Workspace {
                 let multi = self.projects.len() > 1;
                 let idx = i;
                 let free = agent.as_ref().is_some_and(|(s, _)| s.is_idle());
-                // free workspaces sit together at the end; a rule marks where
-                // "what's in flight" stops and "what's available" starts
-                if free && !free_seen {
-                    free_seen = true;
-                    if pos > 0 {
-                        grid = grid.child(div().h(px(1.)).my_1().mx_2().bg(rgb(SEPARATOR)));
-                    }
-                }
                 let label_drag = name.clone();
-                grid = grid.child(
+                rows.push(
                     div()
                         .id(("ws-switch", i))
                         .relative()
@@ -42334,8 +42343,32 @@ impl Render for Workspace {
                             this.switcher_open = false;
                             this.switcher_quick = false;
                             this.switch_to(idx, cx);
-                        })),
+                        }))
+                        .into_any_element(),
                 );
+            }
+            // the rows dealt out, with a rule standing between what is in
+            // flight and what is free to claim
+            let mut rows: Vec<Option<AnyElement>> = rows.into_iter().map(Some).collect();
+            let mut grid = div().flex().flex_row().items_start().gap_0().px_2().pb_2();
+            for (c, col) in cols.iter().enumerate() {
+                let is_free_col = has_free && c + 1 == cols.len();
+                if is_free_col && c > 0 {
+                    grid = grid.child(div().w(px(1.)).self_stretch().my_1().mx_2().bg(rgb(SEPARATOR)));
+                }
+                let mut column = div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .w(px(if is_free_col { SWITCH_FREE_W } else { SWITCH_COL_W } - 16.0))
+                    .px_1();
+                for pos in col {
+                    if let Some(row) = rows.get_mut(*pos).and_then(Option::take) {
+                        column = column.child(row);
+                    }
+                }
+                grid = grid.child(column);
             }
             // tally across every project (not just the filtered rows) so the
             // header answers "what's the state of my fleet" at a glance
@@ -42413,7 +42446,7 @@ impl Render for Workspace {
                     div()
                         .text_size(px(10.))
                         .text_color(rgb(if empty { MUTED } else { LINE_NUMBER }))
-                        .child("type to filter  ·  ↑↓ move  ·  ↩ open  ·  1-9 jump"),
+                        .child("type to filter  ·  ↑↓←→ move  ·  ↩ open  ·  1-9 jump"),
                 );
             let panel = div()
                 .absolute()
@@ -42449,6 +42482,64 @@ impl Render for Workspace {
 
         root
     }
+}
+
+/// Rows in one column of the switcher before another column is started.
+///
+/// Fixed rather than measured. Seven rows is about 500px, which fits any window
+/// TIDE opens in, and a count that doesn't move means the list a workspace is
+/// in doesn't change shape as the window is resized.
+const SWITCH_COL_ROWS: usize = 7;
+/// Busy columns at most, so the panel can't grow wider than a laptop screen.
+/// Past this the columns get taller and the list scrolls, as it used to.
+const SWITCH_MAX_COLS: usize = 3;
+/// How wide one column of busy workspaces is, and the narrower free column.
+/// A free row has no branch chips and no pull request number on it.
+const SWITCH_COL_W: f32 = 430.0;
+const SWITCH_FREE_W: f32 = 250.0;
+
+/// How the switcher lays its rows out: the busy ones down one column at a
+/// time, then the free ones in a column of their own.
+///
+/// `free` is one flag per row, in the order the switcher lists them, which
+/// already has the free ones last. The result holds positions into that list,
+/// so the only thing the caller has to know is which column is which.
+fn switcher_columns(free: &[bool]) -> Vec<Vec<usize>> {
+    let busy = free.iter().take_while(|f| !**f).count();
+    let cols = busy.div_ceil(SWITCH_COL_ROWS).clamp(1, SWITCH_MAX_COLS);
+    let per = busy.div_ceil(cols).max(1);
+    let mut out: Vec<Vec<usize>> =
+        (0..cols).map(|c| (c * per..((c + 1) * per).min(busy)).collect::<Vec<_>>()).collect();
+    out.retain(|c| !c.is_empty());
+    if busy < free.len() {
+        out.push((busy..free.len()).collect());
+    }
+    out
+}
+
+/// Where an arrow key lands, as a position into the switcher's list.
+///
+/// Up and down walk a column and wrap inside it. Left and right change column
+/// and wrap round the end, keeping the row they were on, or the last row of
+/// the column they land in when that one is shorter.
+fn switcher_move(cols: &[Vec<usize>], sel: usize, dx: i32, dy: i32) -> usize {
+    let here = cols
+        .iter()
+        .enumerate()
+        .find_map(|(c, col)| col.iter().position(|p| *p == sel).map(|r| (c, r)));
+    let Some((c, r)) = here else {
+        return cols.first().and_then(|c| c.first().copied()).unwrap_or(sel);
+    };
+    let c = (c as i32 + dx).rem_euclid(cols.len() as i32) as usize;
+    let col = &cols[c];
+    if col.is_empty() {
+        return sel;
+    }
+    let r = match dx {
+        0 => (r as i32 + dy).rem_euclid(col.len() as i32) as usize,
+        _ => r.min(col.len() - 1),
+    };
+    col[r]
 }
 
 /// A standalone window showing one file's diff, with prev/next over the file set.
@@ -48808,5 +48899,56 @@ mod thinking_dot_tests {
             .count();
         let ms = dark as u64 * THINK_MS / 1000;
         assert!((40..260).contains(&ms), "the row rests for {ms}ms between passes");
+    }
+}
+
+#[cfg(test)]
+mod switcher_grid_tests {
+    use super::*;
+
+    fn flags(busy: usize, free: usize) -> Vec<bool> {
+        (0..busy + free).map(|i| i >= busy).collect()
+    }
+
+    /// Busy workspaces fill a column before starting the next, and the free
+    /// ones get a column to themselves however many columns came before.
+    #[test]
+    fn the_free_ones_get_their_own_column() {
+        assert_eq!(switcher_columns(&flags(3, 0)), vec![vec![0, 1, 2]]);
+        // fourteen busy is two columns of seven, which is the case that
+        // started this: one column of fourteen was taller than the window
+        let two = switcher_columns(&flags(14, 1));
+        assert_eq!(two.len(), 3);
+        assert_eq!(two[0], (0..7).collect::<Vec<_>>());
+        assert_eq!(two[1], (7..14).collect::<Vec<_>>());
+        assert_eq!(two[2], vec![14], "the free one, on its own");
+        // and with nothing busy the free column is the only one
+        assert_eq!(switcher_columns(&flags(0, 2)), vec![vec![0, 1]]);
+        assert!(switcher_columns(&flags(0, 0)).is_empty());
+        // past the cap the columns get taller rather than wider
+        let many = switcher_columns(&flags(40, 0));
+        assert_eq!(many.len(), SWITCH_MAX_COLS);
+        assert_eq!(many.iter().map(Vec::len).sum::<usize>(), 40);
+    }
+
+    /// Up and down stay in a column, left and right change column. Both wrap,
+    /// so no arrow is ever a dead key.
+    #[test]
+    fn the_arrows_walk_the_grid_as_drawn() {
+        let cols = switcher_columns(&flags(14, 1));
+        // down the first column, and round from its end to its start
+        assert_eq!(switcher_move(&cols, 0, 0, 1), 1);
+        assert_eq!(switcher_move(&cols, 6, 0, 1), 0);
+        assert_eq!(switcher_move(&cols, 0, 0, -1), 6);
+        // across to the second column, keeping the row
+        assert_eq!(switcher_move(&cols, 2, 1, 0), 9);
+        assert_eq!(switcher_move(&cols, 9, -1, 0), 2);
+        // into the free column, which is one row long, so the row clamps
+        assert_eq!(switcher_move(&cols, 11, 1, 0), 14);
+        // and right from the last column wraps to the first
+        assert_eq!(switcher_move(&cols, 14, 1, 0), 0);
+        assert_eq!(switcher_move(&cols, 14, 0, 1), 14, "a column of one holds still");
+        // a selection that isn't in the grid lands on the first row
+        assert_eq!(switcher_move(&cols, 99, 0, 1), 0);
     }
 }
