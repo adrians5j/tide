@@ -1,7 +1,7 @@
+use std::path::Path;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::Theme;
 use syntect::parsing::SyntaxSet;
-use std::path::Path;
 use two_face::theme::EmbeddedThemeName;
 
 /// One styled run on a line: (byte length, packed 0xRRGGBB color).
@@ -17,7 +17,9 @@ impl Highlighter {
         // two-face bundles bat's curated syntaxes — TypeScript, TSX, and ~150 more
         let syntaxes = two_face::syntax::extra_no_newlines();
         // One Dark palette (Zed default) to match the UI theme
-        let theme = two_face::theme::extra().get(EmbeddedThemeName::TwoDark).clone();
+        let theme = two_face::theme::extra()
+            .get(EmbeddedThemeName::TwoDark)
+            .clone();
         Self { syntaxes, theme }
     }
 
@@ -52,7 +54,11 @@ impl Highlighter {
     /// the right answer for a minified bundle.
     pub fn highlight_guarded(&self, text: &str, path: &Path) -> Vec<Vec<Run>> {
         let big = text.len() > 512 * 1024 || text.split('\n').take(4000).any(|l| l.len() > 2000);
-        if big { Vec::new() } else { self.highlight(text, path) }
+        if big {
+            Vec::new()
+        } else {
+            self.highlight(text, path)
+        }
     }
 
     /// Highlight a whole file. Returns one Vec<Run> per line, parallel to the

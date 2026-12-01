@@ -66,10 +66,16 @@ pub fn note(root: &Path, what: &str) {
     let mut list = read(&p);
     // the same thing twice inside a minute is one thing that reported twice:
     // a push that refreshed the branch, a command run from two places
-    if list.last().is_some_and(|s| s.what == what && now() - s.at < 60) {
+    if list
+        .last()
+        .is_some_and(|s| s.what == what && now() - s.at < 60)
+    {
         return;
     }
-    let step = Step { at: now(), what: what.to_string() };
+    let step = Step {
+        at: now(),
+        what: what.to_string(),
+    };
     if let Some(d) = p.parent() {
         let _ = std::fs::create_dir_all(d);
     }
@@ -81,7 +87,11 @@ pub fn note(root: &Path, what: &str) {
         return;
     }
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&p)
+    {
         let _ = f.write_all(line(&step).as_bytes());
     }
 }
@@ -105,7 +115,9 @@ pub fn load(root: &Path) -> Vec<Step> {
 }
 
 fn read(p: &Path) -> Vec<Step> {
-    std::fs::read_to_string(p).map(|body| from_jsonl(&body)).unwrap_or_default()
+    std::fs::read_to_string(p)
+        .map(|body| from_jsonl(&body))
+        .unwrap_or_default()
 }
 
 fn line(s: &Step) -> String {
@@ -123,7 +135,10 @@ pub fn from_jsonl(body: &str) -> Vec<Step> {
             if what.is_empty() {
                 return None;
             }
-            Some(Step { at: v.get("at").and_then(|a| a.as_i64()).unwrap_or(0), what })
+            Some(Step {
+                at: v.get("at").and_then(|a| a.as_i64()).unwrap_or(0),
+                what,
+            })
         })
         .collect()
 }
@@ -138,14 +153,20 @@ mod tests {
     use super::*;
 
     fn step(at: i64, what: &str) -> Step {
-        Step { at, what: what.into() }
+        Step {
+            at,
+            what: what.into(),
+        }
     }
 
     /// What goes to the file comes back, and a line something broke is skipped
     /// instead of emptying the list after it.
     #[test]
     fn a_step_survives_the_round_trip() {
-        let list = vec![step(100, "Merged next in"), step(140, "Asked for a brief of #6292")];
+        let list = vec![
+            step(100, "Merged next in"),
+            step(140, "Asked for a brief of #6292"),
+        ];
         let body: String = list.iter().map(line).collect();
         assert_eq!(from_jsonl(&body), list);
         // a torn last line, a blank, and junk: the steps before them stand

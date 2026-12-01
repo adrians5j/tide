@@ -78,7 +78,11 @@ impl Progress {
         let list = |k: &str| -> Vec<String> {
             ev.get(k)
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default()
         };
 
@@ -147,14 +151,22 @@ impl Progress {
                 let built = num("built");
                 let failed = num("failed");
                 let skipped = num("skipped");
-                let mut s = format!("build {} in {secs:.1}s — {built} built", if self.success { "ok" } else { "failed" });
+                let mut s = format!(
+                    "build {} in {secs:.1}s — {built} built",
+                    if self.success { "ok" } else { "failed" }
+                );
                 if failed > 0 {
                     s.push_str(&format!(", {failed} failed"));
                 }
                 if skipped > 0 {
                     s.push_str(&format!(", {skipped} skipped"));
                 }
-                for e in ev.get("errors").and_then(Value::as_array).into_iter().flatten() {
+                for e in ev
+                    .get("errors")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     if let (Some(n), Some(m)) = (
                         e.get("name").and_then(Value::as_str),
                         e.get("message").and_then(Value::as_str),
@@ -192,7 +204,9 @@ pub fn parse_preview(out: &str) -> Option<Preview> {
         if !line.starts_with('{') {
             continue;
         }
-        let Ok(ev) = serde_json::from_str::<Value>(line) else { continue };
+        let Ok(ev) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
         if ev.get("type").and_then(Value::as_str) != Some("build:preview") {
             continue;
         }
@@ -205,7 +219,11 @@ pub fn parse_preview(out: &str) -> Option<Preview> {
             packages: ev
                 .get("packages")
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default(),
         });
     }
@@ -247,7 +265,10 @@ mod tests {
         assert_eq!(p.total, 4);
         assert_eq!(p.from_cache, 10);
         assert_eq!(p.batches, 2);
-        assert_eq!(out.unwrap(), "4 package(s) to build, 10 from cache, in 2 batches");
+        assert_eq!(
+            out.unwrap(),
+            "4 package(s) to build, 10 from cache, in 2 batches"
+        );
         assert_eq!(p.fraction(), 0.0);
     }
 
@@ -255,8 +276,14 @@ mod tests {
     #[test]
     fn package_end_advances_the_bar_and_logs_a_line() {
         let mut p = Progress::default();
-        ev(&mut p, r#"{"type":"build:plan","packagesToBuild":2,"packagesFromCache":0,"batches":1}"#);
-        ev(&mut p, r#"{"type":"package:start","name":"api-core","batch":1}"#);
+        ev(
+            &mut p,
+            r#"{"type":"build:plan","packagesToBuild":2,"packagesFromCache":0,"batches":1}"#,
+        );
+        ev(
+            &mut p,
+            r#"{"type":"package:start","name":"api-core","batch":1}"#,
+        );
         assert_eq!(p.building, vec!["api-core".to_string()]);
         let out = ev(
             &mut p,
@@ -271,7 +298,10 @@ mod tests {
     #[test]
     fn a_failed_package_is_named_in_the_line_and_remembered() {
         let mut p = Progress::default();
-        ev(&mut p, r#"{"type":"build:plan","packagesToBuild":1,"packagesFromCache":0,"batches":1}"#);
+        ev(
+            &mut p,
+            r#"{"type":"build:plan","packagesToBuild":1,"packagesFromCache":0,"batches":1}"#,
+        );
         let out = ev(
             &mut p,
             r#"{"type":"package:end","name":"app-aco","batch":1,"duration":800,"success":false,"error":"TS2345","completed":1,"total":1}"#,
@@ -285,7 +315,10 @@ mod tests {
     #[test]
     fn an_empty_build_finishes_at_full() {
         let mut p = Progress::default();
-        ev(&mut p, r#"{"type":"build:plan","packagesToBuild":0,"packagesFromCache":58,"batches":0}"#);
+        ev(
+            &mut p,
+            r#"{"type":"build:plan","packagesToBuild":0,"packagesFromCache":58,"batches":0}"#,
+        );
         assert_eq!(p.fraction(), 0.0);
         let out = ev(
             &mut p,
@@ -299,7 +332,10 @@ mod tests {
     #[test]
     fn skipped_batches_keep_the_bar_moving_to_the_end() {
         let mut p = Progress::default();
-        ev(&mut p, r#"{"type":"build:plan","packagesToBuild":4,"packagesFromCache":0,"batches":2}"#);
+        ev(
+            &mut p,
+            r#"{"type":"build:plan","packagesToBuild":4,"packagesFromCache":0,"batches":2}"#,
+        );
         let out = ev(
             &mut p,
             r#"{"type":"batch:skipped","batch":2,"totalBatches":2,"packages":["a","b","c"],"completed":4,"total":4,"progress":1}"#,
@@ -313,7 +349,10 @@ mod tests {
     #[test]
     fn plain_output_passes_through() {
         let mut p = Progress::default();
-        assert_eq!(ev(&mut p, "warning: something"), Some("warning: something".to_string()));
+        assert_eq!(
+            ev(&mut p, "warning: something"),
+            Some("warning: something".to_string())
+        );
         assert_eq!(ev(&mut p, "   "), None);
         // malformed JSON is shown rather than swallowed
         assert_eq!(ev(&mut p, "{not json"), Some("{not json".to_string()));
@@ -324,10 +363,19 @@ mod tests {
     #[test]
     fn a_fully_cached_run_reads_as_done_not_stalled() {
         let mut p = Progress::default();
-        ev(&mut p, r#"{"type":"build:info","ts":1,"projectFolder":"wby-next6","runner":"N/A","parallel":true,"cpuCount":10,"cpuName":"Apple M1 Pro","totalMemory":34359738368,"freeMemory":4110188544,"tscVersion":"Version 7.0.2"}"#);
-        let plan = ev(&mut p, r#"{"type":"build:plan","ts":2,"totalPackages":1,"cacheEnabled":true,"packages":[],"cachedPackages":["@webiny/handler"],"restoredPackages":[],"batches":0,"packagesToBuild":0,"packagesFromCache":1}"#);
+        ev(
+            &mut p,
+            r#"{"type":"build:info","ts":1,"projectFolder":"wby-next6","runner":"N/A","parallel":true,"cpuCount":10,"cpuName":"Apple M1 Pro","totalMemory":34359738368,"freeMemory":4110188544,"tscVersion":"Version 7.0.2"}"#,
+        );
+        let plan = ev(
+            &mut p,
+            r#"{"type":"build:plan","ts":2,"totalPackages":1,"cacheEnabled":true,"packages":[],"cachedPackages":["@webiny/handler"],"restoredPackages":[],"batches":0,"packagesToBuild":0,"packagesFromCache":1}"#,
+        );
         assert_eq!(plan.unwrap(), "0 package(s) to build, 1 from cache");
-        let end = ev(&mut p, r#"{"type":"build:end","ts":3,"success":true,"duration":0,"built":0,"failed":0,"errors":[]}"#);
+        let end = ev(
+            &mut p,
+            r#"{"type":"build:end","ts":3,"success":true,"duration":0,"built":0,"failed":0,"errors":[]}"#,
+        );
         assert_eq!(end.unwrap(), "build ok in 0.0s — 0 built");
         assert_eq!(p.fraction(), 1.0);
         assert_eq!(p.summary(), "0 built");
@@ -338,8 +386,14 @@ mod tests {
     fn the_preview_event_is_picked_out_of_the_output() {
         let out = "warning some yarn noise\n{\"type\":\"build:preview\",\"ts\":1,\"totalPackages\":148,\"cacheEnabled\":true,\"upToDate\":117,\"packagesToBuild\":31,\"packages\":[\"@webiny/api-aco\",\"webiny\"],\"batches\":7,\"duration\":1.507}\n";
         let p = parse_preview(out).expect("preview");
-        assert_eq!((p.total, p.up_to_date, p.to_build, p.batches), (148, 117, 31, 7));
-        assert_eq!(p.packages, vec!["@webiny/api-aco".to_string(), "webiny".to_string()]);
+        assert_eq!(
+            (p.total, p.up_to_date, p.to_build, p.batches),
+            (148, 117, 31, 7)
+        );
+        assert_eq!(
+            p.packages,
+            vec!["@webiny/api-aco".to_string(), "webiny".to_string()]
+        );
         // nothing to read in a text-mode run
         assert!(parse_preview("There is a total of 148 packages.").is_none());
     }

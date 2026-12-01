@@ -7,7 +7,10 @@ use std::path::Path;
 /// Claude Code's per-project session directory name: the path with every
 /// non-alphanumeric character replaced by '-'.
 pub fn project_slug(root: &Path) -> String {
-    root.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+    root.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
 }
 
 /// A scratch directory of this workspace's own, handed to agents as
@@ -22,14 +25,22 @@ pub fn project_slug(root: &Path) -> String {
 /// The folder name is in the path to be recognised in a log; the hash is there
 /// because two checkouts of the same repository have the same leaf name.
 pub fn scratch(root: &Path) -> std::path::PathBuf {
-    let leaf = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let safe: String =
-        leaf.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    let leaf = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let safe: String = leaf
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
     let name = match safe.is_empty() {
         true => "workspace".to_string(),
         false => safe,
     };
-    let tag: String = crate::jobs::fingerprint(&root.to_string_lossy()).chars().take(6).collect();
+    let tag: String = crate::jobs::fingerprint(&root.to_string_lossy())
+        .chars()
+        .take(6)
+        .collect();
     std::path::PathBuf::from("/tmp/tide").join(format!("{name}-{tag}"))
 }
 
@@ -58,6 +69,9 @@ mod tests {
 
     #[test]
     fn the_slug_matches_claude_codes_project_dir_naming() {
-        assert_eq!(project_slug(Path::new("/Users/a/dev/tide")), "-Users-a-dev-tide");
+        assert_eq!(
+            project_slug(Path::new("/Users/a/dev/tide")),
+            "-Users-a-dev-tide"
+        );
     }
 }

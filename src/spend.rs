@@ -119,15 +119,22 @@ pub fn open(root: &Path, sid: &str, kind: &str, job: &str, tag: &str, by_tide: b
 /// grown since the prompt went out.
 pub fn measure(mark: &Mark) -> Use {
     let mut u = Use::default();
-    let Some(p) = tokens::session_log(&mark.root, &mark.sid) else { return u };
-    let Ok(mut f) = std::fs::File::open(&p) else { return u };
+    let Some(p) = tokens::session_log(&mark.root, &mark.sid) else {
+        return u;
+    };
+    let Ok(mut f) = std::fs::File::open(&p) else {
+        return u;
+    };
     if mark.from > 0 && f.seek(SeekFrom::Start(mark.from)).is_err() {
         return u;
     }
     // one reply is written as one line per content block, each repeating the
     // reply's usage: count the first and skip the rest
     let mut last = String::new();
-    for line in BufReader::with_capacity(1 << 16, f).lines().map_while(Result::ok) {
+    for line in BufReader::with_capacity(1 << 16, f)
+        .lines()
+        .map_while(Result::ok)
+    {
         if let Some((_, _, id, used)) = tokens::read_line(&line) {
             if !id.is_empty() && id == last {
                 continue;
@@ -159,7 +166,13 @@ pub fn record(mark: &Mark, used: &Use, secs: i64) {
         let _ = std::fs::create_dir_all(dir);
     }
     trim(&p);
-    let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) else { return };
+    let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&p)
+    else {
+        return;
+    };
     let _ = writeln!(f, "{}", to_line(&row));
 }
 
@@ -170,7 +183,9 @@ fn trim(p: &Path) {
     if m.len() <= MAX_BYTES {
         return;
     }
-    let Ok(body) = std::fs::read_to_string(p) else { return };
+    let Ok(body) = std::fs::read_to_string(p) else {
+        return;
+    };
     let lines: Vec<&str> = body.lines().collect();
     let keep = lines.split_at(lines.len() / 2).1.join("\n");
     let _ = std::fs::write(p, format!("{keep}\n"));
@@ -182,11 +197,17 @@ fn trim(p: &Path) {
 /// turns it hasn't seen and nothing else. That is what lets the window ask
 /// "what did this brief cost" without parsing megabytes on every frame.
 pub fn tail(from: u64) -> (Vec<Row>, u64) {
-    let Some(p) = path() else { return (Vec::new(), from) };
-    let Ok(m) = std::fs::metadata(&p) else { return (Vec::new(), 0) };
+    let Some(p) = path() else {
+        return (Vec::new(), from);
+    };
+    let Ok(m) = std::fs::metadata(&p) else {
+        return (Vec::new(), 0);
+    };
     // trimmed, or a different file than the one that offset was for: start over
     let from = if m.len() < from { 0 } else { from };
-    let Ok(mut f) = std::fs::File::open(&p) else { return (Vec::new(), from) };
+    let Ok(mut f) = std::fs::File::open(&p) else {
+        return (Vec::new(), from);
+    };
     if from > 0 && f.seek(SeekFrom::Start(from)).is_err() {
         return (Vec::new(), from);
     }
@@ -199,14 +220,19 @@ pub fn tail(from: u64) -> (Vec<Row>, u64) {
 
 pub fn load() -> Vec<Row> {
     let Some(p) = path() else { return Vec::new() };
-    let Ok(body) = std::fs::read_to_string(p) else { return Vec::new() };
+    let Ok(body) = std::fs::read_to_string(p) else {
+        return Vec::new();
+    };
     body.lines().filter_map(from_line).collect()
 }
 
 /// The rows of one stretch, newest end of the log first in the file order they
 /// were written in.
 pub fn since(rows: &[Row], from: i64, to: i64) -> Vec<Row> {
-    rows.iter().filter(|r| r.at >= from && r.at < to).cloned().collect()
+    rows.iter()
+        .filter(|r| r.at >= from && r.at < to)
+        .cloned()
+        .collect()
 }
 
 /// What one group of turns spent, and how the context those turns carried was
@@ -295,7 +321,12 @@ fn fold(rows: &[Row], key: impl Fn(&Row) -> String) -> Vec<Group> {
     for g in &mut out {
         g.each.sort_unstable();
     }
-    out.sort_by(|a, b| b.used.weighted().cmp(&a.used.weighted()).then_with(|| a.name.cmp(&b.name)));
+    out.sort_by(|a, b| {
+        b.used
+            .weighted()
+            .cmp(&a.used.weighted())
+            .then_with(|| a.name.cmp(&b.name))
+    });
     out
 }
 
@@ -321,14 +352,25 @@ pub fn to_line(r: &Row) -> String {
 pub fn from_line(line: &str) -> Option<Row> {
     let v: serde_json::Value = serde_json::from_str(line).ok()?;
     let n = |k: &str| v.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
-    let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
     Some(Row {
         at: v.get("at")?.as_i64()?,
-        secs: v.get("secs").and_then(serde_json::Value::as_i64).unwrap_or(0),
+        secs: v
+            .get("secs")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0),
         kind: s("kind"),
         job: s("job"),
         tag: s("tag"),
-        by_tide: v.get("tide").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        by_tide: v
+            .get("tide")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
         root: s("root"),
         sid: s("sid"),
         used: Use {
@@ -355,7 +397,13 @@ mod tests {
             by_tide: false,
             root: "/w".into(),
             sid: "abc".into(),
-            used: Use { input: w, cache_write: 0, cache_read: 0, output: 0, calls: 1 },
+            used: Use {
+                input: w,
+                cache_write: 0,
+                cache_read: 0,
+                output: 0,
+                calls: 1,
+            },
         }
     }
 
@@ -392,7 +440,13 @@ mod tests {
             let mut r = row(JOB, 0);
             r.job = "Reviewers".into();
             // one request carrying `ctx`, so per_call is ctx
-            r.used = Use { input: 0, cache_write: 0, cache_read: ctx, output: 0, calls: 1 };
+            r.used = Use {
+                input: 0,
+                cache_write: 0,
+                cache_read: ctx,
+                output: 0,
+                calls: 1,
+            };
             r
         };
         let rows: Vec<Row> = [120_000, 130_000, 140_000, 390_000, 410_000]

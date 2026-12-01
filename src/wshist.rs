@@ -118,9 +118,14 @@ pub fn to_json(list: &[Stint]) -> String {
 }
 
 pub fn from_json(body: &str) -> Vec<Stint> {
-    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(body) else { return Vec::new() };
+    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(body) else {
+        return Vec::new();
+    };
     let text = |v: &serde_json::Value, k: &str| {
-        v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string()
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string()
     };
     let num = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
     items
@@ -217,8 +222,11 @@ pub fn matches(s: &Stint, query: &str) -> bool {
     if q.is_empty() {
         return true;
     }
-    let hay =
-        format!("{} {} {} {} {}", s.title, s.subtitle, s.client, s.branch, s.root).to_lowercase();
+    let hay = format!(
+        "{} {} {} {} {}",
+        s.title, s.subtitle, s.client, s.branch, s.root
+    )
+    .to_lowercase();
     q.split_whitespace().all(|w| hay.contains(w))
 }
 
@@ -241,7 +249,10 @@ pub fn seed(
         out.push(Stint {
             root: key(root),
             title: title.to_string(),
-            subtitle: subs.get(root).map(|s| s.trim().to_string()).unwrap_or_default(),
+            subtitle: subs
+                .get(root)
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default(),
             started: t,
             touched: t,
             ..Default::default()
@@ -304,7 +315,12 @@ mod tests {
     use super::*;
 
     fn note<'a>(title: &'a str, subtitle: &'a str, branch: &'a str) -> Note<'a> {
-        Note { title, subtitle, branch, client: "" }
+        Note {
+            title,
+            subtitle,
+            branch,
+            client: "",
+        }
     }
 
     /// The first title a folder gets opens a stint; later renames land on that
@@ -313,15 +329,30 @@ mod tests {
     #[test]
     fn a_rename_stays_on_the_same_stint() {
         let mut list = Vec::new();
-        assert!(apply(&mut list, "/dev/w1", note("AI chat", "", "main"), 100));
-        assert!(apply(&mut list, "/dev/w1", note("✨ AI CHAT", "wiring the stream", "feat/ai"), 200));
+        assert!(apply(
+            &mut list,
+            "/dev/w1",
+            note("AI chat", "", "main"),
+            100
+        ));
+        assert!(apply(
+            &mut list,
+            "/dev/w1",
+            note("✨ AI CHAT", "wiring the stream", "feat/ai"),
+            200
+        ));
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].title, "✨ AI CHAT");
         assert_eq!(list[0].subtitle, "wiring the stream");
         assert_eq!(list[0].branch, "feat/ai");
         assert_eq!((list[0].started, list[0].touched), (100, 200));
         // nothing moved, nothing written
-        assert!(!apply(&mut list, "/dev/w1", note("✨ AI CHAT", "wiring the stream", "feat/ai"), 300));
+        assert!(!apply(
+            &mut list,
+            "/dev/w1",
+            note("✨ AI CHAT", "wiring the stream", "feat/ai"),
+            300
+        ));
         assert_eq!(list[0].touched, 200);
     }
 
@@ -330,19 +361,32 @@ mod tests {
     #[test]
     fn a_reset_closes_the_stint_and_the_next_one_is_new() {
         let mut list = Vec::new();
-        apply(&mut list, "/dev/w8", note("identity leak", "one execution id", "fix/leak"), 100);
+        apply(
+            &mut list,
+            "/dev/w8",
+            note("identity leak", "one execution id", "fix/leak"),
+            100,
+        );
         assert!(apply(&mut list, "/dev/w8", note("", "", ""), 500));
         assert_eq!(list[0].closed, 500);
         assert!(!list[0].is_open());
         // a second reset has nothing left to close
         assert!(!apply(&mut list, "/dev/w8", note("", "", ""), 600));
 
-        apply(&mut list, "/dev/w8", note("vue sdk parity", "", "feat/vue"), 700);
+        apply(
+            &mut list,
+            "/dev/w8",
+            note("vue sdk parity", "", "feat/vue"),
+            700,
+        );
         assert_eq!(list.len(), 2);
         assert_eq!(list[1].started, 700);
         assert!(list[1].is_open());
         // the finished one still says where it was and what branch it was on
-        assert_eq!((list[0].title.as_str(), list[0].branch.as_str()), ("identity leak", "fix/leak"));
+        assert_eq!(
+            (list[0].title.as_str(), list[0].branch.as_str()),
+            ("identity leak", "fix/leak")
+        );
     }
 
     /// Two folders working at once keep their own rows.
@@ -375,7 +419,10 @@ mod tests {
         apply(&mut list, "/dev/xyz/", note("mtrx", "", ""), 100);
         apply(&mut list, "/dev/xyz", note("mtrx, renamed", "", ""), 200);
         assert_eq!(list.len(), 1);
-        assert_eq!((list[0].root.as_str(), list[0].title.as_str()), ("/dev/xyz", "mtrx, renamed"));
+        assert_eq!(
+            (list[0].root.as_str(), list[0].title.as_str()),
+            ("/dev/xyz", "mtrx, renamed")
+        );
     }
 
     /// Typing filters on every word, across the title, the subtitle and the
@@ -417,14 +464,19 @@ mod tests {
             "/dev/w8" => 200,
             _ => 100,
         });
-        let rows: Vec<(&str, &str, bool)> =
-            got.iter().map(|s| (s.root.as_str(), s.title.as_str(), s.is_open())).collect();
-        assert_eq!(rows, vec![
-            ("/dev/wcp", "🧹 free port 3737", false),
-            ("/dev/w8", "🧹 an older job", false),
-            ("/dev/w8", "🐛 identity leak", true),
-            ("/dev/w1", "✨ AI CHAT", true),
-        ]);
+        let rows: Vec<(&str, &str, bool)> = got
+            .iter()
+            .map(|s| (s.root.as_str(), s.title.as_str(), s.is_open()))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("/dev/wcp", "🧹 free port 3737", false),
+                ("/dev/w8", "🧹 an older job", false),
+                ("/dev/w8", "🐛 identity leak", true),
+                ("/dev/w1", "✨ AI CHAT", true),
+            ]
+        );
         // a folder's finished work sorts before the work it holds now
         assert!(got[1].touched < got[2].touched);
         // the subtitle rides along with the folder's current work
@@ -437,7 +489,12 @@ mod tests {
     #[test]
     fn a_history_survives_the_round_trip() {
         let mut list = Vec::new();
-        apply(&mut list, "/dev/w1", note("✨ AI CHAT", "the stream", "feat/ai"), 100);
+        apply(
+            &mut list,
+            "/dev/w1",
+            note("✨ AI CHAT", "the stream", "feat/ai"),
+            100,
+        );
         apply(&mut list, "/dev/w2", note("gone", "", ""), 200);
         apply(&mut list, "/dev/w2", note("", "", ""), 300);
         assert_eq!(from_json(&to_json(&list)), list);

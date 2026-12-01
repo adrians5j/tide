@@ -49,10 +49,7 @@ impl Use {
     /// times it. An estimate of what a stretch of work was worth, not a bill,
     /// and not what the plan's own meter counts.
     pub fn weighted(&self) -> u64 {
-        self.input
-            + self.cache_write * 5 / 4
-            + self.cache_read / 10
-            + self.output * 5
+        self.input + self.cache_write * 5 / 4 + self.cache_read / 10 + self.output * 5
     }
 
     /// Everything the model read for one request: the fresh part, the part
@@ -171,8 +168,10 @@ impl Report {
     /// place: a chart of what was spent when needs the gaps as much as the bars.
     pub fn by_hour(&self, from: i64, to: i64) -> Vec<(i64, Use)> {
         let from = from - from.rem_euclid(3600);
-        let mut out: Vec<(i64, Use)> =
-            (from..to).step_by(3600).map(|h| (h, Use::default())).collect();
+        let mut out: Vec<(i64, Use)> = (from..to)
+            .step_by(3600)
+            .map(|h| (h, Use::default()))
+            .collect();
         for s in &self.sessions {
             for (h, u) in &s.hours {
                 if let Ok(i) = out.binary_search_by_key(h, |(h, _)| *h) {
@@ -185,8 +184,12 @@ impl Report {
 
     /// The sessions that spent anything in `[from, to)`, biggest first.
     pub fn top(&self, from: i64, to: i64) -> Vec<(&Session, Use)> {
-        let mut rows: Vec<(&Session, Use)> =
-            self.sessions.iter().map(|s| (s, s.between(from, to))).filter(|(_, u)| !u.is_empty()).collect();
+        let mut rows: Vec<(&Session, Use)> = self
+            .sessions
+            .iter()
+            .map(|s| (s, s.between(from, to)))
+            .filter(|(_, u)| !u.is_empty())
+            .collect();
         rows.sort_by(|a, b| b.1.weighted().cmp(&a.1.weighted()));
         rows
     }
@@ -224,7 +227,11 @@ pub fn read_line(line: &str) -> Option<(i64, String, String, Use)> {
     let u = v.get("message")?.get("usage")?;
     let n = |k: &str| u.get(k).and_then(|x| x.as_u64()).unwrap_or(0);
     let when = epoch(v.get("timestamp")?.as_str()?)?;
-    let root = v.get("cwd").and_then(|c| c.as_str()).unwrap_or_default().to_string();
+    let root = v
+        .get("cwd")
+        .and_then(|c| c.as_str())
+        .unwrap_or_default()
+        .to_string();
     let id = v
         .get("message")
         .and_then(|m| m.get("id"))
@@ -232,13 +239,18 @@ pub fn read_line(line: &str) -> Option<(i64, String, String, Use)> {
         .or_else(|| v.get("requestId").and_then(|r| r.as_str()))
         .unwrap_or_default()
         .to_string();
-    Some((when, root, id, Use {
-        input: n("input_tokens"),
-        cache_write: n("cache_creation_input_tokens"),
-        cache_read: n("cache_read_input_tokens"),
-        output: n("output_tokens"),
-        calls: 1,
-    }))
+    Some((
+        when,
+        root,
+        id,
+        Use {
+            input: n("input_tokens"),
+            cache_write: n("cache_creation_input_tokens"),
+            cache_read: n("cache_read_input_tokens"),
+            output: n("output_tokens"),
+            calls: 1,
+        },
+    ))
 }
 
 /// `2026-11-05T11:16:01.291Z` as unix seconds. The logs are always UTC with
@@ -333,7 +345,9 @@ pub fn session_log(root: &Path, id: &str) -> Option<PathBuf> {
         return None;
     }
     let dir = logs_dir()?;
-    let named = dir.join(crate::usage::project_slug(root)).join(format!("{id}.jsonl"));
+    let named = dir
+        .join(crate::usage::project_slug(root))
+        .join(format!("{id}.jsonl"));
     if named.exists() {
         return Some(named);
     }
@@ -481,7 +495,9 @@ fn to_json(map: &HashMap<String, Cached>) -> String {
 }
 
 fn from_json(body: &str) -> HashMap<String, Cached> {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else { return HashMap::new() };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else {
+        return HashMap::new();
+    };
     // a cache counted by an older rule is wrong, not stale: the scan only ever
     // reads what a file has grown since, so a bad total would never be
     // corrected. Dropping it costs one full rescan.
@@ -489,15 +505,39 @@ fn from_json(body: &str) -> HashMap<String, Cached> {
         return HashMap::new();
     }
     let mut out = HashMap::new();
-    for f in v.get("files").and_then(|f| f.as_array()).into_iter().flatten() {
-        let Some(path) = f.get("path").and_then(|p| p.as_str()) else { continue };
+    for f in v
+        .get("files")
+        .and_then(|f| f.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let Some(path) = f.get("path").and_then(|p| p.as_str()) else {
+            continue;
+        };
         let mut session = Session {
-            id: f.get("id").and_then(|i| i.as_str()).unwrap_or_default().to_string(),
-            root: f.get("root").and_then(|r| r.as_str()).unwrap_or_default().to_string(),
-            last_id: f.get("last").and_then(|l| l.as_str()).unwrap_or_default().to_string(),
+            id: f
+                .get("id")
+                .and_then(|i| i.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            root: f
+                .get("root")
+                .and_then(|r| r.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            last_id: f
+                .get("last")
+                .and_then(|l| l.as_str())
+                .unwrap_or_default()
+                .to_string(),
             ..Session::default()
         };
-        for h in f.get("hours").and_then(|h| h.as_array()).into_iter().flatten() {
+        for h in f
+            .get("hours")
+            .and_then(|h| h.as_array())
+            .into_iter()
+            .flatten()
+        {
             let a = h.as_array().filter(|a| a.len() >= 6);
             let Some(a) = a else { continue };
             let n = |i: usize| a[i].as_u64().unwrap_or(0);
@@ -517,10 +557,13 @@ fn from_json(body: &str) -> HashMap<String, Cached> {
             session.last = session.last.max(hour);
         }
         session.hours.sort_by_key(|(h, _)| *h);
-        out.insert(path.to_string(), Cached {
-            size: f.get("size").and_then(|s| s.as_u64()).unwrap_or(0),
-            session,
-        });
+        out.insert(
+            path.to_string(),
+            Cached {
+                size: f.get("size").and_then(|s| s.as_u64()).unwrap_or(0),
+                session,
+            },
+        );
     }
     out
 }
@@ -541,11 +584,17 @@ pub fn scan(keep: i64) -> Report {
 
     let dirs = logs_dir()
         .and_then(|d| std::fs::read_dir(d).ok())
-        .map(|it| it.filter_map(Result::ok).map(|e| e.path()).collect::<Vec<_>>())
+        .map(|it| {
+            it.filter_map(Result::ok)
+                .map(|e| e.path())
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     let mut seen: Vec<String> = Vec::new();
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for e in entries.filter_map(Result::ok) {
             let path = e.path();
             if path.extension().and_then(|x| x.to_str()) != Some("jsonl") {
@@ -579,7 +628,10 @@ pub fn scan(keep: i64) -> Report {
             }
             // a file that shrank was rotated or rewritten: start it again
             let from = if size < slot.size {
-                slot.session = Session { id: slot.session.id.clone(), ..Session::default() };
+                slot.session = Session {
+                    id: slot.session.id.clone(),
+                    ..Session::default()
+                };
                 0
             } else {
                 slot.size
@@ -602,7 +654,12 @@ pub fn scan(keep: i64) -> Report {
     let mut sessions: Vec<Session> = cache.into_values().map(|c| c.session).collect();
     sessions.retain(|s| !s.total.is_empty());
     sessions.sort_by(|a, b| b.last.cmp(&a.last));
-    Report { sessions, files, bytes, at }
+    Report {
+        sessions,
+        files,
+        bytes,
+        at,
+    }
 }
 
 /// Add every response from `offset` to the end of `path` into `session`.
@@ -611,7 +668,9 @@ pub fn scan(keep: i64) -> Report {
 /// of one reply repeat its usage, and `session.last_id` is what remembers which
 /// reply was last counted.
 fn read_into(path: &Path, offset: u64, session: &mut Session) {
-    let Ok(mut f) = std::fs::File::open(path) else { return };
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return;
+    };
     if offset > 0 && f.seek(SeekFrom::Start(offset)).is_err() {
         return;
     }
@@ -712,7 +771,10 @@ mod tests {
         read_into(&grows, 0, &mut split);
         {
             use std::io::Write;
-            let mut f = std::fs::OpenOptions::new().append(true).open(&grows).unwrap();
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&grows)
+                .unwrap();
             f.write_all(half.as_bytes()).unwrap();
         }
         read_into(&grows, half.len() as u64, &mut split);
@@ -763,8 +825,21 @@ mod tests {
     }
 
     fn sess(id: &str, root: &str, at: i64, out: u64) -> Session {
-        let mut s = Session { id: id.into(), root: root.into(), ..Session::default() };
-        s.bump(at, Use { input: 10, cache_write: 20, cache_read: 1000, output: out, calls: 1 });
+        let mut s = Session {
+            id: id.into(),
+            root: root.into(),
+            ..Session::default()
+        };
+        s.bump(
+            at,
+            Use {
+                input: 10,
+                cache_write: 20,
+                cache_read: 1000,
+                output: out,
+                calls: 1,
+            },
+        );
         s
     }
 
@@ -773,8 +848,22 @@ mod tests {
     #[test]
     fn spend_adds_up_by_hour_and_by_window() {
         let mut s = sess("a", "/w", 3600 * 10 + 60, 1);
-        s.bump(3600 * 10 + 120, Use { output: 1, calls: 1, ..Use::default() });
-        s.bump(3600 * 12, Use { output: 2, calls: 1, ..Use::default() });
+        s.bump(
+            3600 * 10 + 120,
+            Use {
+                output: 1,
+                calls: 1,
+                ..Use::default()
+            },
+        );
+        s.bump(
+            3600 * 12,
+            Use {
+                output: 2,
+                calls: 1,
+                ..Use::default()
+            },
+        );
         assert_eq!(s.hours.len(), 2);
         assert_eq!(s.hours[0].1.calls, 2);
         assert_eq!(s.total.calls, 3);
@@ -804,7 +893,7 @@ mod tests {
         assert_eq!(hours[3].1.calls, 1); // 12:00
         let top = r.top(0, 3600 * 24);
         assert_eq!(top[0].0.id, "a"); // 100 output tokens, weighted above the rest
-        // the hour it spent in the window, not the day the session opened
+                                      // the hour it spent in the window, not the day the session opened
         assert_eq!(top[0].0.first_in(3600 * 9, 3600 * 24), 3600 * 10);
         assert_eq!(r.total(0, 3600 * 24).calls, 3);
         // and a window with nothing in it is empty rather than everything
@@ -815,7 +904,13 @@ mod tests {
     /// request carries the whole conversation, so this is the turn's price.
     #[test]
     fn the_context_a_request_carried_comes_out_of_the_same_numbers() {
-        let u = Use { input: 2, cache_write: 28_000, cache_read: 472_000, output: 500, calls: 2 };
+        let u = Use {
+            input: 2,
+            cache_write: 28_000,
+            cache_read: 472_000,
+            output: 500,
+            calls: 2,
+        };
         assert_eq!(u.context(), 500_002);
         assert_eq!(u.per_call(), 250_001);
         // output is not context: it is what came back, not what was read
@@ -827,8 +922,22 @@ mod tests {
     #[test]
     fn the_latest_hour_is_the_one_that_predicts_the_next() {
         let mut s = Session::default();
-        s.bump(3600 * 10, Use { cache_read: 100_000, calls: 1, ..Use::default() });
-        s.bump(3600 * 12, Use { cache_read: 900_000, calls: 1, ..Use::default() });
+        s.bump(
+            3600 * 10,
+            Use {
+                cache_read: 100_000,
+                calls: 1,
+                ..Use::default()
+            },
+        );
+        s.bump(
+            3600 * 12,
+            Use {
+                cache_read: 900_000,
+                calls: 1,
+                ..Use::default()
+            },
+        );
         assert_eq!(s.latest(0, 3600 * 24).per_call(), 900_000);
         assert_eq!(s.latest(0, 3600 * 11).per_call(), 100_000);
         assert_eq!(s.between(0, 3600 * 24).per_call(), 500_000);
@@ -839,7 +948,13 @@ mod tests {
     /// ratios and not a token count: 1M cache reads is not 1M of work.
     #[test]
     fn the_weighting_follows_the_price_ratios() {
-        let u = Use { input: 100, cache_write: 100, cache_read: 1000, output: 100, calls: 1 };
+        let u = Use {
+            input: 100,
+            cache_write: 100,
+            cache_read: 1000,
+            output: 100,
+            calls: 1,
+        };
         assert_eq!(u.tokens(), 1300);
         assert_eq!(u.weighted(), 100 + 125 + 100 + 500);
         assert!(Use::default().is_empty());
@@ -910,10 +1025,13 @@ mod tests {
     #[test]
     fn the_cache_survives_the_round_trip() {
         let mut map = HashMap::new();
-        map.insert("/p/a.jsonl".to_string(), Cached {
-            size: 1234,
-            session: sess("a", "/w1", 3600 * 10, 7),
-        });
+        map.insert(
+            "/p/a.jsonl".to_string(),
+            Cached {
+                size: 1234,
+                session: sess("a", "/w1", 3600 * 10, 7),
+            },
+        );
         let back = from_json(&to_json(&map));
         assert_eq!(back.len(), 1);
         let got = &back["/p/a.jsonl"];

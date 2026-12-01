@@ -82,12 +82,16 @@ pub fn remember(sent: &str, label: &str, job: &str, by_tide: bool) {
         return;
     }
     let mut list = load();
-    put(&mut list, sent, Shown {
-        label: label.to_string(),
-        job: job.to_string(),
-        by_tide,
-        when: now(),
-    });
+    put(
+        &mut list,
+        sent,
+        Shown {
+            label: label.to_string(),
+            job: job.to_string(),
+            by_tide,
+            when: now(),
+        },
+    );
     save(&list);
 }
 
@@ -125,30 +129,54 @@ pub fn guess(sent: &str) -> Option<Shown> {
         // the Brief button sends the brief prompt with the tour prompt after it,
         // so the longer of the two has to be ruled out first
         match sent.contains(&format!("build the code tour of #{n} as well")) {
-            true => (format!("Asked for a brief and a code tour of #{n}"), format!("Brief and tour of #{n}")),
-            false => (format!("Asked for a brief of #{n}"), format!("Brief of #{n}")),
+            true => (
+                format!("Asked for a brief and a code tour of #{n}"),
+                format!("Brief and tour of #{n}"),
+            ),
+            false => (
+                format!("Asked for a brief of #{n}"),
+                format!("Brief of #{n}"),
+            ),
         }
     } else if let Some(n) = pr_number(sent, "Take me on a code tour of #") {
         // the same opening serves a tour of the conversation ("of what we have
         // been talking about"), which has no number and is not this job
-        (format!("Asked for a code tour of #{n}"), format!("Code tour of #{n}"))
+        (
+            format!("Asked for a code tour of #{n}"),
+            format!("Code tour of #{n}"),
+        )
     } else if sent.starts_with("Is #") && sent.contains("'s description still true?") {
         let n = pr_number(sent, "Is #")?;
-        (format!("Asked whether #{n}'s description is still true"), String::new())
+        (
+            format!("Asked whether #{n}'s description is still true"),
+            String::new(),
+        )
     } else {
         return None;
     };
-    Some(Shown { label, job, by_tide: true, when: 0 })
+    Some(Shown {
+        label,
+        job,
+        by_tide: true,
+        when: 0,
+    })
 }
 
 /// The pull request number straight after `prefix`.
 fn pr_number(sent: &str, prefix: &str) -> Option<u64> {
-    sent.strip_prefix(prefix)?.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
+    sent.strip_prefix(prefix)?
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .ok()
 }
 
 pub fn find(list: &[(String, Shown)], sent: &str) -> Option<Shown> {
     let k = fingerprint(sent);
-    list.iter().find(|(got, _)| *got == k).map(|(_, s)| s.clone())
+    list.iter()
+        .find(|(got, _)| *got == k)
+        .map(|(_, s)| s.clone())
 }
 
 pub fn to_json(list: &[(String, Shown)]) -> String {
@@ -168,7 +196,9 @@ pub fn to_json(list: &[(String, Shown)]) -> String {
 }
 
 pub fn from_json(body: &str) -> Vec<(String, Shown)> {
-    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(body) else { return Vec::new() };
+    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(body) else {
+        return Vec::new();
+    };
     items
         .iter()
         .filter_map(|v| {
@@ -177,12 +207,19 @@ pub fn from_json(body: &str) -> Vec<(String, Shown)> {
             if k.is_empty() || label.is_empty() {
                 return None;
             }
-            Some((k, Shown {
-                label,
-                job: v.get("job").and_then(|j| j.as_str()).unwrap_or_default().to_string(),
-                by_tide: v.get("tide").and_then(|t| t.as_bool()).unwrap_or(true),
-                when: v.get("when").and_then(|w| w.as_u64()).unwrap_or(0),
-            }))
+            Some((
+                k,
+                Shown {
+                    label,
+                    job: v
+                        .get("job")
+                        .and_then(|j| j.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    by_tide: v.get("tide").and_then(|t| t.as_bool()).unwrap_or(true),
+                    when: v.get("when").and_then(|w| w.as_u64()).unwrap_or(0),
+                },
+            ))
         })
         .collect()
 }
@@ -192,7 +229,12 @@ mod tests {
     use super::*;
 
     fn shown(label: &str, job: &str, when: u64) -> Shown {
-        Shown { label: label.into(), job: job.into(), by_tide: true, when }
+        Shown {
+            label: label.into(),
+            job: job.into(),
+            by_tide: true,
+            when,
+        }
     }
 
     /// The fingerprint is of the whole prompt, so two sends of the same job
@@ -200,8 +242,14 @@ mod tests {
     /// comes back to the same key.
     #[test]
     fn the_fingerprint_follows_the_prompt() {
-        assert_eq!(fingerprint("Write me a brief of #6176"), fingerprint("Write me a brief of #6176"));
-        assert_ne!(fingerprint("Write me a brief of #6176"), fingerprint("Write me a brief of #6177"));
+        assert_eq!(
+            fingerprint("Write me a brief of #6176"),
+            fingerprint("Write me a brief of #6176")
+        );
+        assert_ne!(
+            fingerprint("Write me a brief of #6176"),
+            fingerprint("Write me a brief of #6177")
+        );
         assert_ne!(fingerprint(""), fingerprint(" "));
         assert_eq!(fingerprint("").len(), 16);
     }
@@ -212,7 +260,11 @@ mod tests {
     fn a_prompt_comes_back_as_its_short_form() {
         let mut list = Vec::new();
         let sent = "Write me a brief of #6176 — what it does and why, as slides…";
-        put(&mut list, sent, shown("Asked for a brief of #6176", "Brief of #6176", 100));
+        put(
+            &mut list,
+            sent,
+            shown("Asked for a brief of #6176", "Brief of #6176", 100),
+        );
         let got = find(&list, sent).unwrap();
         assert_eq!(got.label, "Asked for a brief of #6176");
         assert_eq!(got.job, "Brief of #6176");
@@ -237,13 +289,20 @@ mod tests {
     fn the_oldest_entries_are_the_ones_dropped() {
         let mut list = Vec::new();
         for i in 0..KEEP + 10 {
-            put(&mut list, &format!("prompt {i}"), shown(&format!("label {i}"), "", i as u64));
+            put(
+                &mut list,
+                &format!("prompt {i}"),
+                shown(&format!("label {i}"), "", i as u64),
+            );
         }
         assert_eq!(list.len(), KEEP);
         assert!(find(&list, "prompt 0").is_none());
         assert!(find(&list, "prompt 9").is_none());
         assert_eq!(find(&list, "prompt 10").unwrap().label, "label 10");
-        assert_eq!(find(&list, &format!("prompt {}", KEEP + 9)).unwrap().label, format!("label {}", KEEP + 9));
+        assert_eq!(
+            find(&list, &format!("prompt {}", KEEP + 9)).unwrap().label,
+            format!("label {}", KEEP + 9)
+        );
     }
 
     /// A transcript recorded before any of this was written down still reads
@@ -251,10 +310,10 @@ mod tests {
     #[test]
     fn an_old_prompt_is_read_off_its_opening() {
         let brief = guess("Write me a brief of #6176 — what it does and why, as slides…").unwrap();
-        assert_eq!((brief.label.as_str(), brief.job.as_str()), (
-            "Asked for a brief of #6176",
-            "Brief of #6176",
-        ));
+        assert_eq!(
+            (brief.label.as_str(), brief.job.as_str()),
+            ("Asked for a brief of #6176", "Brief of #6176",)
+        );
         // the same opening, with the tour half after it, is both at once
         let explain = guess(
             "Write me a brief of #6176 — what it does and why…\n---\n\nin the same turn, \
@@ -262,11 +321,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(explain.job, "Brief and tour of #6176");
-        let tour =
-            guess("Take me on a code tour of #6176 — what it changes…").unwrap();
+        let tour = guess("Take me on a code tour of #6176 — what it changes…").unwrap();
         assert_eq!(tour.job, "Code tour of #6176");
         let body = guess("Is #6176's description still true?\n\nRead it…").unwrap();
-        assert_eq!(body.label, "Asked whether #6176's description is still true");
+        assert_eq!(
+            body.label,
+            "Asked whether #6176's description is still true"
+        );
         // a job with nothing to fold still gets its one line
         assert!(body.job.is_empty());
         // and anything a human typed is left exactly as they typed it
@@ -280,13 +341,21 @@ mod tests {
     #[test]
     fn a_memory_survives_the_round_trip() {
         let mut list = Vec::new();
-        put(&mut list, "one", shown("Asked for a tour of #1", "Code tour of #1", 100));
-        put(&mut list, "two", Shown {
-            label: "why does the lease expire?".into(),
-            job: "Question on slide 3".into(),
-            by_tide: false,
-            when: 200,
-        });
+        put(
+            &mut list,
+            "one",
+            shown("Asked for a tour of #1", "Code tour of #1", 100),
+        );
+        put(
+            &mut list,
+            "two",
+            Shown {
+                label: "why does the lease expire?".into(),
+                job: "Question on slide 3".into(),
+                by_tide: false,
+                when: 200,
+            },
+        );
         assert_eq!(from_json(&to_json(&list)), list);
         assert!(from_json("not json").is_empty());
         assert!(from_json(r#"[{"k":"abc"},{"label":"no key"}]"#).is_empty());

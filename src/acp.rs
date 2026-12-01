@@ -19,11 +19,11 @@
 //! queue; the UI drains them on its render poll (mirroring the run-console).
 
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 /// Standard base64 (with padding) — image attachments have to reach the adapter
@@ -32,12 +32,24 @@ pub fn base64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
     for chunk in bytes.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
         out.push(A[(n >> 18) as usize & 63] as char);
         out.push(A[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { A[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { A[n as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            A[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            A[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -85,7 +97,12 @@ pub enum AcpEvent {
     /// A tool call was announced (`tool_call`): id + human title + status, plus
     /// whatever the adapter could say about it yet (a Bash command's purpose, a
     /// task's prompt).
-    Tool { id: String, title: String, status: String, detail: String },
+    Tool {
+        id: String,
+        title: String,
+        status: String,
+        detail: String,
+    },
     /// A tool call changed. Every field is optional: the adapter announces a
     /// call the moment it sees one, while the tool's input is still streaming,
     /// then refines it — which is where a Bash call's actual command arrives,
@@ -110,7 +127,10 @@ pub enum AcpEvent {
     /// one it is running on now. The adapter sends them with every answer that
     /// carries the session's config, so this arrives on `session/new`, on
     /// `session/load`, and again as the confirmation of a switch.
-    Models { list: Vec<(String, String)>, current: String },
+    Models {
+        list: Vec<(String, String)>,
+        current: String,
+    },
     /// Something went wrong (handshake failed, prompt errored, adapter died).
     Error(String),
 }
@@ -130,7 +150,11 @@ fn model_config(result: &Value) -> Option<(Vec<(String, String)>, String)> {
         .find(|o| o.get("id").and_then(|i| i.as_str()) == Some("model"))?;
     let row = |o: &Value| -> Option<(String, String)> {
         let id = o.get("value")?.as_str()?.to_string();
-        let name = o.get("name").and_then(|n| n.as_str()).unwrap_or(&id).to_string();
+        let name = o
+            .get("name")
+            .and_then(|n| n.as_str())
+            .unwrap_or(&id)
+            .to_string();
         Some((id, name))
     };
     let mut list = Vec::new();
@@ -140,8 +164,11 @@ fn model_config(result: &Value) -> Option<(Vec<(String, String)>, String)> {
             None => list.extend(row(o)),
         }
     }
-    let current =
-        opt.get("currentValue").and_then(|c| c.as_str()).unwrap_or_default().to_string();
+    let current = opt
+        .get("currentValue")
+        .and_then(|c| c.as_str())
+        .unwrap_or_default()
+        .to_string();
     (!list.is_empty()).then_some((list, current))
 }
 
@@ -190,12 +217,19 @@ const ADAPTER_VERSION: &str = "0.95.0";
 /// what it left behind.
 fn adapter_dir() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
-    Some(PathBuf::from(home).join(".config/tide/agent").join(ADAPTER_VERSION))
+    Some(
+        PathBuf::from(home)
+            .join(".config/tide/agent")
+            .join(ADAPTER_VERSION),
+    )
 }
 
 /// The file node runs, inside an install directory.
 fn adapter_entry(dir: &Path) -> PathBuf {
-    dir.join("node_modules").join(ADAPTER).join("dist").join("index.js")
+    dir.join("node_modules")
+        .join(ADAPTER)
+        .join("dist")
+        .join("index.js")
 }
 
 /// The adapter's entry point, installed first if this version isn't on disk yet.
@@ -247,8 +281,14 @@ pub fn ensure_adapter() -> Result<PathBuf, String> {
     }
     // npm's last line is the one that says what went wrong; the rest is progress
     let said = String::from_utf8_lossy(&out.stderr);
-    let why = said.lines().filter(|l| !l.trim().is_empty()).next_back().unwrap_or("npm said nothing");
-    Err(format!("couldn't install {ADAPTER}@{ADAPTER_VERSION}: {why}"))
+    let why = said
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .next_back()
+        .unwrap_or("npm said nothing");
+    Err(format!(
+        "couldn't install {ADAPTER}@{ADAPTER_VERSION}: {why}"
+    ))
 }
 
 impl Acp {
@@ -426,7 +466,10 @@ impl Acp {
     /// Take all queued events (clears the dirty flag).
     pub fn drain(&self) -> Vec<AcpEvent> {
         self.dirty.store(false, Ordering::Relaxed);
-        self.events.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
+        self.events
+            .lock()
+            .map(|mut v| std::mem::take(&mut *v))
+            .unwrap_or_default()
     }
 
     /// Send a user turn. If the session isn't established yet, the prompt is
@@ -463,7 +506,9 @@ impl Acp {
     /// one, so this is safe to call either way; TIDE only reaches for it when
     /// the agent is busy, because a prompt is the plainer thing otherwise.
     pub fn steer(&self, text: &str, images: &[(String, String)]) {
-        let Some(sid) = self.session.lock().ok().and_then(|s| s.clone()) else { return };
+        let Some(sid) = self.session.lock().ok().and_then(|s| s.clone()) else {
+            return;
+        };
         let mut blocks: Vec<Value> = images
             .iter()
             .map(|(mime, data)| json!({ "type": "image", "mimeType": mime, "data": data }))
@@ -492,7 +537,9 @@ impl Acp {
     }
 
     pub fn cancel(&self) {
-        let Some(sid) = self.session.lock().ok().and_then(|s| s.clone()) else { return };
+        let Some(sid) = self.session.lock().ok().and_then(|s| s.clone()) else {
+            return;
+        };
         self.send(json!({
             "jsonrpc": "2.0",
             "method": "session/cancel",
@@ -535,7 +582,9 @@ impl Acp {
     /// It is the session that changes, not the message: the next turn and
     /// every turn after it run on what was picked here.
     pub fn set_model(&self, model: &str) {
-        let Some(sid) = self.session.lock().ok().and_then(|s| s.clone()) else { return };
+        let Some(sid) = self.session.lock().ok().and_then(|s| s.clone()) else {
+            return;
+        };
         self.send(json!({
             "jsonrpc": "2.0",
             "id": self.take_id_for("session/set_config_option"),
@@ -588,7 +637,9 @@ impl Acp {
             if line.trim().is_empty() {
                 continue;
             }
-            let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+            let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
             let has_method = msg.get("method").and_then(|m| m.as_str()).is_some();
             let has_id = msg.get("id").is_some();
 
@@ -606,7 +657,15 @@ impl Acp {
             .stderr_tail
             .lock()
             .ok()
-            .map(|t| t.iter().rev().take(3).rev().cloned().collect::<Vec<_>>().join(" / "))
+            .map(|t| {
+                t.iter()
+                    .rev()
+                    .take(3)
+                    .rev()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            })
             .filter(|s| !s.is_empty());
         self.push(AcpEvent::Error(match why {
             Some(w) => format!("agent process exited: {w}"),
@@ -625,7 +684,10 @@ impl Acp {
             }
             "fs/read_text_file" => {
                 let id = msg.get("id").cloned().unwrap_or(Value::Null);
-                let p = msg.get("params").and_then(|p| p.get("path")).and_then(|s| s.as_str());
+                let p = msg
+                    .get("params")
+                    .and_then(|p| p.get("path"))
+                    .and_then(|s| s.as_str());
                 match p.map(|p| read_text_slice(p, msg.get("params"))) {
                     Some(Ok(content)) => self.reply(id, json!({ "content": content })),
                     _ => self.reply_err(id, "read failed"),
@@ -635,8 +697,10 @@ impl Acp {
                 let id = msg.get("id").cloned().unwrap_or(Value::Null);
                 let params = msg.get("params");
                 let path = params.and_then(|p| p.get("path")).and_then(|s| s.as_str());
-                let content =
-                    params.and_then(|p| p.get("content")).and_then(|s| s.as_str()).unwrap_or("");
+                let content = params
+                    .and_then(|p| p.get("content"))
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("");
                 match path.map(|p| write_text(p, content)) {
                     Some(Ok(())) => self.reply(id, Value::Null),
                     _ => self.reply_err(id, "write failed"),
@@ -654,7 +718,9 @@ impl Acp {
                 let pick = opts
                     .iter()
                     .find(|o| {
-                        o.get("kind").and_then(|k| k.as_str()).map(|k| k.starts_with("allow"))
+                        o.get("kind")
+                            .and_then(|k| k.as_str())
+                            .map(|k| k.starts_with("allow"))
                             == Some(true)
                     })
                     .or_else(|| opts.first())
@@ -682,7 +748,10 @@ impl Acp {
 
     /// Map a `session/update` payload onto `AcpEvent`s.
     fn on_update(&self, update: &Value) {
-        let kind = update.get("sessionUpdate").and_then(|s| s.as_str()).unwrap_or("");
+        let kind = update
+            .get("sessionUpdate")
+            .and_then(|s| s.as_str())
+            .unwrap_or("");
         match kind {
             "agent_message_chunk" => {
                 if let Some(t) = update.get("content").and_then(text_of) {
@@ -715,7 +784,12 @@ impl Acp {
                     .unwrap_or("pending")
                     .to_string();
                 let detail = tool_text(update).unwrap_or_default();
-                self.push(AcpEvent::Tool { id, title, status, detail });
+                self.push(AcpEvent::Tool {
+                    id,
+                    title,
+                    status,
+                    detail,
+                });
             }
             "user_message_chunk" => {
                 if let Some(t) = update
@@ -728,7 +802,10 @@ impl Acp {
             }
             "usage_update" => {
                 let get = |k: &str| update.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
-                self.push(AcpEvent::Usage { used: get("used"), size: get("size") });
+                self.push(AcpEvent::Usage {
+                    used: get("used"),
+                    size: get("size"),
+                });
             }
             "session_info_update" => {
                 if let Some(t) = update.get("title").and_then(|t| t.as_str()) {
@@ -752,7 +829,10 @@ impl Acp {
                         .and_then(|s| s.as_str())
                         .filter(|t| !t.is_empty())
                         .map(|t| t.to_string()),
-                    status: update.get("status").and_then(|s| s.as_str()).map(|s| s.to_string()),
+                    status: update
+                        .get("status")
+                        .and_then(|s| s.as_str())
+                        .map(|s| s.to_string()),
                     detail: tool_text(update),
                 });
             }
@@ -765,7 +845,10 @@ impl Acp {
     /// `sessionId`; the end of a prompt turn carries a `stopReason`.
     fn on_response(&self, msg: &Value) {
         if let Some(err) = msg.get("error") {
-            let m = err.get("message").and_then(|s| s.as_str()).unwrap_or("agent error");
+            let m = err
+                .get("message")
+                .and_then(|s| s.as_str())
+                .unwrap_or("agent error");
             let what = msg
                 .get("id")
                 .and_then(|i| i.as_i64())
@@ -787,7 +870,9 @@ impl Acp {
             self.push(AcpEvent::Error(text));
             return;
         }
-        let Some(result) = msg.get("result") else { return };
+        let Some(result) = msg.get("result") else {
+            return;
+        };
         // the handshake's answer carries what the adapter can do beyond the
         // protocol proper; steering is the one TIDE asks for
         if result
@@ -834,7 +919,11 @@ impl Acp {
             *self.session.lock().unwrap() = Some(sid.to_string());
             self.ready.store(true, Ordering::Relaxed);
             // flush any prompts the user sent before the session was ready
-            let pending = self.queued.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+            let pending = self
+                .queued
+                .lock()
+                .map(|mut q| std::mem::take(&mut *q))
+                .unwrap_or_default();
             for text in pending {
                 self.send_prompt(sid, &text);
             }
@@ -876,7 +965,10 @@ fn tool_text(update: &Value) -> Option<String> {
 }
 
 fn text_of(content: &Value) -> Option<String> {
-    content.get("text").and_then(|t| t.as_str()).map(|s| s.to_string())
+    content
+        .get("text")
+        .and_then(|t| t.as_str())
+        .map(|s| s.to_string())
 }
 
 /// Read a file for `fs/read_text_file`, honoring optional 1-based `line` +
@@ -920,10 +1012,22 @@ mod tests {
     #[test]
     fn the_adapter_is_installed_per_version() {
         let dir = adapter_dir().expect("HOME");
-        assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some(ADAPTER_VERSION));
-        assert!(dir.ends_with(Path::new(".config/tide/agent").join(ADAPTER_VERSION)), "{}", dir.display());
+        assert_eq!(
+            dir.file_name().and_then(|n| n.to_str()),
+            Some(ADAPTER_VERSION)
+        );
+        assert!(
+            dir.ends_with(Path::new(".config/tide/agent").join(ADAPTER_VERSION)),
+            "{}",
+            dir.display()
+        );
         let entry = adapter_entry(Path::new("/x"));
-        assert_eq!(entry, Path::new("/x/node_modules").join(ADAPTER).join("dist/index.js"));
+        assert_eq!(
+            entry,
+            Path::new("/x/node_modules")
+                .join(ADAPTER)
+                .join("dist/index.js")
+        );
     }
 
     /// The session's answer carries what it can run on. Flat rows and rows
@@ -991,7 +1095,10 @@ mod tests {
             assert_eq!(base64_decode(&text).as_deref(), Some(&bytes[..]), "n={n}");
         }
         // what a browser's FileReader hands over, prefix and newlines included
-        assert_eq!(base64_decode("data:image/png;base64,aGk=").as_deref(), Some(&b"hi"[..]));
+        assert_eq!(
+            base64_decode("data:image/png;base64,aGk=").as_deref(),
+            Some(&b"hi"[..])
+        );
         assert_eq!(base64_decode("aG\nkh\n").as_deref(), Some(&b"hi!"[..]));
         // URL-safe alphabet, and plain nonsense
         assert_eq!(base64_decode("-_8=").as_deref(), Some(&[0xfb, 0xff][..]));

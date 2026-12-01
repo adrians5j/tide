@@ -75,14 +75,24 @@ mod state_tests {
     /// running, and the dot on it has to say so.
     #[test]
     fn working_outranks_an_ending() {
-        let loudest = |states: &[AgentState]| {
-            *states.iter().max_by_key(|s| s.priority()).unwrap()
-        };
-        assert_eq!(loudest(&[AgentState::Done, AgentState::Working]), AgentState::Working);
-        assert_eq!(loudest(&[AgentState::Failed, AgentState::Working]), AgentState::Working);
-        assert_eq!(loudest(&[AgentState::Idle, AgentState::Done]), AgentState::Done);
+        let loudest = |states: &[AgentState]| *states.iter().max_by_key(|s| s.priority()).unwrap();
+        assert_eq!(
+            loudest(&[AgentState::Done, AgentState::Working]),
+            AgentState::Working
+        );
+        assert_eq!(
+            loudest(&[AgentState::Failed, AgentState::Working]),
+            AgentState::Working
+        );
+        assert_eq!(
+            loudest(&[AgentState::Idle, AgentState::Done]),
+            AgentState::Done
+        );
         // and a pane that wants an answer still comes first
-        assert_eq!(loudest(&[AgentState::Working, AgentState::Blocked]), AgentState::Blocked);
+        assert_eq!(
+            loudest(&[AgentState::Working, AgentState::Blocked]),
+            AgentState::Blocked
+        );
     }
 }
 
@@ -352,7 +362,19 @@ impl Server {
         {
             let (queue, replies, dirty, token) =
                 (queue.clone(), replies.clone(), dirty.clone(), token.clone());
-            let (refresh, reviewers, titles, viewed, info, todos, shots, summaries, tours, briefs, tabs) = (
+            let (
+                refresh,
+                reviewers,
+                titles,
+                viewed,
+                info,
+                todos,
+                shots,
+                summaries,
+                tours,
+                briefs,
+                tabs,
+            ) = (
                 refresh.clone(),
                 reviewers.clone(),
                 titles.clone(),
@@ -419,17 +441,26 @@ impl Server {
         if !self.dirty.swap(false, Ordering::Relaxed) {
             return Vec::new();
         }
-        self.queue.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+        self.queue
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 
     /// Take the replies posted to review comments since the last call.
     pub fn drain_replies(&self) -> Vec<Reply> {
-        self.replies.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+        self.replies
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 
     /// Titles proposed for this workspace since the last call.
     pub fn drain_titles(&self) -> Vec<Title> {
-        self.titles.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+        self.titles
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 
     /// Publish what `GET /workspace` answers. Cheap enough to call on every
@@ -444,32 +475,50 @@ impl Server {
 
     /// Screenshots posted since the last call.
     pub fn drain_shots(&self) -> Vec<Shot> {
-        self.shots.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+        self.shots
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 
     /// Summaries posted since the last call.
     pub fn drain_summaries(&self) -> Vec<Summary> {
-        self.summaries.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+        self.summaries
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 
     /// Code tours posted since the last call.
     pub fn drain_tours(&self) -> Vec<Tour> {
-        self.tours.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+        self.tours
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 
     /// Briefs posted since the last call.
     pub fn drain_briefs(&self) -> Vec<Brief> {
-        self.briefs.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+        self.briefs
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 
     /// Tasks filed on the todo list since the last call.
     pub fn drain_todos(&self) -> Vec<NewTodo> {
-        self.todos.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+        self.todos
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 
     /// Viewed-state batches posted since the last call.
     pub fn drain_viewed(&self) -> Vec<Viewed> {
-        self.viewed.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+        self.viewed
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 
     /// True once since the last call if anything asked TIDE to re-read git state
@@ -538,12 +587,11 @@ fn handle(
     let from = match constant_eq(given, token) {
         true => String::new(),
         false => {
-            let found = tabs
-                .lock()
-                .ok()
-                .and_then(|t| {
-                    t.iter().find(|(tok, _)| constant_eq(given, tok)).map(|(_, id)| id.clone())
-                });
+            let found = tabs.lock().ok().and_then(|t| {
+                t.iter()
+                    .find(|(tok, _)| constant_eq(given, tok))
+                    .map(|(_, id)| id.clone())
+            });
             match found {
                 Some(id) => id,
                 None => {
@@ -586,7 +634,9 @@ fn handle(
                 _ => None,
             })
             .unwrap_or(false);
-        let title = parse_field(&body, "title").map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        let title = parse_field(&body, "title")
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
         // the subtitle is its own thing: a call may move it without touching
         // the name, which is the usual case once the work has one
         let subtitle = parse_field(&body, "subtitle").map(|t| t.trim().to_string());
@@ -600,7 +650,11 @@ fn handle(
             return;
         }
         if let Ok(mut q) = titles.lock() {
-            q.push(Title { text: title.unwrap_or_default(), subtitle, force });
+            q.push(Title {
+                text: title.unwrap_or_default(),
+                subtitle,
+                force,
+            });
         }
         dirty.store(true, Ordering::Relaxed);
         respond(&mut stream, 200, "{\"ok\":true}");
@@ -633,12 +687,19 @@ fn handle(
             );
             return;
         }
-        let title = parse_field(&body, "title").unwrap_or_default().trim().to_string();
+        let title = parse_field(&body, "title")
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         if let Ok(mut q) = summaries.lock() {
             if q.len() > 32 {
                 q.remove(0);
             }
-            q.push(Summary { title, text, from: from.clone() });
+            q.push(Summary {
+                title,
+                text,
+                from: from.clone(),
+            });
         }
         dirty.store(true, Ordering::Relaxed);
         respond(&mut stream, 200, "{\"ok\":true}");
@@ -707,7 +768,11 @@ fn handle(
                 q.remove(0);
             }
             let note = parse_field(&body, "note").unwrap_or_default();
-            q.push(Shot { path: file, note: note.trim().to_string(), from: from.clone() });
+            q.push(Shot {
+                path: file,
+                note: note.trim().to_string(),
+                from: from.clone(),
+            });
         }
         dirty.store(true, Ordering::Relaxed);
         respond(&mut stream, 200, "{\"ok\":true}");
@@ -717,7 +782,11 @@ fn handle(
     // just filed) rather than having to ask
     if path == "/todo" && method == "GET" {
         let list = crate::todo::load();
-        respond(&mut stream, 200, &format!("{{\"todos\":{}}}", crate::todo::to_json(&list)));
+        respond(
+            &mut stream,
+            200,
+            &format!("{{\"todos\":{}}}", crate::todo::to_json(&list)),
+        );
         return;
     }
     // things to come back to: one task, or a batch of them under one group
@@ -748,7 +817,10 @@ fn handle(
     // the branch. An agent putting that in a PR body has to ask: the title is
     // the human's, and it changes while the session runs.
     if path == "/workspace" {
-        let body = info.lock().map(|i| i.clone()).unwrap_or_else(|_| "{}".to_string());
+        let body = info
+            .lock()
+            .map(|i| i.clone())
+            .unwrap_or_else(|_| "{}".to_string());
         respond(&mut stream, 200, &body);
         return;
     }
@@ -795,7 +867,11 @@ fn handle(
         return;
     }
     let Some(report) = parse_report(&body) else {
-        respond(&mut stream, 400, "{\"error\":\"want {\\\"state\\\":\\\"working|blocked|done|failed\\\"}\"}");
+        respond(
+            &mut stream,
+            400,
+            "{\"error\":\"want {\\\"state\\\":\\\"working|blocked|done|failed\\\"}\"}",
+        );
         return;
     };
     if let Ok(mut q) = queue.lock() {
@@ -811,9 +887,7 @@ fn handle(
 
 /// Request line + headers + body. Only what these three routes need: no
 /// chunked encoding, no keep-alive, 8 KiB body cap.
-fn read_request(
-    stream: &mut TcpStream,
-) -> Option<(String, String, Vec<(String, String)>, String)> {
+fn read_request(stream: &mut TcpStream) -> Option<(String, String, Vec<(String, String)>, String)> {
     let mut reader = BufReader::new(stream.try_clone().ok()?);
     let mut line = String::new();
     reader.read_line(&mut line).ok()?;
@@ -849,7 +923,12 @@ fn read_request(
     if len > 0 {
         reader.read_exact(&mut body).ok()?;
     }
-    Some((method, path, headers, String::from_utf8_lossy(&body).to_string()))
+    Some((
+        method,
+        path,
+        headers,
+        String::from_utf8_lossy(&body).to_string(),
+    ))
 }
 
 fn parse_report(body: &str) -> Option<Report> {
@@ -870,7 +949,11 @@ fn parse_report(body: &str) -> Option<Report> {
         .filter(|c| !c.is_control())
         .take(200)
         .collect();
-    Some(Report { pane, state, summary })
+    Some(Report {
+        pane,
+        state,
+        summary,
+    })
 }
 
 fn parse_reply(body: &str) -> Option<Reply> {
@@ -897,10 +980,13 @@ fn parse_reply(body: &str) -> Option<Reply> {
 /// None when Tailscale isn't installed, isn't logged in, or is stopped, and
 /// that's the honest answer: the link falls back to the local names.
 fn tailnet_host() -> Option<String> {
-    let bin = ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale",
-               "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
-        .into_iter()
-        .find(|p| std::path::Path::new(p).exists())?;
+    let bin = [
+        "/usr/local/bin/tailscale",
+        "/opt/homebrew/bin/tailscale",
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+    ]
+    .into_iter()
+    .find(|p| std::path::Path::new(p).exists())?;
     let out = std::process::Command::new(bin)
         .args(["status", "--json"])
         .output()
@@ -911,7 +997,12 @@ fn tailnet_host() -> Option<String> {
     if v.get("BackendState").and_then(|b| b.as_str()) != Some("Running") {
         return None;
     }
-    let name = v.get("Self")?.get("DNSName")?.as_str()?.trim_end_matches('.').to_string();
+    let name = v
+        .get("Self")?
+        .get("DNSName")?
+        .as_str()?
+        .trim_end_matches('.')
+        .to_string();
     (!name.is_empty()).then_some(name)
 }
 
@@ -942,7 +1033,11 @@ fn lan_ip() -> Option<String> {
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())?
         .lines()
-        .find_map(|l| l.trim().strip_prefix("interface:").map(|s| s.trim().to_string()))?;
+        .find_map(|l| {
+            l.trim()
+                .strip_prefix("interface:")
+                .map(|s| s.trim().to_string())
+        })?;
     let out = std::process::Command::new("ipconfig")
         .args(["getifaddr", &iface])
         .output()
@@ -958,7 +1053,9 @@ fn lan_ip() -> Option<String> {
 /// own. An item carrying an `id` edits that task instead of filing one, and
 /// only the fields it mentions are touched.
 fn parse_todos(body: &str) -> Vec<NewTodo> {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else { return Vec::new() };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
     // `None` is "the request never said", which an edit has to tell apart from
     // "set this to nothing"
     let opt = |v: Option<&serde_json::Value>, cap: usize| -> Option<String> {
@@ -975,7 +1072,8 @@ fn parse_todos(body: &str) -> Vec<NewTodo> {
             other => other.clone(),
         };
         let id = opt(item.get("id"), 40).unwrap_or_default();
-        let text = opt(item.get("text").or_else(|| item.get("title")), 400).filter(|t| !t.is_empty());
+        let text =
+            opt(item.get("text").or_else(|| item.get("title")), 400).filter(|t| !t.is_empty());
         // a new task needs something to say; an edit only needs to say which one
         if id.is_empty() && text.is_none() {
             return None;
@@ -984,9 +1082,16 @@ fn parse_todos(body: &str) -> Vec<NewTodo> {
         Some(NewTodo {
             // an edit keeps the group it has unless it names a new one: the
             // batch's group is for the batch's own tasks
-            group: if id.is_empty() { group.or_else(|| fallback.clone()) } else { group },
+            group: if id.is_empty() {
+                group.or_else(|| fallback.clone())
+            } else {
+                group
+            },
             id,
-            delete: item.get("delete").and_then(|d| d.as_bool()).unwrap_or(false),
+            delete: item
+                .get("delete")
+                .and_then(|d| d.as_bool())
+                .unwrap_or(false),
             text,
             details: opt(item.get("details").or_else(|| item.get("body")), 4000),
             category: opt(item.get("category"), 20).map(|s| s.to_lowercase()),
@@ -997,9 +1102,11 @@ fn parse_todos(body: &str) -> Vec<NewTodo> {
         })
     };
     match v.get("todos") {
-        Some(serde_json::Value::Array(a)) => {
-            a.iter().filter_map(|i| one(i, &shared_group)).take(100).collect()
-        }
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(|i| one(i, &shared_group))
+            .take(100)
+            .collect(),
         _ => one(&v, &shared_group).into_iter().collect(),
     }
 }
@@ -1014,7 +1121,12 @@ fn parse_todos(body: &str) -> Vec<NewTodo> {
 fn parse_tour(body: &str) -> Option<Tour> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
     let clean = |s: &str, cap: usize| -> String {
-        s.chars().filter(|c| *c == '\n' || !c.is_control()).take(cap).collect::<String>().trim().to_string()
+        s.chars()
+            .filter(|c| *c == '\n' || !c.is_control())
+            .take(cap)
+            .collect::<String>()
+            .trim()
+            .to_string()
     };
     let num = |x: Option<&serde_json::Value>| -> Option<usize> {
         match x? {
@@ -1037,7 +1149,10 @@ fn parse_tour(body: &str) -> Option<Tour> {
             other => other.clone(),
         };
         let file = clean(
-            item.get("file").or_else(|| item.get("path")).and_then(|f| f.as_str()).unwrap_or(""),
+            item.get("file")
+                .or_else(|| item.get("path"))
+                .and_then(|f| f.as_str())
+                .unwrap_or(""),
             500,
         );
         if file.is_empty() {
@@ -1051,7 +1166,10 @@ fn parse_tour(body: &str) -> Option<Tour> {
             file,
             line,
             end,
-            title: clean(item.get("title").and_then(|t| t.as_str()).unwrap_or(""), 120),
+            title: clean(
+                item.get("title").and_then(|t| t.as_str()).unwrap_or(""),
+                120,
+            ),
             group: clean(
                 item.get("group")
                     .or_else(|| item.get("section"))
@@ -1092,7 +1210,12 @@ fn parse_tour(body: &str) -> Option<Tour> {
 pub fn parse_brief(body: &str) -> Option<Brief> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
     let clean = |s: &str, cap: usize| -> String {
-        s.chars().filter(|c| *c == '\n' || !c.is_control()).take(cap).collect::<String>().trim().to_string()
+        s.chars()
+            .filter(|c| *c == '\n' || !c.is_control())
+            .take(cap)
+            .collect::<String>()
+            .trim()
+            .to_string()
     };
     let str_at = |item: &serde_json::Value, keys: &[&str], cap: usize| -> String {
         for k in keys {
@@ -1180,7 +1303,11 @@ fn parse_tldr(v: Option<&serde_json::Value>) -> Vec<String> {
         Some(serde_json::Value::String(s)) => s.lines().map(tidy).collect(),
         _ => Vec::new(),
     };
-    lines.into_iter().filter(|l| !l.is_empty()).take(6).collect()
+    lines
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .take(6)
+        .collect()
 }
 
 /// The picture on one slide, or `None` when there isn't one worth drawing.
@@ -1225,21 +1352,36 @@ fn parse_slide_files(v: Option<&serde_json::Value>) -> Vec<(String, usize)> {
 fn parse_diagram(v: Option<&serde_json::Value>) -> Option<BriefDiagram> {
     let v = v?;
     let clean = |s: &str, cap: usize| -> String {
-        s.chars().filter(|c| !c.is_control()).take(cap).collect::<String>().trim().to_string()
+        s.chars()
+            .filter(|c| !c.is_control())
+            .take(cap)
+            .collect::<String>()
+            .trim()
+            .to_string()
     };
     // `"diagram": [ … ]` is a bare node list, which reads as a grid
     let (kind, nodes_val, caption, edges_val) = match v {
         serde_json::Value::Array(_) => ("parts".to_string(), Some(v), String::new(), None),
         serde_json::Value::Object(_) => (
-            clean(v.get("kind").or_else(|| v.get("type")).and_then(|k| k.as_str()).unwrap_or(""), 20)
-                .to_lowercase(),
-            v.get("nodes").or_else(|| v.get("boxes")).or_else(|| v.get("steps")),
+            clean(
+                v.get("kind")
+                    .or_else(|| v.get("type"))
+                    .and_then(|k| k.as_str())
+                    .unwrap_or(""),
+                20,
+            )
+            .to_lowercase(),
+            v.get("nodes")
+                .or_else(|| v.get("boxes"))
+                .or_else(|| v.get("steps")),
             clean(v.get("caption").and_then(|c| c.as_str()).unwrap_or(""), 160),
             v.get("edges").or_else(|| v.get("labels")),
         ),
         _ => return None,
     };
-    let serde_json::Value::Array(raw) = nodes_val? else { return None };
+    let serde_json::Value::Array(raw) = nodes_val? else {
+        return None;
+    };
     let mut nodes = Vec::new();
     for n in raw.iter().take(12) {
         // a node given as a bare string is just its label
@@ -1248,14 +1390,23 @@ fn parse_diagram(v: Option<&serde_json::Value>) -> Option<BriefDiagram> {
             other => other.clone(),
         };
         let label = clean(
-            n.get("label").or_else(|| n.get("name")).or_else(|| n.get("title"))
-                .and_then(|l| l.as_str()).unwrap_or(""),
+            n.get("label")
+                .or_else(|| n.get("name"))
+                .or_else(|| n.get("title"))
+                .and_then(|l| l.as_str())
+                .unwrap_or(""),
             60,
         );
         if label.is_empty() {
             continue;
         }
-        let file = clean(n.get("file").or_else(|| n.get("path")).and_then(|f| f.as_str()).unwrap_or(""), 500);
+        let file = clean(
+            n.get("file")
+                .or_else(|| n.get("path"))
+                .and_then(|f| f.as_str())
+                .unwrap_or(""),
+            500,
+        );
         let (file, glued, _) = split_line_suffix(&file);
         let line = match n.get("line") {
             Some(serde_json::Value::Number(x)) => x.as_u64().map(|x| x as usize),
@@ -1266,9 +1417,21 @@ fn parse_diagram(v: Option<&serde_json::Value>) -> Option<BriefDiagram> {
         .unwrap_or(0);
         nodes.push(BriefNode {
             label,
-            note: clean(n.get("note").or_else(|| n.get("sub")).and_then(|x| x.as_str()).unwrap_or(""), 60),
-            mark: clean(n.get("mark").or_else(|| n.get("state")).and_then(|x| x.as_str()).unwrap_or(""), 12)
-                .to_lowercase(),
+            note: clean(
+                n.get("note")
+                    .or_else(|| n.get("sub"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or(""),
+                60,
+            ),
+            mark: clean(
+                n.get("mark")
+                    .or_else(|| n.get("state"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or(""),
+                12,
+            )
+            .to_lowercase(),
             file,
             line,
         });
@@ -1292,9 +1455,12 @@ fn parse_diagram(v: Option<&serde_json::Value>) -> Option<BriefDiagram> {
                 serde_json::Value::String(s) => clean(s, 40),
                 // `[from, to, "label"]` and `{"label": …}` both arrive; only
                 // the label is used, since the chain is the order of the nodes
-                serde_json::Value::Array(t) => {
-                    t.iter().filter_map(|x| x.as_str()).next_back().map(|s| clean(s, 40)).unwrap_or_default()
-                }
+                serde_json::Value::Array(t) => t
+                    .iter()
+                    .filter_map(|x| x.as_str())
+                    .next_back()
+                    .map(|s| clean(s, 40))
+                    .unwrap_or_default(),
                 serde_json::Value::Object(_) => {
                     clean(e.get("label").and_then(|x| x.as_str()).unwrap_or(""), 40)
                 }
@@ -1303,7 +1469,12 @@ fn parse_diagram(v: Option<&serde_json::Value>) -> Option<BriefDiagram> {
             .collect(),
         _ => Vec::new(),
     };
-    Some(BriefDiagram { kind, caption, nodes, edges })
+    Some(BriefDiagram {
+        kind,
+        caption,
+        nodes,
+        edges,
+    })
 }
 
 /// `src/a.ts:67-72` → `("src/a.ts", Some(67), Some(72))`. Anything that isn't a
@@ -1336,9 +1507,12 @@ fn parse_viewed(body: &str) -> Option<Viewed> {
     };
     let paths: Vec<String> = match v.get("paths").or_else(|| v.get("path"))? {
         serde_json::Value::String(s) => one(s).into_iter().collect(),
-        serde_json::Value::Array(a) => {
-            a.iter().filter_map(|p| p.as_str()).filter_map(one).take(2000).collect()
-        }
+        serde_json::Value::Array(a) => a
+            .iter()
+            .filter_map(|p| p.as_str())
+            .filter_map(one)
+            .take(2000)
+            .collect(),
         _ => return None,
     };
     if paths.is_empty() {
@@ -1349,7 +1523,10 @@ fn parse_viewed(body: &str) -> Option<Viewed> {
         serde_json::Value::String(s) => Some(!matches!(s.trim(), "false" | "0" | "no")),
         _ => None,
     });
-    Some(Viewed { paths, viewed: viewed.unwrap_or(true) })
+    Some(Viewed {
+        paths,
+        viewed: viewed.unwrap_or(true),
+    })
 }
 
 /// The pictures attached to a phone message: `[{"mime":…,"b64":…}]`. Anything
@@ -1376,7 +1553,14 @@ fn parse_imgs(v: &serde_json::Value) -> Vec<(String, String)> {
 /// One string field of a JSON body, stripped of control characters and capped.
 fn parse_field(body: &str, key: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
-    Some(v.get(key)?.as_str()?.chars().filter(|c| !c.is_control()).take(120).collect())
+    Some(
+        v.get(key)?
+            .as_str()?
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(120)
+            .collect(),
+    )
 }
 
 /// One listener for every workspace, so a phone sees the whole window rather
@@ -1452,8 +1636,12 @@ pub fn start_ngrok(
     std::thread::spawn(move || {
         use std::io::BufRead;
         for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
-            let Some(url) = v.get("url").and_then(|u| u.as_str()) else { continue };
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            let Some(url) = v.get("url").and_then(|u| u.as_str()) else {
+                continue;
+            };
             if !url.starts_with("http") {
                 continue;
             }
@@ -1506,7 +1694,8 @@ impl RemoteHub {
         let snapshot = Arc::new(Mutex::new("{\"wss\":[],\"msgs\":[]}".to_string()));
         let wanted = Arc::new(Mutex::new(0usize));
         let said: Arc<Mutex<Vec<Said>>> = Arc::new(Mutex::new(Vec::new()));
-        let imgs: Arc<Mutex<HashMap<u64, (String, Vec<u8>)>>> = Arc::new(Mutex::new(HashMap::new()));
+        let imgs: Arc<Mutex<HashMap<u64, (String, Vec<u8>)>>> =
+            Arc::new(Mutex::new(HashMap::new()));
         let seen = Arc::new(Mutex::new(None));
         {
             let (snapshot, wanted, said, seen, imgs, token) = (
@@ -1591,11 +1780,17 @@ impl RemoteHub {
     /// Both names, re-read at most once a minute.
     fn hosts(&self) -> Hosts {
         const FOR: std::time::Duration = std::time::Duration::from_secs(60);
-        let Ok(mut slot) = self.addr.lock() else { return Hosts::default() };
+        let Ok(mut slot) = self.addr.lock() else {
+            return Hosts::default();
+        };
         match &*slot {
             Some((h, at)) if at.elapsed() < FOR => h.clone(),
             _ => {
-                let h = Hosts { tailnet: tailnet_host(), mdns: mdns_host(), ip: lan_ip() };
+                let h = Hosts {
+                    tailnet: tailnet_host(),
+                    mdns: mdns_host(),
+                    ip: lan_ip(),
+                };
                 *slot = Some((h.clone(), std::time::Instant::now()));
                 h
             }
@@ -1625,7 +1820,10 @@ impl RemoteHub {
     /// Is this picture already on the server? Asked before the bytes are
     /// cloned, so an unchanged transcript costs nothing to republish.
     pub fn has_img(&self, id: u64) -> bool {
-        self.imgs.lock().map(|m| m.contains_key(&id)).unwrap_or(true)
+        self.imgs
+            .lock()
+            .map(|m| m.contains_key(&id))
+            .unwrap_or(true)
     }
 
     /// Keep a picture for the phone to fetch. Old ones go when the store is
@@ -1641,7 +1839,10 @@ impl RemoteHub {
     }
 
     pub fn drain_said(&self) -> Vec<Said> {
-        self.said.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
+        self.said
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 }
 
@@ -1664,7 +1865,10 @@ fn serve_phone(
         respond(&mut stream, 200, "{\"ok\":true}");
         return;
     }
-    let (path, query) = path.split_once('?').map(|(p, q)| (p.to_string(), q.to_string())).unwrap_or((path, String::new()));
+    let (path, query) = path
+        .split_once('?')
+        .map(|(p, q)| (p.to_string(), q.to_string()))
+        .unwrap_or((path, String::new()));
     let param = |k: &str| {
         query
             .split('&')
@@ -1697,7 +1901,10 @@ fn serve_phone(
                     *w = n;
                 }
             }
-            let body = snapshot.lock().map(|s| s.clone()).unwrap_or_else(|_| "{}".into());
+            let body = snapshot
+                .lock()
+                .map(|s| s.clone())
+                .unwrap_or_else(|_| "{}".into());
             respond(&mut stream, 200, &body);
         }
         "/say" if method == "POST" => {
@@ -1718,7 +1925,9 @@ fn serve_phone(
                 respond(&mut stream, 400, "{\"error\":\"nothing to send\"}");
                 return;
             }
-            let ws = param("ws").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+            let ws = param("ws")
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(0);
             if let Ok(mut q) = said.lock() {
                 q.push(Said { ws, text, imgs });
             }
@@ -2412,7 +2621,10 @@ fn constant_eq(a: &str, b: &str) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    a.bytes()
+        .zip(b.bytes())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
 }
 
 #[cfg(test)]
@@ -2422,7 +2634,9 @@ mod tests {
     /// Fire one request at the server and return the status line + body.
     fn post(port: u16, path: &str, token: Option<&str>, body: &str) -> String {
         let mut c = TcpStream::connect(("127.0.0.1", port)).expect("connect");
-        let auth = token.map(|t| format!("X-Tide-Token: {t}\r\n")).unwrap_or_default();
+        let auth = token
+            .map(|t| format!("X-Tide-Token: {t}\r\n"))
+            .unwrap_or_default();
         let req = format!(
             "POST {path} HTTP/1.1\r\nHost: localhost\r\n{auth}Content-Length: {}\r\n\r\n{body}",
             body.len()
@@ -2435,7 +2649,9 @@ mod tests {
 
     fn get(port: u16, path: &str, token: Option<&str>) -> String {
         let mut c = TcpStream::connect(("127.0.0.1", port)).expect("connect");
-        let auth = token.map(|t| format!("X-Tide-Token: {t}\r\n")).unwrap_or_default();
+        let auth = token
+            .map(|t| format!("X-Tide-Token: {t}\r\n"))
+            .unwrap_or_default();
         let req = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{auth}\r\n");
         c.write_all(req.as_bytes()).unwrap();
         let mut out = String::new();
@@ -2505,8 +2721,14 @@ mod tests {
         assert_eq!(t.steps.len(), 3);
         assert_eq!((t.steps[0].line, t.steps[0].end), (67, 72));
         assert_eq!(t.steps[0].text, "saves it");
-        assert_eq!(t.steps[0].group, "The API side", "stops can say which part they belong to");
-        assert_eq!(t.steps[1].group, "", "and a tour that doesn't group itself still works");
+        assert_eq!(
+            t.steps[0].group, "The API side",
+            "stops can say which part they belong to"
+        );
+        assert_eq!(
+            t.steps[1].group, "",
+            "and a tour that doesn't group itself still works"
+        );
         // the lines may ride on the path, and `desc` is accepted for `text`
         assert_eq!(t.steps[1].file, "src/loop.ts");
         assert_eq!((t.steps[1].line, t.steps[1].end), (39, 44));
@@ -2523,9 +2745,18 @@ mod tests {
     fn an_empty_tour_clears_and_a_broken_one_is_refused() {
         let s = Server::start("tok".into()).unwrap();
         assert!(post(s.port, "/tour", Some("tok"), "{\"steps\":[]}").starts_with("HTTP/1.1 200"));
-        assert_eq!(s.drain_tours().len(), 1, "an empty tour still arrives: it means stop");
-        assert!(post(s.port, "/tour", Some("tok"), "{\"steps\":[{\"text\":\"x\"}]}")
-            .starts_with("HTTP/1.1 400"));
+        assert_eq!(
+            s.drain_tours().len(),
+            1,
+            "an empty tour still arrives: it means stop"
+        );
+        assert!(post(
+            s.port,
+            "/tour",
+            Some("tok"),
+            "{\"steps\":[{\"text\":\"x\"}]}"
+        )
+        .starts_with("HTTP/1.1 400"));
         assert!(post(s.port, "/tour", Some("tok"), "{\"title\":\"x\"}").starts_with("HTTP/1.1 400"));
         assert!(post(s.port, "/tour", None, "{\"steps\":[]}").starts_with("HTTP/1.1 403"));
         assert!(s.drain_tours().is_empty());
@@ -2535,7 +2766,8 @@ mod tests {
     #[test]
     fn queues_filed_todos() {
         let s = Server::start("tok".into()).unwrap();
-        let body = "{\"todos\":[{\"text\":\"drop the shim\",\"category\":\"refactor\",\"scope\":\"api\"},\
+        let body =
+            "{\"todos\":[{\"text\":\"drop the shim\",\"category\":\"refactor\",\"scope\":\"api\"},\
                     \"chase the flaky test\"],\"group\":\"license flags\"}";
         assert!(post(s.port, "/todo", Some("tok"), body).starts_with("HTTP/1.1 200"));
         let filed = s.drain_todos();
@@ -2550,16 +2782,23 @@ mod tests {
         // a bare string in the array is just the text, and both take the batch's
         // group
         assert_eq!(filed[1].text.as_deref(), Some("chase the flaky test"));
-        assert!(filed.iter().all(|t| t.group.as_deref() == Some("license flags")));
+        assert!(filed
+            .iter()
+            .all(|t| t.group.as_deref() == Some("license flags")));
         // one task on its own works too
-        assert!(post(s.port, "/todo", Some("tok"), "{\"text\":\"ask mate\"}")
-            .starts_with("HTTP/1.1 200"));
+        assert!(
+            post(s.port, "/todo", Some("tok"), "{\"text\":\"ask mate\"}")
+                .starts_with("HTTP/1.1 200")
+        );
         assert_eq!(s.drain_todos()[0].text.as_deref(), Some("ask mate"));
         // and the list reads back, so an agent can see what's on it
         let resp = get(s.port, "/todo", Some("tok"));
         assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
         assert!(resp.contains("\"todos\":["), "{resp}");
-        assert!(get(s.port, "/todo", None).starts_with("HTTP/1.1 403"), "reading needs the token");
+        assert!(
+            get(s.port, "/todo", None).starts_with("HTTP/1.1 403"),
+            "reading needs the token"
+        );
         // nothing to file is a bad request, not an empty batch
         assert!(post(s.port, "/todo", Some("tok"), "{\"todos\":[]}").starts_with("HTTP/1.1 400"));
         assert!(post(s.port, "/todo", Some("tok"), "{\"text\":\"  \"}").starts_with("HTTP/1.1 400"));
@@ -2584,8 +2823,9 @@ mod tests {
         assert!(q[1].delete);
         // an id alone is enough to be worth queueing, where text alone would be
         // a new task
-        assert!(post(s.port, "/todo", Some("tok"), "{\"id\":\"58w65\"}")
-            .starts_with("HTTP/1.1 200"));
+        assert!(
+            post(s.port, "/todo", Some("tok"), "{\"id\":\"58w65\"}").starts_with("HTTP/1.1 200")
+        );
         assert_eq!(s.drain_todos()[0].id, "58w65");
     }
 
@@ -2594,8 +2834,13 @@ mod tests {
     #[test]
     fn a_subtitle_rides_the_title_route() {
         let s = Server::start("tok".into()).unwrap();
-        assert!(post(s.port, "/title", Some("tok"), "{\"subtitle\":\"UI auto syncing\"}")
-            .starts_with("HTTP/1.1 200"));
+        assert!(post(
+            s.port,
+            "/title",
+            Some("tok"),
+            "{\"subtitle\":\"UI auto syncing\"}"
+        )
+        .starts_with("HTTP/1.1 200"));
         let q = s.drain_titles();
         assert_eq!(q.len(), 1);
         assert!(q[0].text.is_empty(), "no name was proposed");
@@ -2612,8 +2857,10 @@ mod tests {
         assert_eq!(q[0].text, "feat: ai chat");
         assert_eq!(q[0].subtitle.as_deref(), Some(""), "said, and said empty");
         // a title alone leaves the subtitle alone
-        assert!(post(s.port, "/title", Some("tok"), "{\"title\":\"feat: x\"}")
-            .starts_with("HTTP/1.1 200"));
+        assert!(
+            post(s.port, "/title", Some("tok"), "{\"title\":\"feat: x\"}")
+                .starts_with("HTTP/1.1 200")
+        );
         assert_eq!(s.drain_titles()[0].subtitle, None);
         // and a call that says neither is a bad request
         assert!(post(s.port, "/title", Some("tok"), "{}").starts_with("HTTP/1.1 400"));
@@ -2672,10 +2919,14 @@ mod tests {
         assert!(s.drain_briefs()[0].slides[0].diagram.is_none());
         // and nothing to show is a bad request, not an empty deck
         assert!(post(s.port, "/brief", Some("tok"), "{\"slides\":[]}").starts_with("HTTP/1.1 400"));
-        assert!(post(s.port, "/brief", Some("tok"), "{\"title\":\"x\"}").starts_with("HTTP/1.1 400"));
+        assert!(
+            post(s.port, "/brief", Some("tok"), "{\"title\":\"x\"}").starts_with("HTTP/1.1 400")
+        );
         assert!(s.drain_briefs().is_empty());
-        assert!(post(s.port, "/brief", None, "{\"slides\":[{\"title\":\"x\"}]}")
-            .starts_with("HTTP/1.1 403"));
+        assert!(
+            post(s.port, "/brief", None, "{\"slides\":[{\"title\":\"x\"}]}")
+                .starts_with("HTTP/1.1 403")
+        );
     }
 
     /// TIDE writes `made` and `oid` into the copy it keeps on disk, and reads
@@ -2696,8 +2947,11 @@ mod tests {
         .expect("a brief");
         assert_eq!(
             b.slides[0].files,
-            vec![("packages/x/src/A.ts".to_string(), 84), ("src/B.ts".to_string(), 4),
-                 ("src/A.ts".to_string(), 0)],
+            vec![
+                ("packages/x/src/A.ts".to_string(), 84),
+                ("src/B.ts".to_string(), 4),
+                ("src/A.ts".to_string(), 0)
+            ],
             "the line rides on the path or beside it, `./` goes, and a row with no path is dropped"
         );
         // one file given without the array around it
@@ -2715,8 +2969,11 @@ mod tests {
                 "slides":[{"title":"A","text":"B"}]}"#,
         )
         .expect("a brief");
-        assert_eq!(b.tldr, vec!["First line.", "Second line.", "Third line."],
-            "the bullet is drawn, not typed, and an empty line is not a point");
+        assert_eq!(
+            b.tldr,
+            vec!["First line.", "Second line.", "Third line."],
+            "the bullet is drawn, not typed, and an empty line is not a point"
+        );
 
         // written as one string instead of a list, which is the likelier slip
         let one = parse_brief("{\"tldr\":\"- A.\\n- B.\",\"slides\":[{\"title\":\"A\"}]}")
@@ -2732,8 +2989,15 @@ mod tests {
     fn a_kept_brief_remembers_when_and_against_what() {
         let posted = "{\"slides\":[{\"title\":\"A\",\"text\":\"B\"}]}";
         let fresh = parse_brief(posted).expect("a brief");
-        assert_eq!((fresh.made, fresh.oid.as_str()), (0, ""), "the agent never sends these");
-        assert_eq!(fresh.raw, posted, "kept verbatim, so TIDE can write it straight back");
+        assert_eq!(
+            (fresh.made, fresh.oid.as_str()),
+            (0, ""),
+            "the agent never sends these"
+        );
+        assert_eq!(
+            fresh.raw, posted,
+            "kept verbatim, so TIDE can write it straight back"
+        );
         assert!(fresh.read.is_empty(), "nor this one");
         let kept = "{\"slides\":[{\"title\":\"A\",\"text\":\"B\"}],\"made\":1700000000,\"oid\":\"a1b2c3d\",\"read\":[0,0,9]}";
         let back = parse_brief(kept).expect("a brief");
@@ -2754,14 +3018,18 @@ mod tests {
         let got = s.drain_summaries();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].text, "Done:\n- merged next\n- tests pass");
-        assert!(got[0].title.is_empty(), "no title given, so the card names itself");
+        assert!(
+            got[0].title.is_empty(),
+            "no title given, so the card names itself"
+        );
         // a title rides along when there is one
         let titled = "{\"title\":\"Merged origin/next\",\"text\":\"all green\"}";
         assert!(post(s.port, "/summary", Some("tok"), titled).starts_with("HTTP/1.1 200"));
         assert_eq!(s.drain_summaries()[0].title, "Merged origin/next");
         // nothing to say is a bad request, not an empty card
-        assert!(post(s.port, "/summary", Some("tok"), "{\"text\":\"  \"}")
-            .starts_with("HTTP/1.1 400"));
+        assert!(
+            post(s.port, "/summary", Some("tok"), "{\"text\":\"  \"}").starts_with("HTTP/1.1 400")
+        );
         assert!(s.drain_summaries().is_empty());
         assert!(post(s.port, "/summary", None, "{\"text\":\"x\"}").starts_with("HTTP/1.1 403"));
     }
@@ -2799,7 +3067,12 @@ mod tests {
         );
         // a tab that has been closed can't post any more
         s.drop_tab("one");
-        let got = post(s.port, "/shot", Some("tab-one-token"), "{\"path\":\"./a.png\"}");
+        let got = post(
+            s.port,
+            "/shot",
+            Some("tab-one-token"),
+            "{\"path\":\"./a.png\"}",
+        );
         assert!(got.starts_with("HTTP/1.1 403"), "{got}");
         // …and the workspace's own token still works
         let got = post(s.port, "/shot", Some("ws-token"), "{\"path\":\"./a.png\"}");
@@ -2821,9 +3094,15 @@ mod tests {
             c.read_to_string(&mut out).unwrap();
             out
         };
-        assert!(pre.starts_with("HTTP/1.1 200"), "a preflight carries no token: {pre}");
+        assert!(
+            pre.starts_with("HTTP/1.1 200"),
+            "a preflight carries no token: {pre}"
+        );
         assert!(pre.contains("Access-Control-Allow-Origin: *"), "{pre}");
-        assert!(pre.contains("Access-Control-Allow-Methods: GET, POST, OPTIONS"), "{pre}");
+        assert!(
+            pre.contains("Access-Control-Allow-Methods: GET, POST, OPTIONS"),
+            "{pre}"
+        );
         // and the answers themselves carry it
         let got = get(port, "/thread?ws=0&t=tok", None);
         assert!(got.starts_with("HTTP/1.1 200"), "{got}");
@@ -2848,7 +3127,10 @@ mod tests {
                 })
             })
             .collect();
-        assert!(wanted.len() >= 5, "expected the script to look up several ids, got {wanted:?}");
+        assert!(
+            wanted.len() >= 5,
+            "expected the script to look up several ids, got {wanted:?}"
+        );
         for id in wanted {
             assert!(
                 MOBILE_PAGE.contains(&format!("id=\"{id}\"")),
@@ -2875,8 +3157,13 @@ mod tests {
         assert!(hub.watched());
 
         // what the phone types carries the workspace it was typed in
-        assert!(post(port, "/say?ws=1&t=tok", None, "{\"text\":\"from the sofa\"}")
-            .starts_with("HTTP/1.1 200"));
+        assert!(post(
+            port,
+            "/say?ws=1&t=tok",
+            None,
+            "{\"text\":\"from the sofa\"}"
+        )
+        .starts_with("HTTP/1.1 200"));
         let said = hub.drain_said();
         assert_eq!(said.len(), 1);
         assert_eq!((said[0].ws, said[0].text.as_str()), (1, "from the sofa"));
@@ -2887,12 +3174,16 @@ mod tests {
         let body = "{\"text\":\"\",\"imgs\":[{\"mime\":\"image/png\",\"b64\":\"aGk=\"}]}";
         assert!(post(port, "/say?ws=0&t=tok", None, body).starts_with("HTTP/1.1 200"));
         let said = hub.drain_said();
-        assert_eq!(said[0].imgs, vec![("image/png".to_string(), "aGk=".to_string())]);
+        assert_eq!(
+            said[0].imgs,
+            vec![("image/png".to_string(), "aGk=".to_string())]
+        );
 
         // nothing at all is still nothing, and a non-image is dropped rather
         // than carried to the adapter to be refused there
-        assert!(post(port, "/say?ws=0&t=tok", None, "{\"text\":\"  \"}")
-            .starts_with("HTTP/1.1 400"));
+        assert!(
+            post(port, "/say?ws=0&t=tok", None, "{\"text\":\"  \"}").starts_with("HTTP/1.1 400")
+        );
         let evil = "{\"text\":\"x\",\"imgs\":[{\"mime\":\"text/html\",\"b64\":\"aGk=\"}]}";
         assert!(post(port, "/say?ws=0&t=tok", None, evil).starts_with("HTTP/1.1 200"));
         assert!(hub.drain_said()[0].imgs.is_empty());
@@ -2900,7 +3191,10 @@ mod tests {
         // and the token is the whole of the door
         assert!(get(port, "/thread?t=nope", None).starts_with("HTTP/1.1 403"));
         assert!(get(port, "/m", None).starts_with("HTTP/1.1 403"));
-        assert!(get(port, "/health?t=tok", None).starts_with("HTTP/1.1 404"), "one page, three calls");
+        assert!(
+            get(port, "/health?t=tok", None).starts_with("HTTP/1.1 404"),
+            "one page, three calls"
+        );
     }
 
     /// The workspace's own description, for a PR body that says where it came
@@ -2909,7 +3203,10 @@ mod tests {
     #[test]
     fn workspace_info_is_served_back() {
         let s = Server::start("tok".into()).unwrap();
-        assert!(get(s.port, "/workspace", Some("tok")).ends_with("{}"), "empty until the UI sets it");
+        assert!(
+            get(s.port, "/workspace", Some("tok")).ends_with("{}"),
+            "empty until the UI sets it"
+        );
         s.set_info("{\"folder\":\"wby-next4\",\"title\":\"Event Van Handler\"}".into());
         let resp = get(s.port, "/workspace", Some("tok"));
         assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
@@ -2964,17 +3261,33 @@ mod tests {
         assert!(!s.take_reviewers());
         assert!(post(s.port, "/reviewers", Some("tok"), "").starts_with("HTTP/1.1 200"));
         assert!(s.take_reviewers());
-        assert!(!s.take_reviewers(), "the flag is consumed by the first read");
+        assert!(
+            !s.take_reviewers(),
+            "the flag is consumed by the first read"
+        );
         assert!(post(s.port, "/reviewers", None, "").starts_with("HTTP/1.1 403"));
         // a title is queued for TIDE to accept or ignore
-        assert!(post(s.port, "/title", Some("tok"), "{\"title\":\"  SQL date bug \"}")
-            .starts_with("HTTP/1.1 200"));
+        assert!(post(
+            s.port,
+            "/title",
+            Some("tok"),
+            "{\"title\":\"  SQL date bug \"}"
+        )
+        .starts_with("HTTP/1.1 200"));
         let titles = s.drain_titles();
         assert_eq!(titles[0].text, "SQL date bug");
-        assert!(!titles[0].force, "a plain post never renames a named workspace");
+        assert!(
+            !titles[0].force,
+            "a plain post never renames a named workspace"
+        );
         // a rename the human asked for says so
-        assert!(post(s.port, "/title", Some("tok"), "{\"title\":\"feat: x\",\"force\":true}")
-            .starts_with("HTTP/1.1 200"));
+        assert!(post(
+            s.port,
+            "/title",
+            Some("tok"),
+            "{\"title\":\"feat: x\",\"force\":true}"
+        )
+        .starts_with("HTTP/1.1 200"));
         assert!(s.drain_titles()[0].force);
         assert!(post(s.port, "/title", Some("tok"), "{\"title\":\"\"}").starts_with("HTTP/1.1 400"));
         assert!(s.take_refresh());
@@ -2990,6 +3303,3 @@ mod tests {
         assert_eq!(reports[0].state, AgentState::Done);
     }
 }
-
-
-

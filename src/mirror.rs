@@ -96,7 +96,13 @@ impl Mirror {
                 }
             });
         }
-        Some(Mirror { frame, state, tx, dirty, stop })
+        Some(Mirror {
+            frame,
+            state,
+            tx,
+            dirty,
+            stop,
+        })
     }
 
     /// The newest frame, or `None` before the first one arrives.
@@ -145,7 +151,9 @@ impl Mirror {
     /// redraw, so this is the difference between a live page and a page that
     /// makes the editor stutter. Takes effect immediately, loosening included.
     pub fn set_fps(&self, fps: u32) {
-        let _ = self.tx.send(format!("{{\"type\":\"config\",\"maxFps\":{fps}}}"));
+        let _ = self
+            .tx
+            .send(format!("{{\"type\":\"config\",\"maxFps\":{fps}}}"));
     }
 
     /// One keystroke, down then up. `text` is what the key produces, empty for
@@ -153,11 +161,19 @@ impl Mirror {
     pub fn key(&self, key: &str, text: &str) {
         let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
         let (k, t) = (esc(key), esc(text));
-        let text_field = if t.is_empty() { String::new() } else { format!(",\"text\":\"{t}\"") };
+        let text_field = if t.is_empty() {
+            String::new()
+        } else {
+            format!(",\"text\":\"{t}\"")
+        };
         for phase in ["keyDown", "keyUp"] {
             let _ = self.tx.send(format!(
                 "{{\"type\":\"input_keyboard\",\"eventType\":\"{phase}\",\"key\":\"{k}\"{}}}",
-                if phase == "keyDown" { text_field.clone() } else { String::new() }
+                if phase == "keyDown" {
+                    text_field.clone()
+                } else {
+                    String::new()
+                }
             ));
         }
     }
@@ -194,7 +210,9 @@ fn stream_port() -> Option<u16> {
 /// not the stream's, so a bare object is read too.
 fn port_of(v: &serde_json::Value) -> Option<u16> {
     let here = |o: &serde_json::Value| {
-        o.get("port").or_else(|| o.get("streamPort")).and_then(|p| p.as_u64())
+        o.get("port")
+            .or_else(|| o.get("streamPort"))
+            .and_then(|p| p.as_u64())
     };
     let n = here(v)
         .or_else(|| v.get("data").and_then(here))
@@ -228,7 +246,9 @@ fn run(
     // after the handshake, so a slow first frame can't time the handshake out.
     // The timeout is what lets one thread both read and write: a read that
     // finds nothing returns, the queued input goes out, and round it goes.
-    let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(20)));
+    let _ = ws
+        .get_mut()
+        .set_read_timeout(Some(Duration::from_millis(20)));
     if let Ok(mut st) = state.lock() {
         st.connected = true;
         st.error = None;
@@ -274,11 +294,19 @@ fn handle(
             let seq = v.get("seq").and_then(|s| s.as_u64()).unwrap_or(0);
             let data = v.get("data").and_then(|d| d.as_str())?;
             let md = v.get("metadata");
-            let num = |k: &str| md.and_then(|m| m.get(k)).and_then(|n| n.as_f64()).unwrap_or(0.0);
+            let num = |k: &str| {
+                md.and_then(|m| m.get(k))
+                    .and_then(|n| n.as_f64())
+                    .unwrap_or(0.0)
+            };
             if let Some(image) = decode(&b64_decode(data)) {
                 let (page_w, page_h) = (num("deviceWidth") as f32, num("deviceHeight") as f32);
                 if let Ok(mut f) = frame.lock() {
-                    *f = Some(Frame { image, page_w, page_h });
+                    *f = Some(Frame {
+                        image,
+                        page_w,
+                        page_h,
+                    });
                 }
                 dirty.store(true, Ordering::Relaxed);
             }
@@ -289,7 +317,10 @@ fn handle(
         // sent on connect and on change: whether the browser is actually there
         "status" => {
             if let Ok(mut st) = state.lock() {
-                st.connected = v.get("connected").and_then(|c| c.as_bool()).unwrap_or(false);
+                st.connected = v
+                    .get("connected")
+                    .and_then(|c| c.as_bool())
+                    .unwrap_or(false);
             }
             None
         }
@@ -316,12 +347,17 @@ fn fit(w: u32, h: u32) -> Option<(u32, u32)> {
         return None;
     }
     let s = (MAX_FRAME as f32 / w as f32).min(MAX_FRAME as f32 / h as f32);
-    Some((((w as f32 * s) as u32).max(1), ((h as f32 * s) as u32).max(1)))
+    Some((
+        ((w as f32 * s) as u32).max(1),
+        ((h as f32 * s) as u32).max(1),
+    ))
 }
 
 /// JPEG bytes to the BGRA buffer gpui uploads, at a size its atlas can hold.
 fn decode(bytes: &[u8]) -> Option<Arc<RenderImage>> {
-    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).ok()?.into_rgba8();
+    let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)
+        .ok()?
+        .into_rgba8();
     // resize first, so the channel swap walks the smaller buffer
     let mut data = match fit(img.width(), img.height()) {
         Some((w, h)) => image::imageops::resize(&img, w, h, image::imageops::FilterType::Triangle),
@@ -367,7 +403,16 @@ mod tests {
     #[test]
     fn base64_round_trips_through_the_reference_encoding() {
         // the encoder next door is the one the agent channel uses
-        for case in ["", "f", "fo", "foo", "foob", "fooba", "foobar", "\u{0}\u{1}\u{ff}"] {
+        for case in [
+            "",
+            "f",
+            "fo",
+            "foo",
+            "foob",
+            "fooba",
+            "foobar",
+            "\u{0}\u{1}\u{ff}",
+        ] {
             let enc = crate::acp::base64(case.as_bytes());
             assert_eq!(b64_decode(&enc), case.as_bytes(), "{case:?}");
         }
@@ -390,7 +435,8 @@ mod tests {
         .unwrap();
         assert_eq!(port_of(&real), Some(55959));
         // and a bare object, in case the envelope ever goes away
-        let bare: serde_json::Value = serde_json::from_str(r#"{"enabled":true,"port":41000}"#).unwrap();
+        let bare: serde_json::Value =
+            serde_json::from_str(r#"{"enabled":true,"port":41000}"#).unwrap();
         assert_eq!(port_of(&bare), Some(41000));
         let none: serde_json::Value =
             serde_json::from_str(r#"{"success":true,"data":{"enabled":false,"port":0}}"#).unwrap();
@@ -412,16 +458,31 @@ mod tests {
             Some(r#"{"type":"ack","seq":41}"#)
         );
         assert!(frame.lock().unwrap().is_none());
-        assert!(!dirty.load(Ordering::Relaxed), "nothing to draw, nothing to redraw for");
+        assert!(
+            !dirty.load(Ordering::Relaxed),
+            "nothing to draw, nothing to redraw for"
+        );
     }
 
     /// A frame has to fit gpui's 1024x1024 atlas or every one of them costs a
     /// new GPU texture.
     #[test]
     fn an_oversized_frame_is_brought_under_the_atlas() {
-        assert_eq!(fit(1280, 720), Some((1000, 562)), "scaled by width, aspect kept");
-        assert_eq!(fit(800, 1400), Some((571, 1000)), "and by height when that's the long side");
-        assert_eq!(fit(900, 600), None, "a frame that already fits is left alone");
+        assert_eq!(
+            fit(1280, 720),
+            Some((1000, 562)),
+            "scaled by width, aspect kept"
+        );
+        assert_eq!(
+            fit(800, 1400),
+            Some((571, 1000)),
+            "and by height when that's the long side"
+        );
+        assert_eq!(
+            fit(900, 600),
+            None,
+            "a frame that already fits is left alone"
+        );
         // a sprite exactly filling the atlas would leave no room for the text
         // and icons that share it, so the limit sits under 1024, not at it
         assert_eq!(fit(1024, 768), Some((1000, 750)));
@@ -453,7 +514,10 @@ mod tests {
         assert_eq!(handle(msg, &frame, &state, &dirty), None, "nothing to ack");
         assert_eq!(state.lock().unwrap().url, "https://wby9.localhost/admin");
         // anything else on the wire is ignored rather than guessed at
-        assert_eq!(handle(r#"{"type":"console"}"#, &frame, &state, &dirty), None);
+        assert_eq!(
+            handle(r#"{"type":"console"}"#, &frame, &state, &dirty),
+            None
+        );
         assert_eq!(handle("not json", &frame, &state, &dirty), None);
     }
 }

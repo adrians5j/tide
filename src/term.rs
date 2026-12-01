@@ -4,13 +4,13 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color as VteColor, NamedColor, Processor, StdSyncHandler};
 use gpui::{
-    App, Bounds, ClipboardItem, Context, DispatchPhase, Element, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable,
-    GlobalElementId, InspectorElementId, KeyDownEvent, Keystroke, LayoutId, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollWheelEvent, ShapedLine, Style,
-    TextRun, Window, div, fill, font, point, prelude::*, px, relative, rgb, size,
+    div, fill, font, point, prelude::*, px, relative, rgb, size, App, Bounds, ClipboardItem,
+    Context, DispatchPhase, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
+    FocusHandle, Focusable, GlobalElementId, InspectorElementId, KeyDownEvent, Keystroke, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
+    ScrollWheelEvent, ShapedLine, Style, TextRun, Window,
 };
-use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -188,9 +188,19 @@ impl Terminal {
 
         let writer: Writer = Arc::new(Mutex::new(pair.master.take_writer().expect("writer")));
         let dirty = Arc::new(AtomicBool::new(true));
-        let proxy = EventProxy { writer: writer.clone(), dirty: dirty.clone() };
+        let proxy = EventProxy {
+            writer: writer.clone(),
+            dirty: dirty.clone(),
+        };
 
-        let term = Term::new(Config::default(), &TermDims { columns: cols, screen_lines: rows }, proxy);
+        let term = Term::new(
+            Config::default(),
+            &TermDims {
+                columns: cols,
+                screen_lines: rows,
+            },
+            proxy,
+        );
         let term: SharedTerm = Arc::new(Mutex::new(term));
 
         // reader thread: feed PTY output into the VT parser
@@ -222,7 +232,9 @@ impl Terminal {
             let dirty = dirty.clone();
             let out_at = out_at.clone();
             cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(Duration::from_millis(16)).await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
                 if dirty.swap(false, Ordering::Relaxed) {
                     out_at.store(epoch_secs(), Ordering::Relaxed);
                     if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -235,8 +247,16 @@ impl Terminal {
 
         // cursor blink (~530ms)
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(530)).await;
-            if this.update(cx, |t, cx| { t.cursor_on = !t.cursor_on; cx.notify(); }).is_err() {
+            cx.background_executor()
+                .timer(Duration::from_millis(530))
+                .await;
+            if this
+                .update(cx, |t, cx| {
+                    t.cursor_on = !t.cursor_on;
+                    cx.notify();
+                })
+                .is_err()
+            {
                 break;
             }
         })
@@ -286,7 +306,9 @@ impl Terminal {
 
     /// Select the whole word under `pos` (like a double-click in the editor).
     fn select_word_at(&mut self, pos: gpui::Point<Pixels>) {
-        let Some((col, row)) = self.cell_at0(pos) else { return };
+        let Some((col, row)) = self.cell_at0(pos) else {
+            return;
+        };
         // read the clicked display row's characters
         let chars: Vec<char> = {
             let Ok(guard) = self.term.lock() else { return };
@@ -297,7 +319,11 @@ impl Terminal {
                 if indexed.point.line.0 + scrolled == row as i32 {
                     let c = indexed.point.column.0;
                     if c < chars.len() {
-                        chars[c] = if indexed.cell.c == '\0' { ' ' } else { indexed.cell.c };
+                        chars[c] = if indexed.cell.c == '\0' {
+                            ' '
+                        } else {
+                            indexed.cell.c
+                        };
                     }
                 }
             }
@@ -320,7 +346,10 @@ impl Terminal {
         }
         self.sel_text = Some(chars[start..end].iter().collect());
         // store inclusive of the last word cell (end is one-past)
-        self.selection = Some(Sel { anchor: (row, start), head: (row, end - 1) });
+        self.selection = Some(Sel {
+            anchor: (row, start),
+            head: (row, end - 1),
+        });
     }
 
     fn clear_selection(&mut self) {
@@ -332,7 +361,10 @@ impl Terminal {
     /// Map a window position to a clamped 0-based (row, col) grid cell.
     fn sel_cell(&self, pos: gpui::Point<Pixels>) -> Option<(usize, usize)> {
         let (col, row) = self.cell_at0(pos)?;
-        Some((row.min(self.rows.saturating_sub(1)), col.min(self.cols.saturating_sub(1))))
+        Some((
+            row.min(self.rows.saturating_sub(1)),
+            col.min(self.cols.saturating_sub(1)),
+        ))
     }
 
     /// True while a TUI (vim, zellij, …) has mouse reporting enabled, in which
@@ -346,7 +378,9 @@ impl Terminal {
 
     /// Snapshot the visible grid as rows of chars (blanks for empty cells).
     fn grid_chars(&self) -> Vec<Vec<char>> {
-        let Ok(guard) = self.term.lock() else { return Vec::new() };
+        let Ok(guard) = self.term.lock() else {
+            return Vec::new();
+        };
         let content = guard.renderable_content();
         let scrolled = content.display_offset as i32;
         let mut grid = vec![vec![' '; self.cols]; self.rows];
@@ -354,7 +388,11 @@ impl Terminal {
             let r = indexed.point.line.0 + scrolled;
             let c = indexed.point.column.0;
             if r >= 0 && (r as usize) < self.rows && c < self.cols {
-                grid[r as usize][c] = if indexed.cell.c == '\0' { ' ' } else { indexed.cell.c };
+                grid[r as usize][c] = if indexed.cell.c == '\0' {
+                    ' '
+                } else {
+                    indexed.cell.c
+                };
             }
         }
         grid
@@ -369,7 +407,11 @@ impl Terminal {
         for row in start.0..=end.0 {
             let Some(line) = grid.get(row) else { continue };
             let from = if row == start.0 { start.1 } else { 0 }.min(self.cols.saturating_sub(1));
-            let to = if row == end.0 { end.1 } else { self.cols.saturating_sub(1) };
+            let to = if row == end.0 {
+                end.1
+            } else {
+                self.cols.saturating_sub(1)
+            };
             let to = to.min(self.cols.saturating_sub(1));
             if from <= to {
                 let s: String = line[from..=to].iter().collect();
@@ -390,7 +432,10 @@ impl Terminal {
         if self.cols == 0 || self.rows == 0 {
             return;
         }
-        let sel = Sel { anchor: (0, 0), head: (self.rows - 1, self.cols - 1) };
+        let sel = Sel {
+            anchor: (0, 0),
+            head: (self.rows - 1, self.cols - 1),
+        };
         self.sel_text = Some(self.extract_selection(sel));
         self.selection = Some(sel);
         self.selecting = false;
@@ -411,14 +456,25 @@ impl Terminal {
         let (report, sgr) = {
             let Ok(g) = self.term.lock() else { return };
             let m = g.mode();
-            (m.intersects(TermMode::MOUSE_MODE), m.contains(TermMode::SGR_MOUSE))
+            (
+                m.intersects(TermMode::MOUSE_MODE),
+                m.contains(TermMode::SGR_MOUSE),
+            )
         };
         if !report {
             return;
         }
-        let Some((col, row)) = self.cell_at(pos) else { return };
+        let Some((col, row)) = self.cell_at(pos) else {
+            return;
+        };
         let seq = if sgr {
-            format!("\x1b[<{};{};{}{}", button, col, row, if pressed { 'M' } else { 'm' })
+            format!(
+                "\x1b[<{};{};{}{}",
+                button,
+                col,
+                row,
+                if pressed { 'M' } else { 'm' }
+            )
         } else {
             // legacy X10: button byte + 32, coords + 32
             let cb = (button + 32) as u8;
@@ -494,7 +550,10 @@ impl Terminal {
             pixel_height: 0,
         });
         if let Ok(mut t) = self.term.lock() {
-            t.resize(TermDims { columns: cols, screen_lines: rows });
+            t.resize(TermDims {
+                columns: cols,
+                screen_lines: rows,
+            });
         }
         self.shaped_cache.clear();
         self.dirty.store(true, Ordering::Relaxed);
@@ -582,7 +641,10 @@ impl Terminal {
             // begin a tentative selection; mouse-up decides drag (select) vs a
             // plain click (forwarded to a mouse-reporting app like zellij)
             if let Some(cell) = self.sel_cell(ev.position) {
-                self.selection = Some(Sel { anchor: cell, head: cell });
+                self.selection = Some(Sel {
+                    anchor: cell,
+                    head: cell,
+                });
                 self.selecting = true;
                 self.sel_text = None;
                 cx.notify();
@@ -621,7 +683,11 @@ impl Terminal {
     }
 
     fn on_scroll(&mut self, ev: &ScrollWheelEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let report = self.term.lock().map(|g| g.mode().intersects(TermMode::MOUSE_MODE)).unwrap_or(false);
+        let report = self
+            .term
+            .lock()
+            .map(|g| g.mode().intersects(TermMode::MOUSE_MODE))
+            .unwrap_or(false);
         // A mouse wheel sends discrete line deltas — one notch has to move one
         // line, so dampening must not apply (it made a wheel need 3 notches per
         // line). Only a trackpad's momentum-driven pixel deltas get the speed
@@ -710,10 +776,17 @@ impl EntityInputHandler for Terminal {
     ) -> Option<gpui::UTF16Selection> {
         // an empty selection at the origin: enough for the input system to
         // consider this a live text destination
-        Some(gpui::UTF16Selection { range: 0..0, reversed: false })
+        Some(gpui::UTF16Selection {
+            range: 0..0,
+            reversed: false,
+        })
     }
 
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<std::ops::Range<usize>> {
+    fn marked_text_range(
+        &self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
         None
     }
 
@@ -892,11 +965,22 @@ fn indexed_rgb(i: u8) -> (u8, u8, u8) {
     match i {
         0..=15 => {
             const NC: [NamedColor; 16] = [
-                NamedColor::Black, NamedColor::Red, NamedColor::Green, NamedColor::Yellow,
-                NamedColor::Blue, NamedColor::Magenta, NamedColor::Cyan, NamedColor::White,
-                NamedColor::BrightBlack, NamedColor::BrightRed, NamedColor::BrightGreen,
-                NamedColor::BrightYellow, NamedColor::BrightBlue, NamedColor::BrightMagenta,
-                NamedColor::BrightCyan, NamedColor::BrightWhite,
+                NamedColor::Black,
+                NamedColor::Red,
+                NamedColor::Green,
+                NamedColor::Yellow,
+                NamedColor::Blue,
+                NamedColor::Magenta,
+                NamedColor::Cyan,
+                NamedColor::White,
+                NamedColor::BrightBlack,
+                NamedColor::BrightRed,
+                NamedColor::BrightGreen,
+                NamedColor::BrightYellow,
+                NamedColor::BrightBlue,
+                NamedColor::BrightMagenta,
+                NamedColor::BrightCyan,
+                NamedColor::BrightWhite,
             ];
             named_rgb(NC[i as usize])
         }
@@ -999,8 +1083,12 @@ impl Element for TerminalElement {
         let char_width = probe.width;
 
         // resize the pty/term to fit the element
-        let cols = (f32::from(bounds.size.width) / f32::from(char_width)).floor().max(1.) as usize;
-        let rows = (f32::from(bounds.size.height) / LINE_HEIGHT).floor().max(1.) as usize;
+        let cols = (f32::from(bounds.size.width) / f32::from(char_width))
+            .floor()
+            .max(1.) as usize;
+        let rows = (f32::from(bounds.size.height) / LINE_HEIGHT)
+            .floor()
+            .max(1.) as usize;
         if !self.term.read(cx).defer_resize {
             self.term.update(cx, |t, _| t.resize(cols, rows));
         }
@@ -1132,7 +1220,11 @@ impl Element for TerminalElement {
             let (s, e) = sel.ordered();
             for row in s.0..=e.0 {
                 let from = if row == s.0 { s.1 } else { 0 };
-                let to = if row == e.0 { e.1 } else { cols.saturating_sub(1) };
+                let to = if row == e.0 {
+                    e.1
+                } else {
+                    cols.saturating_sub(1)
+                };
                 if to < from {
                     continue;
                 }
@@ -1148,7 +1240,9 @@ impl Element for TerminalElement {
 
         // Pass 2: reuse cached shaped lines whose content hash is unchanged.
         // Move the cache out (not clone) so only re-used lines get cloned.
-        let old_cache = self.term.update(cx, |t, _| std::mem::take(&mut t.shaped_cache));
+        let old_cache = self
+            .term
+            .update(cx, |t, _| std::mem::take(&mut t.shaped_cache));
         let mut rows_out: Vec<(Pixels, ShapedLine)> = Vec::with_capacity(raw_rows.len());
         let mut new_cache: Vec<(u64, ShapedLine)> = Vec::with_capacity(raw_rows.len());
         for (i, (y, text, runs, hash)) in raw_rows.into_iter().enumerate() {
@@ -1208,7 +1302,13 @@ impl Element for TerminalElement {
             }
         };
 
-        TermPrepaint { rows: rows_out, bgs, decorations, cursor, scrollbar }
+        TermPrepaint {
+            rows: rows_out,
+            bgs,
+            decorations,
+            cursor,
+            scrollbar,
+        }
     }
 
     fn paint(
@@ -1239,7 +1339,15 @@ impl Element for TerminalElement {
             }
         }
         for (y, line) in prepaint.rows.drain(..) {
-            line.paint(point(_bounds.left(), y), px(LINE_HEIGHT), gpui::TextAlign::Left, None, window, cx).ok();
+            line.paint(
+                point(_bounds.left(), y),
+                px(LINE_HEIGHT),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+            .ok();
         }
         // box-drawing / block glyphs on top
         for d in prepaint.decorations.drain(..) {
@@ -1255,69 +1363,80 @@ impl Element for TerminalElement {
         // drag never extends the selection. Registering on the window (fresh
         // each paint) guarantees we keep getting move/up events mid-drag.
         let term = self.term.clone();
-        window.on_mouse_event(move |ev: &MouseMoveEvent, phase: DispatchPhase, window: &mut Window, cx| {
-            if phase != DispatchPhase::Bubble {
-                return;
-            }
-            let changed = term.update(cx, |t, cx| {
-                if !t.selecting || ev.pressed_button != Some(MouseButton::Left) {
-                    return false;
-                }
-                if let Some(cell) = t.sel_cell(ev.position) {
-                    if let Some(sel) = t.selection.as_mut() {
-                        if sel.head != cell {
-                            sel.head = cell;
-                            cx.notify();
-                            // also flag the async repaint pump (the proven-live
-                            // path used for streaming output)
-                            t.dirty.store(true, Ordering::Relaxed);
-                            return true;
-                        }
-                    }
-                }
-                false
-            });
-            // a plain notify from inside the drag's event dispatch doesn't paint
-            // until the gesture ends; force the frame so the highlight tracks live
-            if changed {
-                window.refresh();
-            }
-        });
-        let term_up = self.term.clone();
-        window.on_mouse_event(move |ev: &MouseUpEvent, phase: DispatchPhase, _window, cx| {
-            if phase != DispatchPhase::Bubble || ev.button != MouseButton::Left {
-                return;
-            }
-            term_up.update(cx, |t, cx| {
-                if !t.selecting {
+        window.on_mouse_event(
+            move |ev: &MouseMoveEvent, phase: DispatchPhase, window: &mut Window, cx| {
+                if phase != DispatchPhase::Bubble {
                     return;
                 }
-                t.selecting = false;
-                match t.selection {
-                    // a real drag → keep the selection (ready for cmd+c)
-                    Some(sel) if sel.anchor != sel.head => {
-                        t.sel_text = Some(t.extract_selection(sel));
+                let changed = term.update(cx, |t, cx| {
+                    if !t.selecting || ev.pressed_button != Some(MouseButton::Left) {
+                        return false;
                     }
-                    // a plain click (no drag) → forward it to a mouse-reporting
-                    // app so zellij/vim still get clicks; otherwise just clear
-                    _ => {
-                        t.clear_selection();
-                        if t.mouse_reporting() {
-                            t.forward_mouse(0, true, ev.position);
-                            t.forward_mouse(0, false, ev.position);
+                    if let Some(cell) = t.sel_cell(ev.position) {
+                        if let Some(sel) = t.selection.as_mut() {
+                            if sel.head != cell {
+                                sel.head = cell;
+                                cx.notify();
+                                // also flag the async repaint pump (the proven-live
+                                // path used for streaming output)
+                                t.dirty.store(true, Ordering::Relaxed);
+                                return true;
+                            }
                         }
                     }
+                    false
+                });
+                // a plain notify from inside the drag's event dispatch doesn't paint
+                // until the gesture ends; force the frame so the highlight tracks live
+                if changed {
+                    window.refresh();
                 }
-                cx.notify();
-            });
-        });
+            },
+        );
+        let term_up = self.term.clone();
+        window.on_mouse_event(
+            move |ev: &MouseUpEvent, phase: DispatchPhase, _window, cx| {
+                if phase != DispatchPhase::Bubble || ev.button != MouseButton::Left {
+                    return;
+                }
+                term_up.update(cx, |t, cx| {
+                    if !t.selecting {
+                        return;
+                    }
+                    t.selecting = false;
+                    match t.selection {
+                        // a real drag → keep the selection (ready for cmd+c)
+                        Some(sel) if sel.anchor != sel.head => {
+                            t.sel_text = Some(t.extract_selection(sel));
+                        }
+                        // a plain click (no drag) → forward it to a mouse-reporting
+                        // app so zellij/vim still get clicks; otherwise just clear
+                        _ => {
+                            t.clear_selection();
+                            if t.mouse_reporting() {
+                                t.forward_mouse(0, true, ev.position);
+                                t.forward_mouse(0, false, ev.position);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            },
+        );
     }
 }
 
 /// Render box-drawing (U+2500–257F) and block elements (U+2580–259F) as solid
 /// rects so they connect cleanly, like a real terminal. Returns None for
 /// ordinary glyphs (rendered via the font).
-fn glyph_quads(c: char, x: Pixels, y: Pixels, w: Pixels, h: Pixels, color: u32) -> Option<Vec<gpui::PaintQuad>> {
+fn glyph_quads(
+    c: char,
+    x: Pixels,
+    y: Pixels,
+    w: Pixels,
+    h: Pixels,
+    color: u32,
+) -> Option<Vec<gpui::PaintQuad>> {
     let xf = f32::from(x);
     let yf = f32::from(y);
     let wf = f32::from(w);
@@ -1376,10 +1495,19 @@ fn glyph_quads(c: char, x: Pixels, y: Pixels, w: Pixels, h: Pixels, color: u32) 
         '▗' => vec![rect(xf + wf / 2.0, yf + hf / 2.0, wf / 2.0, hf / 2.0)],
         '▘' => vec![rect(xf, yf, wf / 2.0, hf / 2.0)],
         '▝' => vec![rect(xf + wf / 2.0, yf, wf / 2.0, hf / 2.0)],
-        '▙' => vec![rect(xf, yf, wf / 2.0, hf), rect(xf, yf + hf / 2.0, wf, hf / 2.0)],
-        '▟' => vec![rect(xf + wf / 2.0, yf, wf / 2.0, hf), rect(xf, yf + hf / 2.0, wf, hf / 2.0)],
+        '▙' => vec![
+            rect(xf, yf, wf / 2.0, hf),
+            rect(xf, yf + hf / 2.0, wf, hf / 2.0),
+        ],
+        '▟' => vec![
+            rect(xf + wf / 2.0, yf, wf / 2.0, hf),
+            rect(xf, yf + hf / 2.0, wf, hf / 2.0),
+        ],
         '▛' => vec![rect(xf, yf, wf, hf / 2.0), rect(xf, yf, wf / 2.0, hf)],
-        '▜' => vec![rect(xf, yf, wf, hf / 2.0), rect(xf + wf / 2.0, yf, wf / 2.0, hf)],
+        '▜' => vec![
+            rect(xf, yf, wf, hf / 2.0),
+            rect(xf + wf / 2.0, yf, wf / 2.0, hf),
+        ],
         '░' => vec![shade(0.25)],
         '▒' => vec![shade(0.5)],
         '▓' => vec![shade(0.75)],

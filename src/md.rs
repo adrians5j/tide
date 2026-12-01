@@ -12,7 +12,10 @@ pub enum Span {
     Italic(String),
     /// `![alt](src)`. The renderer draws the picture and falls back to the alt
     /// text when it can't be fetched, so the line still says something.
-    Image { alt: String, src: String },
+    Image {
+        alt: String,
+        src: String,
+    },
 }
 
 /// One rendered line: its bullet (if any), how deep it's nested, and its spans.
@@ -55,7 +58,11 @@ pub struct Line {
 /// without regard to case and allows nothing else on the line, which is what
 /// keeps a quote that happens to start with a bracket from becoming an alert.
 fn alert_kind(body: &str) -> String {
-    let Some(inner) = body.trim().strip_prefix("[!").and_then(|r| r.strip_suffix(']')) else {
+    let Some(inner) = body
+        .trim()
+        .strip_prefix("[!")
+        .and_then(|r| r.strip_suffix(']'))
+    else {
         return String::new();
     };
     let kind = inner.to_ascii_lowercase();
@@ -108,7 +115,10 @@ pub fn spans_at(text: &str) -> Vec<(Span, usize)> {
                         if !src.is_empty() {
                             flush(&mut plain, plain_at, &mut out);
                             out.push((
-                                Span::Image { alt: b[i + 2..close].iter().collect(), src },
+                                Span::Image {
+                                    alt: b[i + 2..close].iter().collect(),
+                                    src,
+                                },
                                 at[i],
                             ));
                             i = end + 1;
@@ -174,7 +184,11 @@ pub fn parse(text: &str) -> Vec<Line> {
         let trimmed = raw.trim_start();
         if let Some(info) = trimmed.strip_prefix("```") {
             // the opening fence names the language; the closing one clears it
-            lang = if fenced { String::new() } else { info.trim().to_string() };
+            lang = if fenced {
+                String::new()
+            } else {
+                info.trim().to_string()
+            };
             fenced = !fenced;
             continue; // the fence itself isn't content
         }
@@ -248,7 +262,10 @@ pub fn parse(text: &str) -> Vec<Line> {
         }
         let indent = (raw.len() - trimmed.len()) / 2;
         // "- x", "* x", "1. x" → a bullet line; the marker is rendered, not parsed
-        let (bullet, body) = if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+        let (bullet, body) = if let Some(rest) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
             (Some("•".to_string()), rest)
         } else if let Some((n, rest)) = numbered(trimmed) {
             (Some(n), rest)
@@ -368,7 +385,10 @@ mod tests {
     fn unpaired_markers_and_snake_case_stay_literal() {
         assert_eq!(spans("2 * 3 = 6"), vec![Span::Text("2 * 3 = 6".into())]);
         assert_eq!(spans("a `b"), vec![Span::Text("a `b".into())]);
-        assert_eq!(spans("read_server_events"), vec![Span::Text("read_server_events".into())]);
+        assert_eq!(
+            spans("read_server_events"),
+            vec![Span::Text("read_server_events".into())]
+        );
     }
 
     #[test]
@@ -397,16 +417,20 @@ mod tests {
     /// under it are prose, and the `>` never reaches the screen.
     #[test]
     fn a_github_alert_names_its_kind_and_keeps_its_body() {
-        let lines = parse("> [!WARNING]\n> the table of **open** sockets\n> and nothing else\nafter");
+        let lines =
+            parse("> [!WARNING]\n> the table of **open** sockets\n> and nothing else\nafter");
         assert_eq!(lines.len(), 4);
         assert_eq!((lines[0].quote, lines[0].alert.as_str()), (true, "warning"));
         assert!(lines[0].spans.is_empty(), "the marker line is not prose");
         assert!(lines[1].quote && lines[1].alert.is_empty());
-        assert_eq!(lines[1].spans, vec![
-            Span::Text("the table of ".into()),
-            Span::Bold("open".into()),
-            Span::Text(" sockets".into()),
-        ]);
+        assert_eq!(
+            lines[1].spans,
+            vec![
+                Span::Text("the table of ".into()),
+                Span::Bold("open".into()),
+                Span::Text(" sockets".into()),
+            ]
+        );
         assert!(lines[2].quote);
         assert!(!lines[3].quote, "an ordinary line closes the block");
         // the offsets still point into the source line, past the `> `
@@ -449,7 +473,10 @@ mod tests {
     fn headings_carry_their_level() {
         let l = parse("## Why `this`").pop().unwrap();
         assert_eq!(l.heading, 2);
-        assert_eq!(l.spans, vec![Span::Text("Why ".into()), Span::Code("this".into())]);
+        assert_eq!(
+            l.spans,
+            vec![Span::Text("Why ".into()), Span::Code("this".into())]
+        );
         // a bare # or a 7-deep run isn't a heading
         assert_eq!(parse("####### deep").pop().unwrap().heading, 0);
         assert_eq!(parse("#nope").pop().unwrap().heading, 0);

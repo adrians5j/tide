@@ -1,9 +1,10 @@
 use gpui::{
-    App, Bounds, Context, DispatchPhase, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
-    CursorStyle, FocusHandle, Focusable, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ScrollWheelEvent,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, Window, actions, div, fill, font,
-    point, prelude::*, px, relative, rgb, rgba, size, ClipboardItem,
+    actions, div, fill, font, point, prelude::*, px, relative, rgb, rgba, size, App, Bounds,
+    ClipboardItem, Context, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
+    KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, ScrollWheelEvent, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
+    Window,
 };
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use crate::field::{Edit, Field};
 use crate::lsp::{parse_completions, CompItem, Lsp};
 use crate::syntax::Highlighter;
 use crate::theme::*;
-use crate::{IC_COMMENT, ICON_FONT};
+use crate::{ICON_FONT, IC_COMMENT};
 
 #[derive(Clone)]
 struct Snapshot {
@@ -25,11 +26,45 @@ struct Snapshot {
 actions!(
     editor,
     [
-        Backspace, Delete, MoveLeft, MoveRight, MoveUp, MoveDown, Home, End, Newline, Indent, Save,
-        SelectLeft, SelectRight, SelectUp, SelectDown, SelectHome, SelectEnd, SelectAll, Copy,
-        Paste, Cut, WordLeft, WordRight, SelectWordLeft, SelectWordRight, Undo, Redo, DeleteLine,
-        MoveLineUp, MoveLineDown, CompTrigger, CompDismiss, GotoDef, SearchOpen,
-        DeleteWordLeft, DeleteWordRight, EnableEdit, DupLine, ToggleComment
+        Backspace,
+        Delete,
+        MoveLeft,
+        MoveRight,
+        MoveUp,
+        MoveDown,
+        Home,
+        End,
+        Newline,
+        Indent,
+        Save,
+        SelectLeft,
+        SelectRight,
+        SelectUp,
+        SelectDown,
+        SelectHome,
+        SelectEnd,
+        SelectAll,
+        Copy,
+        Paste,
+        Cut,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        Undo,
+        Redo,
+        DeleteLine,
+        MoveLineUp,
+        MoveLineDown,
+        CompTrigger,
+        CompDismiss,
+        GotoDef,
+        SearchOpen,
+        DeleteWordLeft,
+        DeleteWordRight,
+        EnableEdit,
+        DupLine,
+        ToggleComment
     ]
 );
 
@@ -94,15 +129,26 @@ fn wrap_lines(content: &str, starts: &[usize], cols: usize) -> Vec<VLine> {
     let cols = cols.max(1);
     let mut out = Vec::new();
     for (row, &ls) in starts.iter().enumerate() {
-        let le = if row + 1 < starts.len() { starts[row + 1] - 1 } else { content.len() };
+        let le = if row + 1 < starts.len() {
+            starts[row + 1] - 1
+        } else {
+            content.len()
+        };
         let line = &content[ls..le];
         if line.is_empty() {
-            out.push(VLine { start: ls, end: ls, row, first: true });
+            out.push(VLine {
+                start: ls,
+                end: ls,
+                row,
+                first: true,
+            });
             continue;
         }
         // (absolute byte offset, is-breakable-space) for each char
-        let chars: Vec<(usize, bool)> =
-            line.char_indices().map(|(b, c)| (ls + b, c == ' ' || c == '\t')).collect();
+        let chars: Vec<(usize, bool)> = line
+            .char_indices()
+            .map(|(b, c)| (ls + b, c == ' ' || c == '\t'))
+            .collect();
         let n = chars.len();
         let mut i = 0; // char index into this line
         let mut first = true;
@@ -110,7 +156,12 @@ fn wrap_lines(content: &str, starts: &[usize], cols: usize) -> Vec<VLine> {
         while i < n {
             let seg_start = chars[i].0;
             if n - i <= cols {
-                out.push(VLine { start: seg_start, end: le, row, first });
+                out.push(VLine {
+                    start: seg_start,
+                    end: le,
+                    row,
+                    first,
+                });
                 break;
             }
             if segs >= 4000 {
@@ -118,7 +169,12 @@ fn wrap_lines(content: &str, starts: &[usize], cols: usize) -> Vec<VLine> {
                 // row so we never shape a giant segment; the rest stays hidden
                 let cut = (i + cols).min(n);
                 let end_abs = if cut < n { chars[cut].0 } else { le };
-                out.push(VLine { start: seg_start, end: end_abs, row, first });
+                out.push(VLine {
+                    start: seg_start,
+                    end: end_abs,
+                    row,
+                    first,
+                });
                 break;
             }
             let hard = (i + cols).min(n);
@@ -137,14 +193,24 @@ fn wrap_lines(content: &str, starts: &[usize], cols: usize) -> Vec<VLine> {
                 None => hard,
             };
             let end_abs = if next < n { chars[next].0 } else { le };
-            out.push(VLine { start: seg_start, end: end_abs, row, first });
+            out.push(VLine {
+                start: seg_start,
+                end: end_abs,
+                row,
+                first,
+            });
             i = next;
             first = false;
             segs += 1;
         }
     }
     if out.is_empty() {
-        out.push(VLine { start: 0, end: 0, row: 0, first: true });
+        out.push(VLine {
+            start: 0,
+            end: 0,
+            row: 0,
+            first: true,
+        });
     }
     out
 }
@@ -344,7 +410,13 @@ impl Editor {
     }
 
     /// Replace the buffer with `content` and resync highlighting + the LSP.
-    fn reload_from(&mut self, content: String, disk: Option<SystemTime>, path: &Path, cx: &mut Context<Self>) {
+    fn reload_from(
+        &mut self,
+        content: String,
+        disk: Option<SystemTime>,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) {
         self.content = content;
         self.styles = highlight_guarded(&self.hl, &self.content, path);
         // keep the cursor in range; drop selection/undo from the old contents
@@ -368,12 +440,18 @@ impl Editor {
     /// React to an on-disk change. With no unsaved edits, reload silently; with
     /// unsaved edits, raise a conflict so the user can choose (see the banner).
     pub fn reload_if_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.path.clone() else { return };
-        let Some(disk) = file_mtime(&path) else { return };
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let Some(disk) = file_mtime(&path) else {
+            return;
+        };
         if Some(disk) == self.disk_mtime {
             return; // unchanged since we last read it
         }
-        let Ok(content) = std::fs::read_to_string(&path) else { return };
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            return;
+        };
         if content == self.content {
             self.disk_mtime = Some(disk); // mtime moved but bytes are identical
             return;
@@ -391,8 +469,12 @@ impl Editor {
 
     /// Conflict resolution: discard local edits and take the on-disk version.
     pub fn force_reload(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.path.clone() else { return };
-        let Ok(content) = std::fs::read_to_string(&path) else { return };
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            return;
+        };
         let disk = file_mtime(&path);
         self.reload_from(content, disk, &path, cx);
     }
@@ -441,7 +523,10 @@ impl Editor {
         if self.content == text {
             return;
         }
-        let vh = self.last_bounds.map(|b| f32::from(b.size.height)).unwrap_or(400.);
+        let vh = self
+            .last_bounds
+            .map(|b| f32::from(b.size.height))
+            .unwrap_or(400.);
         // stick to bottom only if already near it (so scrolling up to read holds)
         let old_max = (self.line_count() as f32 * LINE_HEIGHT - vh).max(0.0);
         let stick = f32::from(self.scroll_y) >= old_max - LINE_HEIGHT * 2.0;
@@ -463,7 +548,9 @@ impl Editor {
         self.ro_hint_gen = self.ro_hint_gen.wrapping_add(1);
         let gen = self.ro_hint_gen;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1600)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(1600))
+                .await;
             this.update(cx, |this, cx| {
                 if this.ro_hint_gen == gen {
                     this.ro_hint = false;
@@ -535,9 +622,13 @@ impl Editor {
             })
             .max()
             .unwrap_or(0);
-        let x = f32::from(b.left()) + f32::from(self.last_gutter_width) + longest as f32 * cw + 16.0;
+        let x =
+            f32::from(b.left()) + f32::from(self.last_gutter_width) + longest as f32 * cw + 16.0;
         // keep room for a readable chip even when a line runs long
-        Some(x.min(f32::from(b.right()) - 180.0).max(f32::from(b.left()) + f32::from(self.last_gutter_width)))
+        Some(
+            x.min(f32::from(b.right()) - 180.0)
+                .max(f32::from(b.left()) + f32::from(self.last_gutter_width)),
+        )
     }
 
     /// 1-based inclusive line span the caret or selection covers — what a review
@@ -573,7 +664,9 @@ impl Editor {
         self.hl_gen += 1;
         let gen = self.hl_gen;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(60)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(60))
+                .await;
             this.update(cx, |this, cx| {
                 if this.hl_gen == gen {
                     this.rehighlight();
@@ -678,12 +771,18 @@ impl Editor {
     /// the window: centred when the whole block fits, and otherwise with the
     /// start near the top, which is the half you can still do something with.
     fn scroll_for(&self, a: usize, b: usize, room: f32) -> f32 {
-        let vh = self.last_bounds.map(|f| f32::from(f.size.height)).unwrap_or(600.);
+        let vh = self
+            .last_bounds
+            .map(|f| f32::from(f.size.height))
+            .unwrap_or(600.);
         let top = self.voffset(a) as f32 * LINE_HEIGHT;
         let bottom = (self.voffset(b) + 1) as f32 * LINE_HEIGHT + room;
         let block = (bottom - top).max(LINE_HEIGHT);
-        let target =
-            if block <= vh { top - (vh - block) / 2.0 } else { top - LINE_HEIGHT * 2.0 };
+        let target = if block <= vh {
+            top - (vh - block) / 2.0
+        } else {
+            top - LINE_HEIGHT * 2.0
+        };
         target.max(0.)
     }
 
@@ -720,7 +819,9 @@ impl Editor {
         self.blink_epoch += 1;
         let epoch = self.blink_epoch;
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(530)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(530))
+                .await;
             let keep_going = this
                 .update(cx, |this, cx| {
                     if this.blink_epoch != epoch {
@@ -774,7 +875,12 @@ impl Editor {
         let seg_len = end - start;
         // land on a char boundary within the target row
         let seg = &self.content[start..end];
-        let byte = seg.char_indices().map(|(b, _)| b).chain(std::iter::once(seg_len)).find(|&b| b >= col.min(seg_len)).unwrap_or(seg_len);
+        let byte = seg
+            .char_indices()
+            .map(|(b, _)| b)
+            .chain(std::iter::once(seg_len))
+            .find(|&b| b >= col.min(seg_len))
+            .unwrap_or(seg_len);
         Some(start + byte)
     }
 
@@ -803,12 +909,20 @@ impl Editor {
         let mut i = offset;
         let prev = |i: usize| self.content[..i].char_indices().next_back();
         while let Some((st, c)) = prev(i) {
-            if c.is_whitespace() { i = st } else { break }
+            if c.is_whitespace() {
+                i = st
+            } else {
+                break;
+            }
         }
         if let Some((_, c0)) = prev(i) {
             let w = Self::is_word(c0);
             while let Some((st, c)) = prev(i) {
-                if !c.is_whitespace() && Self::is_word(c) == w { i = st } else { break }
+                if !c.is_whitespace() && Self::is_word(c) == w {
+                    i = st
+                } else {
+                    break;
+                }
             }
         }
         i
@@ -817,14 +931,27 @@ impl Editor {
     /// Word boundary to the right.
     fn next_word(&self, offset: usize) -> usize {
         let mut i = offset;
-        let cur = |i: usize| self.content[i..].chars().next().map(|c| (c, i + c.len_utf8()));
+        let cur = |i: usize| {
+            self.content[i..]
+                .chars()
+                .next()
+                .map(|c| (c, i + c.len_utf8()))
+        };
         while let Some((c, nx)) = cur(i) {
-            if c.is_whitespace() { i = nx } else { break }
+            if c.is_whitespace() {
+                i = nx
+            } else {
+                break;
+            }
         }
         if let Some((c0, _)) = cur(i) {
             let w = Self::is_word(c0);
             while let Some((c, nx)) = cur(i) {
-                if !c.is_whitespace() && Self::is_word(c) == w { i = nx } else { break }
+                if !c.is_whitespace() && Self::is_word(c) == w {
+                    i = nx
+                } else {
+                    break;
+                }
             }
         }
         i
@@ -832,14 +959,30 @@ impl Editor {
 
     // ── action handlers (bound to keys in main) ─────────────────────────────
 
-    fn act_backspace(&mut self, _: &Backspace, w: &mut Window, cx: &mut Context<Self>) { self.on_key("backspace", w, cx); }
-    fn act_delete(&mut self, _: &Delete, w: &mut Window, cx: &mut Context<Self>) { self.on_key("delete", w, cx); }
-    fn act_left(&mut self, _: &MoveLeft, w: &mut Window, cx: &mut Context<Self>) { self.on_key("left", w, cx); }
-    fn act_right(&mut self, _: &MoveRight, w: &mut Window, cx: &mut Context<Self>) { self.on_key("right", w, cx); }
-    fn act_up(&mut self, _: &MoveUp, w: &mut Window, cx: &mut Context<Self>) { self.on_key("up", w, cx); }
-    fn act_down(&mut self, _: &MoveDown, w: &mut Window, cx: &mut Context<Self>) { self.on_key("down", w, cx); }
-    fn act_home(&mut self, _: &Home, w: &mut Window, cx: &mut Context<Self>) { self.on_key("home", w, cx); }
-    fn act_end(&mut self, _: &End, w: &mut Window, cx: &mut Context<Self>) { self.on_key("end", w, cx); }
+    fn act_backspace(&mut self, _: &Backspace, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("backspace", w, cx);
+    }
+    fn act_delete(&mut self, _: &Delete, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("delete", w, cx);
+    }
+    fn act_left(&mut self, _: &MoveLeft, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("left", w, cx);
+    }
+    fn act_right(&mut self, _: &MoveRight, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("right", w, cx);
+    }
+    fn act_up(&mut self, _: &MoveUp, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("up", w, cx);
+    }
+    fn act_down(&mut self, _: &MoveDown, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("down", w, cx);
+    }
+    fn act_home(&mut self, _: &Home, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("home", w, cx);
+    }
+    fn act_end(&mut self, _: &End, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("end", w, cx);
+    }
     fn act_newline(&mut self, _: &Newline, w: &mut Window, cx: &mut Context<Self>) {
         // in read-only: first Enter shows the hint; a second Enter (while the hint
         // is still visible) enables edit mode — so you don't flip in by accident
@@ -856,38 +999,99 @@ impl Editor {
     /// ⌘⏎ from a read-only editor asks the workspace to switch to edit mode
     /// (same effect as clicking the "enable EDIT" hint). A no-op when already
     /// editable, since the workspace only flips when currently read-only.
-    fn act_enable_edit(&mut self, _: &EnableEdit, _w: &mut Window, cx: &mut Context<Self>) { cx.emit(ToggleReadOnly); }
-    fn act_indent(&mut self, _: &Indent, w: &mut Window, cx: &mut Context<Self>) { self.on_key("tab", w, cx); }
-    fn act_save(&mut self, _: &Save, _w: &mut Window, cx: &mut Context<Self>) { self.save(cx); }
-    fn act_sel_left(&mut self, _: &SelectLeft, w: &mut Window, cx: &mut Context<Self>) { self.on_key("select-left", w, cx); }
-    fn act_sel_right(&mut self, _: &SelectRight, w: &mut Window, cx: &mut Context<Self>) { self.on_key("select-right", w, cx); }
-    fn act_sel_up(&mut self, _: &SelectUp, w: &mut Window, cx: &mut Context<Self>) { self.on_key("select-up", w, cx); }
-    fn act_sel_down(&mut self, _: &SelectDown, w: &mut Window, cx: &mut Context<Self>) { self.on_key("select-down", w, cx); }
-    fn act_sel_home(&mut self, _: &SelectHome, w: &mut Window, cx: &mut Context<Self>) { self.on_key("select-home", w, cx); }
-    fn act_sel_end(&mut self, _: &SelectEnd, w: &mut Window, cx: &mut Context<Self>) { self.on_key("select-end", w, cx); }
-    fn act_select_all(&mut self, _: &SelectAll, _w: &mut Window, cx: &mut Context<Self>) { self.select_all(cx); }
-    fn act_copy(&mut self, _: &Copy, _w: &mut Window, cx: &mut Context<Self>) { self.copy(cx); }
-    fn act_paste(&mut self, _: &Paste, _w: &mut Window, cx: &mut Context<Self>) { self.paste(cx); }
-    fn act_cut(&mut self, _: &Cut, _w: &mut Window, cx: &mut Context<Self>) { self.cut(cx); }
-    fn act_word_left(&mut self, _: &WordLeft, w: &mut Window, cx: &mut Context<Self>) { self.on_key("word-left", w, cx); }
-    fn act_word_right(&mut self, _: &WordRight, w: &mut Window, cx: &mut Context<Self>) { self.on_key("word-right", w, cx); }
-    fn act_sel_word_left(&mut self, _: &SelectWordLeft, w: &mut Window, cx: &mut Context<Self>) { self.on_key("select-word-left", w, cx); }
-    fn act_sel_word_right(&mut self, _: &SelectWordRight, w: &mut Window, cx: &mut Context<Self>) { self.on_key("select-word-right", w, cx); }
-    fn act_delete_word_left(&mut self, _: &DeleteWordLeft, w: &mut Window, cx: &mut Context<Self>) { self.on_key("delete-word-left", w, cx); }
-    fn act_delete_word_right(&mut self, _: &DeleteWordRight, w: &mut Window, cx: &mut Context<Self>) { self.on_key("delete-word-right", w, cx); }
-    fn act_undo(&mut self, _: &Undo, _w: &mut Window, cx: &mut Context<Self>) { self.undo(cx); }
-    fn act_redo(&mut self, _: &Redo, _w: &mut Window, cx: &mut Context<Self>) { self.redo(cx); }
-    fn act_delete_line(&mut self, _: &DeleteLine, _w: &mut Window, cx: &mut Context<Self>) { self.delete_line(cx); }
-    fn act_dup_line(&mut self, _: &DupLine, _w: &mut Window, cx: &mut Context<Self>) { self.duplicate_lines(cx); }
-    fn act_toggle_comment(&mut self, _: &ToggleComment, _w: &mut Window, cx: &mut Context<Self>) { self.toggle_comment(cx); }
-    fn act_move_line_up(&mut self, _: &MoveLineUp, _w: &mut Window, cx: &mut Context<Self>) { self.move_line(-1, cx); }
-    fn act_move_line_down(&mut self, _: &MoveLineDown, _w: &mut Window, cx: &mut Context<Self>) { self.move_line(1, cx); }
-    fn act_comp_trigger(&mut self, _: &CompTrigger, _w: &mut Window, cx: &mut Context<Self>) { self.request_completion(cx); }
+    fn act_enable_edit(&mut self, _: &EnableEdit, _w: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(ToggleReadOnly);
+    }
+    fn act_indent(&mut self, _: &Indent, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("tab", w, cx);
+    }
+    fn act_save(&mut self, _: &Save, _w: &mut Window, cx: &mut Context<Self>) {
+        self.save(cx);
+    }
+    fn act_sel_left(&mut self, _: &SelectLeft, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("select-left", w, cx);
+    }
+    fn act_sel_right(&mut self, _: &SelectRight, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("select-right", w, cx);
+    }
+    fn act_sel_up(&mut self, _: &SelectUp, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("select-up", w, cx);
+    }
+    fn act_sel_down(&mut self, _: &SelectDown, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("select-down", w, cx);
+    }
+    fn act_sel_home(&mut self, _: &SelectHome, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("select-home", w, cx);
+    }
+    fn act_sel_end(&mut self, _: &SelectEnd, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("select-end", w, cx);
+    }
+    fn act_select_all(&mut self, _: &SelectAll, _w: &mut Window, cx: &mut Context<Self>) {
+        self.select_all(cx);
+    }
+    fn act_copy(&mut self, _: &Copy, _w: &mut Window, cx: &mut Context<Self>) {
+        self.copy(cx);
+    }
+    fn act_paste(&mut self, _: &Paste, _w: &mut Window, cx: &mut Context<Self>) {
+        self.paste(cx);
+    }
+    fn act_cut(&mut self, _: &Cut, _w: &mut Window, cx: &mut Context<Self>) {
+        self.cut(cx);
+    }
+    fn act_word_left(&mut self, _: &WordLeft, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("word-left", w, cx);
+    }
+    fn act_word_right(&mut self, _: &WordRight, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("word-right", w, cx);
+    }
+    fn act_sel_word_left(&mut self, _: &SelectWordLeft, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("select-word-left", w, cx);
+    }
+    fn act_sel_word_right(&mut self, _: &SelectWordRight, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("select-word-right", w, cx);
+    }
+    fn act_delete_word_left(&mut self, _: &DeleteWordLeft, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("delete-word-left", w, cx);
+    }
+    fn act_delete_word_right(
+        &mut self,
+        _: &DeleteWordRight,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.on_key("delete-word-right", w, cx);
+    }
+    fn act_undo(&mut self, _: &Undo, _w: &mut Window, cx: &mut Context<Self>) {
+        self.undo(cx);
+    }
+    fn act_redo(&mut self, _: &Redo, _w: &mut Window, cx: &mut Context<Self>) {
+        self.redo(cx);
+    }
+    fn act_delete_line(&mut self, _: &DeleteLine, _w: &mut Window, cx: &mut Context<Self>) {
+        self.delete_line(cx);
+    }
+    fn act_dup_line(&mut self, _: &DupLine, _w: &mut Window, cx: &mut Context<Self>) {
+        self.duplicate_lines(cx);
+    }
+    fn act_toggle_comment(&mut self, _: &ToggleComment, _w: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_comment(cx);
+    }
+    fn act_move_line_up(&mut self, _: &MoveLineUp, _w: &mut Window, cx: &mut Context<Self>) {
+        self.move_line(-1, cx);
+    }
+    fn act_move_line_down(&mut self, _: &MoveLineDown, _w: &mut Window, cx: &mut Context<Self>) {
+        self.move_line(1, cx);
+    }
+    fn act_comp_trigger(&mut self, _: &CompTrigger, _w: &mut Window, cx: &mut Context<Self>) {
+        self.request_completion(cx);
+    }
     fn act_goto_def(&mut self, _: &GotoDef, _w: &mut Window, cx: &mut Context<Self>) {
         let (row, col) = self.offset_to_pos(self.cursor_offset());
         self.go_to_definition(row, col, cx);
     }
-    fn act_comp_dismiss(&mut self, _: &CompDismiss, w: &mut Window, cx: &mut Context<Self>) { self.on_key("escape", w, cx); }
+    fn act_comp_dismiss(&mut self, _: &CompDismiss, w: &mut Window, cx: &mut Context<Self>) {
+        self.on_key("escape", w, cx);
+    }
 
     /// Replace the whole buffer (one undo step) and place the cursor.
     fn set_content(&mut self, new_content: String, cursor: usize, cx: &mut Context<Self>) {
@@ -973,7 +1177,9 @@ impl Editor {
         if nonblank.is_empty() {
             return;
         }
-        let all_commented = nonblank.iter().all(|&r| v[r].trim_start().starts_with(token));
+        let all_commented = nonblank
+            .iter()
+            .all(|&r| v[r].trim_start().starts_with(token));
         let (start_off, end_off) = (self.selected_range.start, self.selected_range.end);
         let mut shift_start: i64 = 0;
         let mut shift_end: i64 = 0;
@@ -982,7 +1188,10 @@ impl Editor {
                 let indent = v[r].len() - v[r].trim_start().len();
                 let rest = v[r][indent + token.len()..].to_string();
                 // drop the single space we add when commenting, if it's there
-                let rest = rest.strip_prefix(' ').map(|s| s.to_string()).unwrap_or(rest);
+                let rest = rest
+                    .strip_prefix(' ')
+                    .map(|s| s.to_string())
+                    .unwrap_or(rest);
                 let removed = (v[r].len() - (indent + rest.len())) as i64;
                 v[r] = format!("{}{}", &" ".repeat(indent), rest);
                 let line_start: usize = self.line_starts()[r];
@@ -1296,8 +1505,8 @@ impl Editor {
 
         // sync to the language server + completion, both debounced (see below).
         // Only show completions while typing identifier characters / after '.'.
-        let want_completion =
-            is_typing && matches!(text.chars().next(), Some(c) if c.is_alphanumeric() || c == '_' || c == '.');
+        let want_completion = is_typing
+            && matches!(text.chars().next(), Some(c) if c.is_alphanumeric() || c == '_' || c == '.');
         if is_typing && !want_completion {
             self.comp_open = false; // close instantly on a non-identifier char
         }
@@ -1331,7 +1540,9 @@ impl Editor {
         self.sync_gen += 1;
         let gen = self.sync_gen;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(120)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
             this.update(cx, |this, cx| {
                 if this.sync_gen != gen {
                     return; // superseded by a newer keystroke
@@ -1387,7 +1598,11 @@ impl Editor {
                 if let Some((uri, line0, ch0)) = crate::lsp::parse_location(&val) {
                     let path = std::path::PathBuf::from(uri.trim_start_matches("file://"));
                     this.update(cx, |_this, cx| {
-                        cx.emit(OpenLocation { path, line: line0 + 1, col: ch0 + 1 });
+                        cx.emit(OpenLocation {
+                            path,
+                            line: line0 + 1,
+                            col: ch0 + 1,
+                        });
                     })
                     .ok();
                 }
@@ -1399,14 +1614,24 @@ impl Editor {
     /// If `offset` sits inside a quoted relative import path, resolve it (with
     /// the ESM `.js`→`.ts` rewrite) and open it in a tab. Returns true on a hit.
     fn open_path_at(&mut self, offset: usize, cx: &mut Context<Self>) -> bool {
-        let Some(spec) = self.string_literal_at(offset) else { return false };
+        let Some(spec) = self.string_literal_at(offset) else {
+            return false;
+        };
         // only relative specifiers; bare package imports need node resolution
         if !(spec.starts_with("./") || spec.starts_with("../")) {
             return false;
         }
-        let Some(dir) = self.path.as_deref().and_then(Path::parent) else { return false };
-        let Some(target) = resolve_import(dir, &spec) else { return false };
-        cx.emit(OpenLocation { path: target, line: 1, col: 1 });
+        let Some(dir) = self.path.as_deref().and_then(Path::parent) else {
+            return false;
+        };
+        let Some(target) = resolve_import(dir, &spec) else {
+            return false;
+        };
+        cx.emit(OpenLocation {
+            path: target,
+            line: 1,
+            col: 1,
+        });
         true
     }
 
@@ -1419,7 +1644,11 @@ impl Editor {
             Err(r) => r.saturating_sub(1),
         };
         let line_start = *starts.get(row)?;
-        let line_end = if row + 1 < starts.len() { starts[row + 1] - 1 } else { self.content.len() };
+        let line_end = if row + 1 < starts.len() {
+            starts[row + 1] - 1
+        } else {
+            self.content.len()
+        };
         let line = &self.content[line_start..line_end];
         let local = offset - line_start;
         let mut i = 0;
@@ -1485,7 +1714,10 @@ impl Editor {
         self.selected_range = m.clone();
         self.selection_reversed = false;
         let vi = self.voffset(m.start);
-        let vh = self.last_bounds.map(|b| f32::from(b.size.height)).unwrap_or(600.);
+        let vh = self
+            .last_bounds
+            .map(|b| f32::from(b.size.height))
+            .unwrap_or(600.);
         self.scroll_y = px(((vi as f32) * LINE_HEIGHT - vh / 2.0).max(0.));
         cx.notify();
     }
@@ -1528,7 +1760,9 @@ impl Editor {
 
     /// Accept the selected completion, replacing the identifier prefix.
     fn accept_completion(&mut self, cx: &mut Context<Self>) {
-        let Some(item) = self.comp.get(self.comp_sel).cloned() else { return };
+        let Some(item) = self.comp.get(self.comp_sel).cloned() else {
+            return;
+        };
         let cursor = self.cursor_offset();
         // walk back over identifier chars to find the prefix start
         let mut start = cursor;
@@ -1610,7 +1844,8 @@ impl EntityInputHandler for Editor {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<String> {
-        let range = range_utf16.start.min(self.content.len())..range_utf16.end.min(self.content.len());
+        let range =
+            range_utf16.start.min(self.content.len())..range_utf16.end.min(self.content.len());
         *actual = Some(range.clone());
         Some(self.content.get(range)?.to_string())
     }
@@ -1754,7 +1989,9 @@ impl Element for EditorElement {
         // every occurrence of it in the file (clears when the selection empties).
         // Skipped on huge files to stay off the freeze path.
         let word_hi: Vec<Range<usize>> = match content.get(selected.clone()) {
-            Some(t) if content.len() < 512 * 1024 && is_word_token(t) => word_occurrences(&content, t),
+            Some(t) if content.len() < 512 * 1024 && is_word_token(t) => {
+                word_occurrences(&content, t)
+            }
             _ => Vec::new(),
         };
 
@@ -1808,13 +2045,17 @@ impl Element for EditorElement {
             .inline_gaps
             .iter()
             .map(|(line, h)| {
-                let off = line_starts.get(line.saturating_sub(1)).copied().unwrap_or(0);
+                let off = line_starts
+                    .get(line.saturating_sub(1))
+                    .copied()
+                    .unwrap_or(0);
                 let vi = vlines.iter().position(|v| off <= v.end).unwrap_or(0);
                 (vi, *h)
             })
             .collect();
         gaps.sort_by_key(|(vi, _)| *vi);
-        let gap_above = |vi: usize| -> f32 { gaps.iter().filter(|(g, _)| *g < vi).map(|(_, h)| *h).sum() };
+        let gap_above =
+            |vi: usize| -> f32 { gaps.iter().filter(|(g, _)| *g < vi).map(|(_, h)| *h).sum() };
 
         // visible visual-row range
         let first = (f32::from(scroll_y) / LINE_HEIGHT).floor().max(0.) as usize;
@@ -1822,11 +2063,18 @@ impl Element for EditorElement {
         let last = (first + visible).min(vtotal);
 
         // the visual row holding the cursor (for the current-line highlight + caret)
-        let cursor_vi = vlines.iter().position(|v| cursor_offset <= v.end).unwrap_or(vtotal.saturating_sub(1));
+        let cursor_vi = vlines
+            .iter()
+            .position(|v| cursor_offset <= v.end)
+            .unwrap_or(vtotal.saturating_sub(1));
         let current_line = if cursor_vi >= first && cursor_vi < last {
-            let y = bounds.top() + line_height * (cursor_vi as f32) + px(gap_above(cursor_vi)) - scroll_y;
+            let y = bounds.top() + line_height * (cursor_vi as f32) + px(gap_above(cursor_vi))
+                - scroll_y;
             Some(fill(
-                Bounds::new(point(bounds.left(), y), size(bounds.size.width, line_height)),
+                Bounds::new(
+                    point(bounds.left(), y),
+                    size(bounds.size.width, line_height),
+                ),
                 rgb(CURRENT_LINE),
             ))
         } else {
@@ -1855,11 +2103,15 @@ impl Element for EditorElement {
 
             // the tour stop you're standing on, washed across its whole width
             // (wrapped rows included — the wash follows the logical line)
-            let in_tour =
-                editor.tour_span.is_some_and(|(a, b)| v.row + 1 >= a && v.row + 1 <= b);
+            let in_tour = editor
+                .tour_span
+                .is_some_and(|(a, b)| v.row + 1 >= a && v.row + 1 <= b);
             if in_tour {
                 tour.push(fill(
-                    Bounds::new(point(bounds.left(), y), size(bounds.size.width, line_height)),
+                    Bounds::new(
+                        point(bounds.left(), y),
+                        size(bounds.size.width, line_height),
+                    ),
                     rgba(TOUR_TINT),
                 ));
             }
@@ -1922,7 +2174,11 @@ impl Element for EditorElement {
                         underline: None,
                         strikethrough: None,
                     };
-                    gutter.push((px(0.), y, text_sys.shape_line(text.into(), font_size, &[run], None)));
+                    gutter.push((
+                        px(0.),
+                        y,
+                        text_sys.shape_line(text.into(), font_size, &[run], None),
+                    ));
                 }
                 // a bar down the side of every commented span (and of the range
                 // being dragged), instead of an icon repeated on each line
@@ -1932,7 +2188,11 @@ impl Element for EditorElement {
                     let x = bounds.left() + px(2.);
                     // a comment on the stop you're standing on keeps its own
                     // colour: the bar says which thread it belongs to
-                    let c = if in_span || dragging_here { COMMENT_MARK } else { TOUR_MARK };
+                    let c = if in_span || dragging_here {
+                        COMMENT_MARK
+                    } else {
+                        TOUR_MARK
+                    };
                     gutter_bars.push(fill(
                         Bounds::new(point(x, y), size(px(2.), line_height)),
                         rgb(c),
@@ -1944,7 +2204,8 @@ impl Element for EditorElement {
             let seg = &content[v.start..v.end];
             let line_col_start = v.start - line_starts[v.row]; // byte col within the logical line
             let runs = build_runs_slice(seg, styles.get(v.row), line_col_start);
-            let shaped = text_sys.shape_line(SharedString::from(seg.to_string()), font_size, &runs, None);
+            let shaped =
+                text_sys.shape_line(SharedString::from(seg.to_string()), font_size, &runs, None);
             let seg_w = shaped.width;
 
             // selection overlaps this visual row
@@ -1952,14 +2213,24 @@ impl Element for EditorElement {
                 let x0 = seg_x(&shaped, v.start, v.end, selected.start);
                 let x1 = seg_x(&shaped, v.start, v.end, selected.end);
                 // continues onto the next visual row → extend to the right edge
-                let x1 = if selected.end > v.end { code_x + seg_w + char_width } else { x1 };
-                selections.push(fill(Bounds::from_corners(point(x0, y), point(x1, y + line_height)), rgb(SELECTION)));
+                let x1 = if selected.end > v.end {
+                    code_x + seg_w + char_width
+                } else {
+                    x1
+                };
+                selections.push(fill(
+                    Bounds::from_corners(point(x0, y), point(x1, y + line_height)),
+                    rgb(SELECTION),
+                ));
             }
 
             // caret (only on its visual row, in the "on" blink phase)
             if blink_on && vi == cursor_vi {
                 let cx_pos = seg_x(&shaped, v.start, v.end, cursor_offset);
-                cursor = Some(fill(Bounds::new(point(cx_pos, y), size(px(2.), line_height)), rgb(CURSOR)));
+                cursor = Some(fill(
+                    Bounds::new(point(cx_pos, y), size(px(2.), line_height)),
+                    rgb(CURSOR),
+                ));
             }
 
             // search matches
@@ -1967,8 +2238,15 @@ impl Element for EditorElement {
                 if m.start < v.end && m.end > v.start {
                     let x0 = seg_x(&shaped, v.start, v.end, m.start);
                     let x1 = seg_x(&shaped, v.start, v.end, m.end);
-                    let bg = if mi == search_idx { SEARCH_CURRENT_BG } else { SEARCH_MATCH_BG };
-                    search.push(fill(Bounds::from_corners(point(x0, y), point(x1, y + line_height)), rgb(bg)));
+                    let bg = if mi == search_idx {
+                        SEARCH_CURRENT_BG
+                    } else {
+                        SEARCH_MATCH_BG
+                    };
+                    search.push(fill(
+                        Bounds::from_corners(point(x0, y), point(x1, y + line_height)),
+                        rgb(bg),
+                    ));
                 }
             }
 
@@ -1977,7 +2255,10 @@ impl Element for EditorElement {
                 if *m != selected && m.start < v.end && m.end > v.start {
                     let x0 = seg_x(&shaped, v.start, v.end, m.start);
                     let x1 = seg_x(&shaped, v.start, v.end, m.end);
-                    word.push(fill(Bounds::from_corners(point(x0, y), point(x1, y + line_height)), rgb(WORD_MATCH_BG)));
+                    word.push(fill(
+                        Bounds::from_corners(point(x0, y), point(x1, y + line_height)),
+                        rgb(WORD_MATCH_BG),
+                    ));
                 }
             }
 
@@ -1987,7 +2268,10 @@ impl Element for EditorElement {
                     let x0 = seg_x(&shaped, v.start, v.end, r.start);
                     let x1 = seg_x(&shaped, v.start, v.end, r.end);
                     let uy = y + line_height - px(2.);
-                    link = Some(fill(Bounds::from_corners(point(x0, uy), point(x1, uy + px(1.5))), rgb(ACCENT)));
+                    link = Some(fill(
+                        Bounds::from_corners(point(x0, uy), point(x1, uy + px(1.5))),
+                        rgb(ACCENT),
+                    ));
                 }
             }
 
@@ -2081,7 +2365,15 @@ impl Element for EditorElement {
                 window.paint_quad(sel);
             }
             for (y, line) in prepaint.code.drain(..) {
-                line.paint(point(code_x - scroll_x, y), px(LINE_HEIGHT), gpui::TextAlign::Left, None, window, cx).ok();
+                line.paint(
+                    point(code_x - scroll_x, y),
+                    px(LINE_HEIGHT),
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                )
+                .ok();
             }
             if let Some(link) = prepaint.link.take() {
                 window.paint_quad(link);
@@ -2107,8 +2399,15 @@ impl Element for EditorElement {
                 window.paint_quad(bar);
             }
             for (dx, y, line) in prepaint.gutter.drain(..) {
-                line.paint(point(gutter_left + dx, y), px(LINE_HEIGHT), gpui::TextAlign::Left, None, window, cx)
-                    .ok();
+                line.paint(
+                    point(gutter_left + dx, y),
+                    px(LINE_HEIGHT),
+                    gpui::TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                )
+                .ok();
             }
         });
 
@@ -2117,68 +2416,72 @@ impl Element for EditorElement {
         // selection. Registering on the window (re-registered each paint) keeps
         // move/up events flowing for the duration of the drag.
         let ed = self.editor.clone();
-        window.on_mouse_event(move |ev: &MouseMoveEvent, phase: DispatchPhase, window: &mut Window, cx| {
-            if phase != DispatchPhase::Bubble {
-                return;
-            }
-            let changed = ed.update(cx, |e, cx| {
-                // dragging the gutter grows the line range the comment will cover
-                if e.gutter_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
-                    if let Some(line) = e
-                        .gutter_line_at(ev.position)
-                        .or_else(|| e.offset_at(ev.position).map(|o| e.offset_to_pos(o).0 + 1))
-                    {
-                        if let Some((_, cur)) = &mut e.gutter_drag {
-                            if *cur != line {
-                                *cur = line;
-                                cx.notify();
-                                return true;
+        window.on_mouse_event(
+            move |ev: &MouseMoveEvent, phase: DispatchPhase, window: &mut Window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let changed = ed.update(cx, |e, cx| {
+                    // dragging the gutter grows the line range the comment will cover
+                    if e.gutter_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
+                        if let Some(line) = e
+                            .gutter_line_at(ev.position)
+                            .or_else(|| e.offset_at(ev.position).map(|o| e.offset_to_pos(o).0 + 1))
+                        {
+                            if let Some((_, cur)) = &mut e.gutter_drag {
+                                if *cur != line {
+                                    *cur = line;
+                                    cx.notify();
+                                    return true;
+                                }
                             }
                         }
+                        return false;
                     }
-                    return false;
-                }
-                if !e.selecting || ev.pressed_button != Some(MouseButton::Left) {
-                    return false;
-                }
-                match e.offset_at(ev.position) {
-                    Some(off) => {
-                        e.select_to(off, cx);
-                        true
+                    if !e.selecting || ev.pressed_button != Some(MouseButton::Left) {
+                        return false;
                     }
-                    None => false,
+                    match e.offset_at(ev.position) {
+                        Some(off) => {
+                            e.select_to(off, cx);
+                            true
+                        }
+                        None => false,
+                    }
+                });
+                // force the frame so the selection tracks the cursor live during drag
+                if changed {
+                    window.refresh();
                 }
-            });
-            // force the frame so the selection tracks the cursor live during drag
-            if changed {
-                window.refresh();
-            }
-        });
+            },
+        );
         let ed_up = self.editor.clone();
-        window.on_mouse_event(move |ev: &MouseUpEvent, phase: DispatchPhase, _window, cx| {
-            if phase != DispatchPhase::Bubble || ev.button != MouseButton::Left {
-                return;
-            }
-            ed_up.update(cx, |e, cx| {
-                e.selecting = false;
-                // releasing in the gutter asks the workspace for a comment form
-                if let Some((a, b)) = e.gutter_drag.take() {
-                    let (lo, hi) = (a.min(b), a.max(b));
-                    // overlapping an existing note would leave two comments on the
-                    // same lines; edit the one that's there instead
-                    let overlap = e
-                        .comment_spans
-                        .iter()
-                        .copied()
-                        .find(|(s, t)| lo <= *t && hi >= *s);
-                    match overlap {
-                        Some((s0, t0)) => cx.emit(CommentRequest { line: s0, end: t0 }),
-                        None => cx.emit(CommentRequest { line: lo, end: hi }),
-                    }
-                    cx.notify();
+        window.on_mouse_event(
+            move |ev: &MouseUpEvent, phase: DispatchPhase, _window, cx| {
+                if phase != DispatchPhase::Bubble || ev.button != MouseButton::Left {
+                    return;
                 }
-            });
-        });
+                ed_up.update(cx, |e, cx| {
+                    e.selecting = false;
+                    // releasing in the gutter asks the workspace for a comment form
+                    if let Some((a, b)) = e.gutter_drag.take() {
+                        let (lo, hi) = (a.min(b), a.max(b));
+                        // overlapping an existing note would leave two comments on the
+                        // same lines; edit the one that's there instead
+                        let overlap = e
+                            .comment_spans
+                            .iter()
+                            .copied()
+                            .find(|(s, t)| lo <= *t && hi >= *s);
+                        match overlap {
+                            Some((s0, t0)) => cx.emit(CommentRequest { line: s0, end: t0 }),
+                            None => cx.emit(CommentRequest { line: lo, end: hi }),
+                        }
+                        cx.notify();
+                    }
+                });
+            },
+        );
     }
 }
 
@@ -2272,7 +2575,6 @@ fn word_occurrences(content: &str, word: &str) -> Vec<Range<usize>> {
     out
 }
 
-
 /// Like `build_runs`, but for a wrapped slice `seg` starting `start` bytes into
 /// its logical line — clips the line's syntect runs to `[start, start+seg.len())`.
 fn build_runs_slice(seg: &str, styles: Option<&Vec<(usize, u32)>>, start: usize) -> Vec<TextRun> {
@@ -2323,7 +2625,10 @@ impl Editor {
     /// Hover: after the pointer rests ~350ms, ask the server for hover info.
     /// The comment span covering `line1`, if there is one.
     fn span_at(&self, line1: usize) -> Option<(usize, usize)> {
-        self.comment_spans.iter().copied().find(|(a, b)| line1 >= *a && line1 <= *b)
+        self.comment_spans
+            .iter()
+            .copied()
+            .find(|(a, b)| line1 >= *a && line1 <= *b)
     }
 
     /// 1-based logical line under `pos`, if the pointer is over the gutter.
@@ -2346,7 +2651,11 @@ impl Editor {
             cx.notify();
         }
         // the gutter's "+" follows the pointer (and clears when it leaves)
-        let over = if self.gutter_drag.is_some() { self.gutter_hover } else { self.gutter_line_at(ev.position) };
+        let over = if self.gutter_drag.is_some() {
+            self.gutter_hover
+        } else {
+            self.gutter_line_at(ev.position)
+        };
         if over != self.gutter_hover {
             self.gutter_hover = over;
             cx.notify();
@@ -2363,14 +2672,20 @@ impl Editor {
             return; // over the gutter
         }
         // wrap-aware: map the pointer to a byte offset, then to a logical (row,col)
-        let Some(offset) = self.offset_at(pos) else { return };
+        let Some(offset) = self.offset_at(pos) else {
+            return;
+        };
         let (row, col) = self.offset_to_pos(offset);
 
         // cmd held → show the hovered identifier as a clickable link
         {
             let new_link = if ev.modifiers.platform {
                 let r = self.word_at(offset);
-                if r.is_empty() { None } else { Some(r) }
+                if r.is_empty() {
+                    None
+                } else {
+                    Some(r)
+                }
             } else {
                 None
             };
@@ -2389,9 +2704,14 @@ impl Editor {
         let gen = self.hover_gen;
         let uri = self.uri.clone();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(350)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(350))
+                .await;
             // bail if the pointer moved again since
-            if this.update(cx, |this, _| this.hover_gen != gen).unwrap_or(true) {
+            if this
+                .update(cx, |this, _| this.hover_gen != gen)
+                .unwrap_or(true)
+            {
                 return;
             }
             if let Ok(val) = lsp.hover(&uri, row, col).await {
@@ -2419,8 +2739,11 @@ impl Editor {
         let mut rel_y = f32::from(pos.y - bounds.top()) + f32::from(self.scroll_y);
         // walk the gaps above this point and take their height back out, so a
         // click below an inline form still lands on the line it looks like
-        let mut gaps: Vec<(usize, f32)> =
-            self.inline_gaps.iter().map(|(l, h)| (self.line_vi(*l), *h)).collect();
+        let mut gaps: Vec<(usize, f32)> = self
+            .inline_gaps
+            .iter()
+            .map(|(l, h)| (self.line_vi(*l), *h))
+            .collect();
         gaps.sort_by_key(|(vi, _)| *vi);
         for (gvi, h) in gaps {
             let gap_top = (gvi + 1) as f32 * LINE_HEIGHT;
@@ -2441,11 +2764,20 @@ impl Editor {
         let col = (rel_x / f32::from(self.last_char_width)).round().max(0.) as usize;
         // char column → byte offset within the visual row's slice
         let seg = &self.content[start..end];
-        let byte = seg.char_indices().nth(col).map(|(b, _)| b).unwrap_or(end - start);
+        let byte = seg
+            .char_indices()
+            .nth(col)
+            .map(|(b, _)| b)
+            .unwrap_or(end - start);
         Some(start + byte)
     }
 
-    fn on_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.hover = None;
         // the gutter belongs to review comments: press starts a line-range drag,
         // release (below, in the window handler) opens the form
@@ -2460,7 +2792,9 @@ impl Editor {
                 return;
             }
         }
-        let Some(offset) = self.offset_at(event.position) else { return };
+        let Some(offset) = self.offset_at(event.position) else {
+            return;
+        };
 
         // cmd+click → follow an import path, else go to definition at the symbol
         if event.modifiers.platform {
@@ -2534,7 +2868,12 @@ impl Editor {
         start..end
     }
 
-    fn on_scroll(&mut self, event: &ScrollWheelEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_scroll(
+        &mut self,
+        event: &ScrollWheelEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.hover = None;
         self.link = None;
         let delta = event.delta.pixel_delta(px(LINE_HEIGHT));
@@ -2600,7 +2939,9 @@ impl Render for Editor {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
-            .child(EditorElement { editor: cx.entity() });
+            .child(EditorElement {
+                editor: cx.entity(),
+            });
 
         // overlays live OUTSIDE the "Editor" key context so a focused search
         // input gets its own keys (escape, arrows, cmd+arrows) instead of the
@@ -2638,7 +2979,9 @@ impl Editor {
                 .border_1()
                 .border_color(rgb(BORDER))
                 .when(accent, |d| d.bg(rgb(ACCENT)).text_color(rgb(SEL_TEXT)))
-                .when(!accent, |d| d.text_color(rgb(TEXT)).hover(|s| s.bg(rgb(HOVER))))
+                .when(!accent, |d| {
+                    d.text_color(rgb(TEXT)).hover(|s| s.bg(rgb(HOVER)))
+                })
                 .cursor_pointer()
                 .child(label)
         };
@@ -2663,12 +3006,14 @@ impl Editor {
                     .text_color(rgb(0xe2b340))
                     .child("⚠ This file changed on disk — you have unsaved edits."),
             )
-            .child(btn("conflict-reload", "Reload (discard mine)", false).on_click(
-                cx.listener(|this, _e, _w, cx| this.force_reload(cx)),
-            ))
-            .child(btn("conflict-keep", "Keep mine", true).on_click(
-                cx.listener(|this, _e, _w, cx| this.keep_local(cx)),
-            ))
+            .child(
+                btn("conflict-reload", "Reload (discard mine)", false)
+                    .on_click(cx.listener(|this, _e, _w, cx| this.force_reload(cx))),
+            )
+            .child(
+                btn("conflict-keep", "Keep mine", true)
+                    .on_click(cx.listener(|this, _e, _w, cx| this.keep_local(cx))),
+            )
     }
 
     fn render_search_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2748,7 +3093,11 @@ impl Editor {
         // anchor at the cursor's *visual* row/col (soft-wrap aware)
         let off = self.cursor_offset();
         let vi = self.voffset(off);
-        let col = self.vlines.get(vi).map(|v| off.saturating_sub(v.start)).unwrap_or(0);
+        let col = self
+            .vlines
+            .get(vi)
+            .map(|v| off.saturating_sub(v.start))
+            .unwrap_or(0);
         let cw = f32::from(self.last_char_width);
         let gw = f32::from(self.last_gutter_width);
         let x = gw + (col as f32) * cw;
@@ -2795,7 +3144,11 @@ impl Editor {
         let y = ((row + 1) as f32) * LINE_HEIGHT - f32::from(self.scroll_y);
 
         // window the list so the selected item is visible
-        let start = if self.comp_sel >= 12 { self.comp_sel - 11 } else { 0 };
+        let start = if self.comp_sel >= 12 {
+            self.comp_sel - 11
+        } else {
+            0
+        };
         let end = (start + 12).min(self.comp.len());
 
         let mut panel = div()
@@ -2837,7 +3190,12 @@ impl Editor {
                             .text_color(rgb(if sel { SEL_TEXT } else { TEXT }))
                             .child(item.label.clone()),
                     )
-                    .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(detail)),
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(MUTED))
+                            .child(detail),
+                    ),
             );
         }
         panel
@@ -2891,7 +3249,12 @@ fn comment_token(path: Option<&Path>) -> &'static str {
         _ => {
             // no (or unknown) extension: fall back to the file name
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if name.starts_with(".env") || matches!(name, "Makefile" | "Dockerfile" | "Justfile" | ".gitignore" | ".dockerignore") {
+            if name.starts_with(".env")
+                || matches!(
+                    name,
+                    "Makefile" | "Dockerfile" | "Justfile" | ".gitignore" | ".dockerignore"
+                )
+            {
                 "#"
             } else if name.ends_with(".ts") || name.ends_with(".js") {
                 "//"
@@ -2915,16 +3278,16 @@ fn lang_id(path: &Path) -> &'static str {
 /// A short tag for an LSP CompletionItemKind.
 fn kind_icon(kind: u8) -> &'static str {
     match kind {
-        2 | 3 => "ƒ",       // method / function
-        5 => "›",           // field
-        6 => "x",           // variable
-        7 => "C",           // class
-        8 => "I",           // interface
-        9 => "M",           // module
-        10 => "p",          // property
-        13 => "e",          // enum
-        14 => "K",          // keyword
-        21 => "k",          // constant
+        2 | 3 => "ƒ", // method / function
+        5 => "›",     // field
+        6 => "x",     // variable
+        7 => "C",     // class
+        8 => "I",     // interface
+        9 => "M",     // module
+        10 => "p",    // property
+        13 => "e",    // enum
+        14 => "K",    // keyword
+        21 => "k",    // constant
         _ => "·",
     }
 }
@@ -2935,7 +3298,14 @@ mod comment_token_tests {
 
     #[test]
     fn env_and_config_files_use_hash() {
-        for name in [".env", ".env.local", "docker-compose.yml", "Cargo.toml", "Makefile", "deploy.sh"] {
+        for name in [
+            ".env",
+            ".env.local",
+            "docker-compose.yml",
+            "Cargo.toml",
+            "Makefile",
+            "deploy.sh",
+        ] {
             assert_eq!(comment_token(Some(Path::new(name))), "#", "{name}");
         }
     }
@@ -2954,4 +3324,3 @@ mod comment_token_tests {
         assert_eq!(comment_token(None), "//"); // scratch buffer: assume code
     }
 }
-

@@ -27,7 +27,9 @@ pub fn compute(old: &str, new: &str) -> Vec<DiffRow> {
     let mut lno = 0usize;
     let mut rno = 0usize;
 
-    let flush = |rows: &mut Vec<DiffRow>, dels: &mut Vec<(usize, String)>, inss: &mut Vec<(usize, String)>| {
+    let flush = |rows: &mut Vec<DiffRow>,
+                 dels: &mut Vec<(usize, String)>,
+                 inss: &mut Vec<(usize, String)>| {
         let n = dels.len().max(inss.len());
         for i in 0..n {
             let l = dels.get(i);

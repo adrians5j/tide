@@ -13,12 +13,20 @@ fn is_word_sep(c: char) -> bool {
 
 /// Byte offset of the char boundary just left of `i`.
 fn prev_boundary(s: &str, i: usize) -> usize {
-    s[..i].char_indices().next_back().map(|(b, _)| b).unwrap_or(0)
+    s[..i]
+        .char_indices()
+        .next_back()
+        .map(|(b, _)| b)
+        .unwrap_or(0)
 }
 
 /// Byte offset of the char boundary just right of `i`.
 fn next_boundary(s: &str, i: usize) -> usize {
-    s[i..].char_indices().nth(1).map(|(b, _)| i + b).unwrap_or_else(|| s.len())
+    s[i..]
+        .char_indices()
+        .nth(1)
+        .map(|(b, _)| i + b)
+        .unwrap_or_else(|| s.len())
 }
 
 /// Word boundary to the left of `i` (skips separators, then a run of word chars).
@@ -64,17 +72,20 @@ pub struct Field {
     pub multiline: bool,
     pub text: String,
     pub caret: usize,
-    anchor: Option<usize>,        // selection anchor; selection spans anchor..caret
+    anchor: Option<usize>, // selection anchor; selection spans anchor..caret
     undo: Vec<(String, usize)>,
     redo: Vec<(String, usize)>,
-    typing: bool,                 // coalesce a run of typed chars into one undo step
-    copy_out: Option<String>,     // text the caller should put on the clipboard
+    typing: bool,             // coalesce a run of typed chars into one undo step
+    copy_out: Option<String>, // text the caller should put on the clipboard
 }
 
 impl Field {
     /// A field whose ⇧↩/⌘↩ insert line breaks and whose pastes keep newlines.
     pub fn multiline() -> Self {
-        Self { multiline: true, ..Self::default() }
+        Self {
+            multiline: true,
+            ..Self::default()
+        }
     }
 
     pub fn clear(&mut self) {
@@ -109,7 +120,10 @@ impl Field {
 
     /// Replace `range` with `with`, caret after it. One undo step.
     pub fn splice(&mut self, range: std::ops::Range<usize>, with: &str) {
-        let (s, e) = (range.start.min(self.text.len()), range.end.min(self.text.len()));
+        let (s, e) = (
+            range.start.min(self.text.len()),
+            range.end.min(self.text.len()),
+        );
         if s > e || !self.text.is_char_boundary(s) || !self.text.is_char_boundary(e) {
             return;
         }
@@ -127,7 +141,11 @@ impl Field {
         if s.is_empty() {
             return;
         }
-        let s = if self.multiline { s.replace('\r', "\n") } else { s.replace(['\n', '\r'], " ") };
+        let s = if self.multiline {
+            s.replace('\r', "\n")
+        } else {
+            s.replace(['\n', '\r'], " ")
+        };
         self.push_undo();
         self.delete_selection();
         self.insert(&s);
@@ -239,11 +257,21 @@ impl Field {
     /// (an unfocused field, or the off half of the blink).
     pub fn render(&self, glyph: &str, sel_bg: u32) -> AnyElement {
         // an empty buffer still needs a line box, or the row collapses to nothing
-        let base = if self.text.is_empty() { " ".to_string() } else { self.text.clone() };
+        let base = if self.text.is_empty() {
+            " ".to_string()
+        } else {
+            self.text.clone()
+        };
         let hl: Vec<(std::ops::Range<usize>, HighlightStyle)> = self
             .selection()
             .map(|(s, e)| {
-                (s..e, HighlightStyle { background_color: Some(rgb(sel_bg).into()), ..Default::default() })
+                (
+                    s..e,
+                    HighlightStyle {
+                        background_color: Some(rgb(sel_bg).into()),
+                        ..Default::default()
+                    },
+                )
             })
             .into_iter()
             .collect();
@@ -264,11 +292,21 @@ impl Field {
         sel_bg: u32,
         place: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        let base = if self.text.is_empty() { " ".to_string() } else { self.text.clone() };
+        let base = if self.text.is_empty() {
+            " ".to_string()
+        } else {
+            self.text.clone()
+        };
         let hl: Vec<(std::ops::Range<usize>, HighlightStyle)> = self
             .selection()
             .map(|(s, e)| {
-                (s..e, HighlightStyle { background_color: Some(rgb(sel_bg).into()), ..Default::default() })
+                (
+                    s..e,
+                    HighlightStyle {
+                        background_color: Some(rgb(sel_bg).into()),
+                        ..Default::default()
+                    },
+                )
             })
             .into_iter()
             .collect();
@@ -292,20 +330,31 @@ impl Field {
                 return self.text.len(); // last line already
             };
             let next = at + rel + 1;
-            let end = self.text[next..].find('\n').map(|i| next + i).unwrap_or(self.text.len());
+            let end = self.text[next..]
+                .find('\n')
+                .map(|i| next + i)
+                .unwrap_or(self.text.len());
             step_chars(&self.text, next, end, column)
         } else {
             if line_start == 0 {
                 return 0; // first line already
             }
-            let prev = self.text[..line_start - 1].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            let prev = self.text[..line_start - 1]
+                .rfind('\n')
+                .map(|i| i + 1)
+                .unwrap_or(0);
             step_chars(&self.text, prev, line_start - 1, column)
         }
     }
 
     /// Apply a navigation/editing keystroke. `clip` supplies cmd+v text; `accept`
     /// gates which inserted strings are allowed (e.g. digits-only for goto).
-    pub fn key(&mut self, ks: &Keystroke, clip: Option<String>, accept: impl Fn(&str) -> bool) -> Edit {
+    pub fn key(
+        &mut self,
+        ks: &Keystroke,
+        clip: Option<String>,
+        accept: impl Fn(&str) -> bool,
+    ) -> Edit {
         let m = &ks.modifiers;
         let shift = m.shift;
         let key = ks.key.as_str();
@@ -352,13 +401,19 @@ impl Field {
             // one-line field (where they're the same thing). ⇧ extends, since
             // every motion here runs through `move_caret`.
             "left" if m.platform => Some(if self.multiline {
-                self.text[..self.caret_safe()].rfind('\n').map(|i| i + 1).unwrap_or(0)
+                self.text[..self.caret_safe()]
+                    .rfind('\n')
+                    .map(|i| i + 1)
+                    .unwrap_or(0)
             } else {
                 0
             }),
             "right" if m.platform => Some(if self.multiline {
                 let at = self.caret_safe();
-                self.text[at..].find('\n').map(|i| at + i).unwrap_or_else(|| self.text.len())
+                self.text[at..]
+                    .find('\n')
+                    .map(|i| at + i)
+                    .unwrap_or_else(|| self.text.len())
             } else {
                 self.text.len()
             }),
@@ -438,8 +493,11 @@ impl Field {
             }
             "v" if m.platform => {
                 if let Some(t) = clip {
-                    let pasted =
-                        if self.multiline { t.replace('\r', "\n") } else { t.replace(['\n', '\r'], " ") };
+                    let pasted = if self.multiline {
+                        t.replace('\r', "\n")
+                    } else {
+                        t.replace(['\n', '\r'], " ")
+                    };
                     let pasted = pasted.trim();
                     if !pasted.is_empty() && accept(pasted) {
                         self.push_undo();
@@ -515,7 +573,8 @@ impl Element for CaretText {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.text.prepaint(id, inspector, bounds, &mut (), window, cx)
+        self.text
+            .prepaint(id, inspector, bounds, &mut (), window, cx)
     }
 
     fn paint(
@@ -529,7 +588,8 @@ impl Element for CaretText {
         cx: &mut App,
     ) {
         let color = window.text_style().color;
-        self.text.paint(id, inspector, bounds, &mut (), &mut (), window, cx);
+        self.text
+            .paint(id, inspector, bounds, &mut (), &mut (), window, cx);
         // a press inside the text moves the caret there. `index_for_position`
         // is the same layout the caret is drawn from, so the two can't disagree
         // about where a character is.
@@ -638,7 +698,11 @@ mod tests {
 
     fn press(f: &mut Field, key: &str, platform: bool, shift: bool) {
         let ks = Keystroke {
-            modifiers: gpui::Modifiers { platform, shift, ..Default::default() },
+            modifiers: gpui::Modifiers {
+                platform,
+                shift,
+                ..Default::default()
+            },
             key: key.into(),
             key_char: None,
         };

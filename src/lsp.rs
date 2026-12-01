@@ -133,7 +133,8 @@ impl Lsp {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
-        let msg = framed(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        let msg =
+            framed(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
         // requests also wait for ready
         if self.ready.load(Ordering::Relaxed) {
             self.write_raw(&msg);
@@ -161,7 +162,10 @@ impl Lsp {
     }
 
     pub fn did_close(&self, uri: &str) {
-        self.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri } }));
+        self.notify(
+            "textDocument/didClose",
+            json!({ "textDocument": { "uri": uri } }),
+        );
     }
 
     /// Request completions at a 0-based (line, character).
@@ -211,7 +215,8 @@ pub fn parse_location(v: &Value) -> Option<(String, usize, usize)> {
     } else if let Some(u) = loc.get("targetUri").and_then(|u| u.as_str()) {
         (
             u.to_string(),
-            loc.get("targetSelectionRange").or_else(|| loc.get("targetRange"))?,
+            loc.get("targetSelectionRange")
+                .or_else(|| loc.get("targetRange"))?,
         )
     } else {
         return None;
@@ -259,11 +264,18 @@ pub fn parse_completions(v: &Value) -> Vec<CompItem> {
     let items = if v.is_array() {
         v.as_array().cloned().unwrap_or_default()
     } else {
-        v.get("items").and_then(|i| i.as_array()).cloned().unwrap_or_default()
+        v.get("items")
+            .and_then(|i| i.as_array())
+            .cloned()
+            .unwrap_or_default()
     };
     let mut out = Vec::new();
     for it in items.iter().take(60) {
-        let label = it.get("label").and_then(|l| l.as_str()).unwrap_or("").to_string();
+        let label = it
+            .get("label")
+            .and_then(|l| l.as_str())
+            .unwrap_or("")
+            .to_string();
         if label.is_empty() {
             continue;
         }
@@ -272,9 +284,18 @@ pub fn parse_completions(v: &Value) -> Vec<CompItem> {
             .and_then(|t| t.as_str())
             .map(|s| s.to_string())
             .unwrap_or_else(|| label.clone());
-        let detail = it.get("detail").and_then(|d| d.as_str()).unwrap_or("").to_string();
+        let detail = it
+            .get("detail")
+            .and_then(|d| d.as_str())
+            .unwrap_or("")
+            .to_string();
         let kind = it.get("kind").and_then(|k| k.as_u64()).unwrap_or(0) as u8;
-        out.push(CompItem { label, insert, detail, kind });
+        out.push(CompItem {
+            label,
+            insert,
+            detail,
+            kind,
+        });
     }
     out
 }
@@ -318,7 +339,9 @@ fn read_loop(stdout: std::process::ChildStdout, pending: Pending) {
         if reader.read_exact(&mut buf).is_err() {
             return;
         }
-        let Ok(msg) = serde_json::from_slice::<Value>(&buf) else { continue };
+        let Ok(msg) = serde_json::from_slice::<Value>(&buf) else {
+            continue;
+        };
         if let Some(id) = msg.get("id").and_then(|i| i.as_i64()) {
             // response to a request
             if let Some(tx) = pending.lock().unwrap().remove(&id) {
@@ -342,7 +365,12 @@ fn server_bin() -> Option<(String, Vec<String>)> {
     }
     candidates.push("typescript-language-server".to_string());
     for c in candidates {
-        if Command::new(&c).arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
+        if Command::new(&c)
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        {
             return Some((c, vec!["--stdio".to_string()]));
         }
     }

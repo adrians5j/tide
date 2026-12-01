@@ -1,11 +1,11 @@
 use gpui::{
-    AnyElement, AnyView, AnyWindowHandle, App, Bounds, ClipboardItem, Context, CursorStyle, Div, Entity, EntityId,
-    ElementInputHandler, EntityInputHandler, EventEmitter, ExternalPaths, FocusHandle, KeyBinding, WeakEntity, relative,
-    KeyDownEvent, Keystroke, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ScrollStrategy, SharedString,
-    Animation, AnimationExt,
-    StyledText, TextRun, Window, WindowBounds, WindowOptions, actions, canvas, div, font, prelude::*, px,
-    rgb, rgba, size, uniform_list, ScrollHandle, UniformListScrollHandle,
+    actions, canvas, div, font, prelude::*, px, relative, rgb, rgba, size, uniform_list, Animation,
+    AnimationExt, AnyElement, AnyView, AnyWindowHandle, App, Bounds, ClipboardItem, Context,
+    CursorStyle, Div, ElementInputHandler, Entity, EntityId, EntityInputHandler, EventEmitter,
+    ExternalPaths, FocusHandle, KeyBinding, KeyDownEvent, Keystroke, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, ScrollStrategy,
+    SharedString, StyledText, TextRun, UniformListScrollHandle, WeakEntity, Window, WindowBounds,
+    WindowOptions,
 };
 use gpui_platform::application;
 use std::collections::{HashMap, HashSet};
@@ -18,43 +18,43 @@ mod theme;
 use theme::*;
 mod field;
 use field::{Edit, Field};
-mod syntax;
-mod editor;
-mod term;
 mod acp;
+mod editor;
+mod syntax;
+mod term;
 // The wry/WKWebView path, superseded by `mirror` (a native child view floats
 // above everything gpui paints, which is what parked it). Kept for reference.
 #[allow(dead_code)]
 mod browser;
-mod mirror;
-mod diff;
 mod build;
+mod diff;
+mod jobs;
 mod lsp;
 mod md;
+mod mirror;
 mod rpc;
-mod todo;
-mod usage;
-mod jobs;
 mod sess;
 mod spend;
 mod steps;
-mod wshist;
+mod todo;
 mod tokens;
-use rpc::AgentState;
+mod usage;
+mod wshist;
 use diff::{DiffKind, DiffRow};
-use syntax::{Highlighter, Run};
-use lsp::Lsp;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
-use term::Terminal;
+use editor::CommentRequest;
 use editor::{
     Backspace, CompDismiss, CompTrigger, Copy, Cut, Delete, DeleteLine, DeleteWordLeft,
-    DeleteWordRight, DupLine, Editor, EnableEdit, End, GotoDef, Home, Indent, MoveDown, MoveLeft, MoveLineDown,
-    MoveLineUp, MoveRight, MoveUp, Newline, OpenLocation, Paste, Redo, Save, SearchOpen, SelectAll,
-    SelectDown, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectUp, SelectWordLeft,
-    SelectWordRight, ToggleComment, ToggleReadOnly, Undo, WordLeft, WordRight,
+    DeleteWordRight, DupLine, Editor, EnableEdit, End, GotoDef, Home, Indent, MoveDown, MoveLeft,
+    MoveLineDown, MoveLineUp, MoveRight, MoveUp, Newline, OpenLocation, Paste, Redo, Save,
+    SearchOpen, SelectAll, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectUp,
+    SelectWordLeft, SelectWordRight, ToggleComment, ToggleReadOnly, Undo, WordLeft, WordRight,
 };
-use editor::CommentRequest;
+use lsp::Lsp;
+use rpc::AgentState;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use syntax::{Highlighter, Run};
+use term::Terminal;
 
 // Codicon (VS Code icon font) glyphs — rendered with font_family("codicon").
 const IC_COMMIT: &str = "\u{eafc}";
@@ -81,8 +81,8 @@ const IC_GEAR: &str = "\u{eb51}"; // codicon "gear" — the agent's own settings
 const IC_TOUR: &str = "\u{ebd5}"; // codicon "compass" — code tours
 const IC_HISTORY: &str = "\u{ea82}"; // codicon "history" — past workspaces
 const IC_BRIEF: &str = "\u{eaa4}"; // codicon "book" — a brief, read rather than edited
-// The codicon font is renamed to "Segoe Fluent Icons" because GPUI refuses to
-// load any font lacking an 'm' glyph — except that one specially-cased name.
+                                   // The codicon font is renamed to "Segoe Fluent Icons" because GPUI refuses to
+                                   // load any font lacking an 'm' glyph — except that one specially-cased name.
 const ICON_FONT: &str = "Segoe Fluent Icons";
 
 // Native ACP agent panel: the right-side dock + ⌘⇧A. Talks to
@@ -96,14 +96,60 @@ const BROWSER_PANEL: bool = false;
 actions!(
     workspace,
     [
-        CloseTab, CloseOthers, ToggleTerminal, OpenFinder, GotoLine, NewTerminal, CloseTerminalTab,
-        CloseOtherTerminals, SplitTermRight, SplitTermDown, ToggleTermZoom, FocusPaneLeft, FocusPaneRight,
-        FocusPaneUp, FocusPaneDown, GotoCommit, ShowDiff, FindInFiles,
-        GitPopup, CommandPalette, CopyReference, CopyReferenceLine, OpenOnGithub, NextProject, PrevProject, OpenProject,
-        ShowProjects, PushDialog, RunCommand, NewProject, FetchRemotes, PullRemote, WipPush, RunBuild,
-        NewScratch, ToggleAgent, GitLog, SetWsTitle, TodoList, WalkNext, WalkPrev, RefreshPr, AddComment, ShowComments, SendComments,
-        QuitApp, ToggleMdPreview, QuoteAgentSel, PrScreen,
-        MdFind, SendElsewhere, WsHistory, NewAgentTab, NewAgentTabCtx
+        CloseTab,
+        CloseOthers,
+        ToggleTerminal,
+        OpenFinder,
+        GotoLine,
+        NewTerminal,
+        CloseTerminalTab,
+        CloseOtherTerminals,
+        SplitTermRight,
+        SplitTermDown,
+        ToggleTermZoom,
+        FocusPaneLeft,
+        FocusPaneRight,
+        FocusPaneUp,
+        FocusPaneDown,
+        GotoCommit,
+        ShowDiff,
+        FindInFiles,
+        GitPopup,
+        CommandPalette,
+        CopyReference,
+        CopyReferenceLine,
+        OpenOnGithub,
+        NextProject,
+        PrevProject,
+        OpenProject,
+        ShowProjects,
+        PushDialog,
+        RunCommand,
+        NewProject,
+        FetchRemotes,
+        PullRemote,
+        WipPush,
+        RunBuild,
+        NewScratch,
+        ToggleAgent,
+        GitLog,
+        SetWsTitle,
+        TodoList,
+        WalkNext,
+        WalkPrev,
+        RefreshPr,
+        AddComment,
+        ShowComments,
+        SendComments,
+        QuitApp,
+        ToggleMdPreview,
+        QuoteAgentSel,
+        PrScreen,
+        MdFind,
+        SendElsewhere,
+        WsHistory,
+        NewAgentTab,
+        NewAgentTabCtx
     ]
 );
 
@@ -112,7 +158,11 @@ enum AgentMsg {
     /// Something the user typed, and whatever was attached to it. The images
     /// outlive the composer: `[Image #1]` in the prose says where a picture
     /// went, and the chips under the bubble say what it was.
-    User { text: String, imgs: Vec<SentImage>, by: Sender },
+    User {
+        text: String,
+        imgs: Vec<SentImage>,
+        by: Sender,
+    },
     /// Streamed assistant text (mutated in place as chunks arrive).
     Agent(String),
     /// Streamed assistant reasoning ("thinking"), shown dimmed.
@@ -127,7 +177,12 @@ enum AgentMsg {
     /// A picture the agent put on screen: a browser screenshot, with its note.
     /// `dims` is the picture's own size in pixels, so its frame can be worked
     /// out exactly rather than left to a layout rule to approximate.
-    Shot { note: String, image: Arc<gpui::Image>, path: PathBuf, dims: Option<(f32, f32)> },
+    Shot {
+        note: String,
+        image: Arc<gpui::Image>,
+        path: PathBuf,
+        dims: Option<(f32, f32)>,
+    },
     /// The first row of a session TIDE opened for you rather than one you
     /// asked for: it says so, says what was carried across, and carries the id
     /// of the conversation it left, so that one is a click away. `tab` when it
@@ -173,7 +228,10 @@ struct JobTurn {
 fn mention_span(text: &str, caret: usize) -> Option<(usize, String)> {
     let head = text.get(..caret)?;
     let i = head.rfind('@')?;
-    let starts_word = head[..i].chars().next_back().map_or(true, |c| c.is_whitespace() || c == '(');
+    let starts_word = head[..i]
+        .chars()
+        .next_back()
+        .map_or(true, |c| c.is_whitespace() || c == '(');
     if !starts_word || head[i + 1..].contains(char::is_whitespace) {
         return None;
     }
@@ -311,7 +369,11 @@ fn parse_search_query(q: &str) -> SearchQuery {
         }
         // a pattern with no slash names an entry anywhere, so its subtree form
         // needs the `**/` lead that a rooted pattern already has
-        Some(if g.contains('/') { format!("{g}/**") } else { format!("**/{g}/**") })
+        Some(if g.contains('/') {
+            format!("{g}/**")
+        } else {
+            format!("**/{g}/**")
+        })
     };
     let mut include = Vec::new();
     let mut excludes = Vec::new();
@@ -344,7 +406,11 @@ fn parse_search_query(q: &str) -> SearchQuery {
             include.push(tok);
         }
     }
-    SearchQuery { include: include.join(" "), excludes, globs }
+    SearchQuery {
+        include: include.join(" "),
+        excludes,
+        globs,
+    }
 }
 
 #[cfg(test)]
@@ -393,19 +459,28 @@ mod search_query_tests {
 
     #[test]
     fn bare_exclusions_grow_into_subtree_globs() {
-        for q in ["RequestInitializer *.ts !__tests__", "RequestInitializer *.ts -__tests__"] {
+        for q in [
+            "RequestInitializer *.ts !__tests__",
+            "RequestInitializer *.ts -__tests__",
+        ] {
             let p = parse_search_query(q);
             assert_eq!(p.include, "RequestInitializer");
             assert!(p.globs.contains(&"*.ts".to_string()), "{q}: {:?}", p.globs);
-            assert!(p.globs.contains(&"!**/__tests__/**".to_string()), "{q}: {:?}", p.globs);
+            assert!(
+                p.globs.contains(&"!**/__tests__/**".to_string()),
+                "{q}: {:?}",
+                p.globs
+            );
         }
     }
 
     #[test]
     fn a_test_dir_file_is_excluded_but_a_source_file_is_not() {
         let globs = parse_search_query("RequestInitializer *.ts !__tests__").globs;
-        let in_tests = PathBuf::from("packages/event-handler-aws/__tests__/requestInitializer.test.ts");
-        let in_src = PathBuf::from("packages/event-handler-core/src/features/events/createHandler.ts");
+        let in_tests =
+            PathBuf::from("packages/event-handler-aws/__tests__/requestInitializer.test.ts");
+        let in_src =
+            PathBuf::from("packages/event-handler-core/src/features/events/createHandler.ts");
         assert!(!file_matches_globs(&in_tests, &globs));
         assert!(file_matches_globs(&in_src, &globs));
     }
@@ -445,10 +520,15 @@ mod search_query_tests {
     /// (the leading `-`/`!` is the only thing treated as a sign).
     #[test]
     fn several_bare_exclusions_stack() {
-        let globs = parse_search_query("RequestInitializer *.ts !__tests__ !api-event-handler-core").globs;
+        let globs =
+            parse_search_query("RequestInitializer *.ts !__tests__ !api-event-handler-core").globs;
         assert!(globs.contains(&"!**/__tests__/**".to_string()), "{globs:?}");
-        assert!(globs.contains(&"!**/api-event-handler-core/**".to_string()), "{globs:?}");
-        let excluded = PathBuf::from("packages/api-event-handler-core/src/features/events/createHandler.ts");
+        assert!(
+            globs.contains(&"!**/api-event-handler-core/**".to_string()),
+            "{globs:?}"
+        );
+        let excluded =
+            PathBuf::from("packages/api-event-handler-core/src/features/events/createHandler.ts");
         let kept = PathBuf::from("packages/api-file-manager-s3/src/FileManagerS3Feature.ts");
         assert!(!file_matches_globs(&excluded, &globs));
         assert!(file_matches_globs(&kept, &globs));
@@ -460,7 +540,11 @@ mod search_query_tests {
     #[test]
     fn a_bare_folder_exclusion_does_not_filter_line_text() {
         let p = parse_search_query("RequestInitializer !event-handler-core");
-        assert!(p.globs.contains(&"!**/event-handler-core/**".to_string()), "{:?}", p.globs);
+        assert!(
+            p.globs.contains(&"!**/event-handler-core/**".to_string()),
+            "{:?}",
+            p.globs
+        );
         assert!(p.excludes.is_empty(), "{:?}", p.excludes);
         // a dotted token is text, not a directory: that one still filters lines
         let q = parse_search_query("context. -context.container");
@@ -470,7 +554,11 @@ mod search_query_tests {
     #[test]
     fn explicit_path_globs_are_left_alone() {
         let p = parse_search_query("foo -**/dist/** -*.test.ts");
-        assert!(p.globs.contains(&"!**/dist/**".to_string()), "{:?}", p.globs);
+        assert!(
+            p.globs.contains(&"!**/dist/**".to_string()),
+            "{:?}",
+            p.globs
+        );
         assert!(p.globs.contains(&"!*.test.ts".to_string()), "{:?}", p.globs);
     }
 }
@@ -514,11 +602,22 @@ fn glob_match(pattern: &str, text: &str) -> bool {
 /// Keep a result line unless every occurrence of `include` in it is the start
 /// of some `exclude` term (so `context.` matches but `context.container` doesn't).
 /// Honors the case-sensitivity toggle so excludes match the search.
-fn line_passes_excludes(text: &str, include: &str, excludes: &[String], case_sensitive: bool) -> bool {
+fn line_passes_excludes(
+    text: &str,
+    include: &str,
+    excludes: &[String],
+    case_sensitive: bool,
+) -> bool {
     if excludes.is_empty() {
         return true;
     }
-    let fold = |s: &str| if case_sensitive { s.to_string() } else { s.to_lowercase() };
+    let fold = |s: &str| {
+        if case_sensitive {
+            s.to_string()
+        } else {
+            s.to_lowercase()
+        }
+    };
     let t = fold(text);
     let inc = fold(include);
     let exs: Vec<String> = excludes.iter().map(|e| fold(e)).collect();
@@ -537,7 +636,11 @@ fn line_passes_excludes(text: &str, include: &str, excludes: &[String], case_sen
 }
 
 fn search_files(query: &str, scopes: &[PathBuf], case_sensitive: bool) -> Vec<FindResult> {
-    let SearchQuery { include, excludes, globs } = parse_search_query(query);
+    let SearchQuery {
+        include,
+        excludes,
+        globs,
+    } = parse_search_query(query);
     if include.len() < 2 || scopes.is_empty() {
         return Vec::new();
     }
@@ -555,7 +658,12 @@ fn rg_bin() -> Option<&'static str> {
     static BIN: OnceLock<Option<&'static str>> = OnceLock::new();
     *BIN.get_or_init(|| {
         for c in ["rg", "/opt/homebrew/bin/rg", "/usr/local/bin/rg"] {
-            if Command::new(c).arg("--version").output().map(|o| o.status.success()).unwrap_or(false) {
+            if Command::new(c)
+                .arg("--version")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+            {
                 return Some(c);
             }
         }
@@ -564,7 +672,12 @@ fn rg_bin() -> Option<&'static str> {
 }
 
 /// Run `rg` and parse `path:line:text`. Returns None if rg isn't available.
-fn search_ripgrep(query: &str, scopes: &[PathBuf], case_sensitive: bool, globs: &[String]) -> Option<Vec<FindResult>> {
+fn search_ripgrep(
+    query: &str,
+    scopes: &[PathBuf],
+    case_sensitive: bool,
+    globs: &[String],
+) -> Option<Vec<FindResult>> {
     let bin = rg_bin()?;
     let mut cmd = Command::new(bin);
     cmd.arg("--line-number")
@@ -572,7 +685,11 @@ fn search_ripgrep(query: &str, scopes: &[PathBuf], case_sensitive: bool, globs: 
         .arg("--color=never")
         // truly case-insensitive unless the "match case" toggle is on (smart-case
         // would flip to case-sensitive whenever the query has any uppercase)
-        .arg(if case_sensitive { "--case-sensitive" } else { "--ignore-case" })
+        .arg(if case_sensitive {
+            "--case-sensitive"
+        } else {
+            "--ignore-case"
+        })
         .arg("--max-count=50") // per-file cap
         .arg("--max-filesize=1M") // skip huge committed bundles (minified .cjs, etc.)
         .arg("--fixed-strings"); // literal, not regex
@@ -597,12 +714,13 @@ fn search_ripgrep(query: &str, scopes: &[PathBuf], case_sensitive: bool, globs: 
         }
         // path:line:content  (path may contain ':' on Windows but not here)
         let mut parts = line.splitn(3, ':');
-        let (Some(path), Some(lno), Some(content)) =
-            (parts.next(), parts.next(), parts.next())
+        let (Some(path), Some(lno), Some(content)) = (parts.next(), parts.next(), parts.next())
         else {
             continue;
         };
-        let Ok(line_no) = lno.parse::<usize>() else { continue };
+        let Ok(line_no) = lno.parse::<usize>() else {
+            continue;
+        };
         results.push(FindResult {
             path: PathBuf::from(path),
             line: line_no,
@@ -613,9 +731,18 @@ fn search_ripgrep(query: &str, scopes: &[PathBuf], case_sensitive: bool, globs: 
 }
 
 /// Pure-Rust fallback: substring over a manual walk (case-sensitive on demand).
-fn search_rust(query: &str, scopes: &[PathBuf], case_sensitive: bool, globs: &[String]) -> Vec<FindResult> {
+fn search_rust(
+    query: &str,
+    scopes: &[PathBuf],
+    case_sensitive: bool,
+    globs: &[String],
+) -> Vec<FindResult> {
     let mut out = Vec::new();
-    let ql = if case_sensitive { query.to_string() } else { query.to_lowercase() };
+    let ql = if case_sensitive {
+        query.to_string()
+    } else {
+        query.to_lowercase()
+    };
     // gather candidate files across every scope (a scope may be a file or a dir)
     let mut files = Vec::new();
     for scope in scopes {
@@ -634,12 +761,21 @@ fn search_rust(query: &str, scopes: &[PathBuf], case_sensitive: bool, globs: &[S
             break;
         }
         // skip huge bundles (minified .cjs, etc.) — matches rg's --max-filesize
-        if fs::metadata(&path).map(|m| m.len() > 1024 * 1024).unwrap_or(false) {
+        if fs::metadata(&path)
+            .map(|m| m.len() > 1024 * 1024)
+            .unwrap_or(false)
+        {
             continue;
         }
-        let Ok(content) = fs::read_to_string(&path) else { continue };
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
         for (i, line) in content.lines().enumerate() {
-            let hay = if case_sensitive { line.to_string() } else { line.to_lowercase() };
+            let hay = if case_sensitive {
+                line.to_string()
+            } else {
+                line.to_lowercase()
+            };
             if hay.contains(&ql) {
                 out.push(FindResult {
                     path: path.clone(),
@@ -659,9 +795,18 @@ fn search_rust(query: &str, scopes: &[PathBuf], case_sensitive: bool, globs: &[S
 /// matches any), `!`-prefixed globs are exclusions (file fails if it matches any).
 /// A pattern with `/` matches the path tail; otherwise just the file name.
 fn file_matches_globs(path: &Path, globs: &[String]) -> bool {
-    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     let full = path.to_string_lossy().to_string();
-    let target = |g: &str| if g.contains('/') { full.as_str() } else { name.as_str() };
+    let target = |g: &str| {
+        if g.contains('/') {
+            full.as_str()
+        } else {
+            name.as_str()
+        }
+    };
     let mut positives = false;
     let mut matched_positive = false;
     for g in globs {
@@ -702,7 +847,10 @@ fn save_session(roots: &[PathBuf]) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let body: String = roots.iter().map(|p| format!("{}\n", p.to_string_lossy())).collect();
+    let body: String = roots
+        .iter()
+        .map(|p| format!("{}\n", p.to_string_lossy()))
+        .collect();
     let _ = std::fs::write(path, body);
 }
 
@@ -840,7 +988,9 @@ fn load_ws_subtitle(root: &Path) -> Option<String> {
     load_ws_subtitles().remove(&root.to_string_lossy().to_string())
 }
 fn save_ws_subtitle(root: &Path, subtitle: Option<&str>) {
-    let Some(path) = ws_subtitles_path() else { return };
+    let Some(path) = ws_subtitles_path() else {
+        return;
+    };
     let mut m = load_ws_subtitles();
     let key = root.to_string_lossy().to_string();
     match subtitle.map(str::trim).filter(|t| !t.is_empty()) {
@@ -870,7 +1020,9 @@ fn load_ws_last_titles() -> HashMap<String, String> {
 }
 
 fn save_ws_last_title(root: &Path, title: &str) {
-    let Some(path) = ws_last_titles_path() else { return };
+    let Some(path) = ws_last_titles_path() else {
+        return;
+    };
     let mut m = load_ws_last_titles();
     m.insert(root.to_string_lossy().to_string(), title.to_string());
     if let Some(dir) = path.parent() {
@@ -927,7 +1079,9 @@ fn load_agent_titled(root: &Path) -> bool {
     load_agent_titled_set().contains(&root.to_string_lossy().to_string())
 }
 fn save_agent_titled(root: &Path, theirs: bool) {
-    let Some(path) = ws_agent_titled_path() else { return };
+    let Some(path) = ws_agent_titled_path() else {
+        return;
+    };
     let mut set = load_agent_titled_set();
     let key = root.to_string_lossy().to_string();
     if theirs {
@@ -977,7 +1131,10 @@ fn send_on_paste() -> &'static Mutex<String> {
 }
 
 fn send_on_paste_setting() -> String {
-    send_on_paste().lock().map(|s| s.clone()).unwrap_or_default()
+    send_on_paste()
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_default()
 }
 
 /// Is a paste a send at all, under this setting? What the composer's placeholder
@@ -1123,7 +1280,9 @@ fn load_ws_client(root: &Path) -> Option<String> {
     load_ws_clients().remove(&root.to_string_lossy().to_string())
 }
 fn save_ws_client(root: &Path, client: Option<&str>) {
-    let Some(path) = ws_clients_path() else { return };
+    let Some(path) = ws_clients_path() else {
+        return;
+    };
     let mut m = load_ws_clients();
     let key = root.to_string_lossy().to_string();
     match client.map(str::trim).filter(|c| !c.is_empty()) {
@@ -1159,7 +1318,9 @@ fn load_ws_seen() -> HashMap<String, i64> {
         .unwrap_or_default()
 }
 fn ws_seen_at(root: &Path) -> Option<i64> {
-    load_ws_seen().get(&root.to_string_lossy().to_string()).copied()
+    load_ws_seen()
+        .get(&root.to_string_lossy().to_string())
+        .copied()
 }
 /// Mark a workspace used, now.
 fn touch_ws_seen(root: &Path) {
@@ -1216,9 +1377,12 @@ fn waiting_on(msgs: &[AgentMsg], busy: bool) -> Option<(&str, u64)> {
     }
     msgs.iter()
         .filter_map(|m| match m {
-            AgentMsg::Tool { title, status, started, .. }
-                if matches!(status.as_str(), "pending" | "in_progress") =>
-            {
+            AgentMsg::Tool {
+                title,
+                status,
+                started,
+                ..
+            } if matches!(status.as_str(), "pending" | "in_progress") => {
                 Some((title.as_str(), started.elapsed().as_secs()))
             }
             _ => None,
@@ -1300,9 +1464,16 @@ fn save_ws_paused(root: &Path, paused: bool) {
 
 /// Recently-opened project paths, most recent first; only existing dirs.
 fn load_recent_projects() -> Vec<PathBuf> {
-    let Some(file) = recents_path() else { return Vec::new() };
-    let Ok(text) = std::fs::read_to_string(&file) else { return Vec::new() };
-    text.lines().map(|l| PathBuf::from(l.trim())).filter(|p| p.is_dir()).collect()
+    let Some(file) = recents_path() else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return Vec::new();
+    };
+    text.lines()
+        .map(|l| PathBuf::from(l.trim()))
+        .filter(|p| p.is_dir())
+        .collect()
 }
 
 /// File storing the last milestone used for Create PR (pre-filled next time).
@@ -1341,7 +1512,11 @@ fn push_recent_project(root: &Path) {
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let body = list.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join("\n");
+    let body = list
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
     let _ = std::fs::write(&file, body);
 }
 
@@ -1408,7 +1583,9 @@ pb.declareTypesOwner(["NSFilenamesPboardType"], $());
 pb.setPropertyListForType($.NSArray.arrayWithArray([{list}]), "NSFilenamesPboardType");
 "ok""#
     );
-    let _ = Command::new("osascript").args(["-l", "JavaScript", "-e", &js]).output();
+    let _ = Command::new("osascript")
+        .args(["-l", "JavaScript", "-e", &js])
+        .output();
 }
 
 fn tree_clip() -> &'static Mutex<Option<(PathBuf, bool)>> {
@@ -1464,7 +1641,10 @@ fn unique_dest(dest: PathBuf) -> PathBuf {
         return dest;
     }
     let parent = dest.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let stem = dest.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let stem = dest
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
     let ext = dest.extension().map(|e| e.to_string_lossy().to_string());
     let make = |suffix: &str| {
         let name = match &ext {
@@ -1521,7 +1701,6 @@ fn collect_paths(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     walk(root, &mut files, &mut dirs);
     (files, dirs)
 }
-
 
 /// A short colored badge for a file's extension (WebStorm-style icon stand-in).
 fn ext_badge(path: &Path) -> (String, u32) {
@@ -1693,14 +1872,26 @@ fn compute_diff(
     old: &Option<String>,
     new_rev: &Option<String>,
     hl: &Highlighter,
-) -> (Vec<DiffRow>, Vec<Vec<Run>>, Vec<Vec<Run>>, Option<DiffBlocked>) {
-    let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().to_string();
+) -> (
+    Vec<DiffRow>,
+    Vec<Vec<Run>>,
+    Vec<Vec<Run>>,
+    Option<DiffBlocked>,
+) {
+    let rel = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .to_string();
     let (old, new) = match old {
         Some(o) => (
             git_show(root, o, &rel),
             git_show(root, new_rev.as_deref().unwrap_or("HEAD"), &rel),
         ),
-        None => (git_show_head(root, &rel), std::fs::read_to_string(path).unwrap_or_default()),
+        None => (
+            git_show_head(root, &rel),
+            std::fs::read_to_string(path).unwrap_or_default(),
+        ),
     };
     // expand tabs up front so the rendered grid, syntax runs, and selection all
     // share the same character positions
@@ -1795,15 +1986,28 @@ fn diff_side_text(row: &DiffRow, side: DiffSide) -> String {
 /// Build styled runs for a diff line: syntax colors from `styles`, with any
 /// number of background `spans` (char range + bg color, e.g. selection +
 /// search matches). Later spans win where they overlap.
-fn diff_line_runs(text: &str, styles: Option<&Vec<Run>>, spans: &[(usize, usize, u32)]) -> Vec<TextRun> {
+fn diff_line_runs(
+    text: &str,
+    styles: Option<&Vec<Run>>,
+    spans: &[(usize, usize, u32)],
+) -> Vec<TextRun> {
     // base color runs (byte_len, rgb); fall back to one plain run
     let color_runs: Vec<(usize, u32)> = match styles {
-        Some(s) if !s.is_empty() && s.iter().map(|(l, _)| *l).sum::<usize>() == text.len() => s.clone(),
+        Some(s) if !s.is_empty() && s.iter().map(|(l, _)| *l).sum::<usize>() == text.len() => {
+            s.clone()
+        }
         _ => vec![(text.len(), TEXT)],
     };
-    let byte = |c: usize| text.char_indices().nth(c).map(|(b, _)| b).unwrap_or(text.len());
-    let bspans: Vec<(usize, usize, u32)> =
-        spans.iter().map(|(s, e, c)| (byte(*s), byte(*e), *c)).collect();
+    let byte = |c: usize| {
+        text.char_indices()
+            .nth(c)
+            .map(|(b, _)| b)
+            .unwrap_or(text.len())
+    };
+    let bspans: Vec<(usize, usize, u32)> = spans
+        .iter()
+        .map(|(s, e, c)| (byte(*s), byte(*e), *c))
+        .collect();
     // segment boundaries: color-run edges + every span edge
     let mut bounds = vec![0usize, text.len()];
     let mut p = 0usize;
@@ -1834,7 +2038,11 @@ fn diff_line_runs(text: &str, styles: Option<&Vec<Run>>, spans: &[(usize, usize,
             continue;
         }
         // last span covering this segment wins (selection is pushed last)
-        let bg = bspans.iter().rev().find(|(s, e, _)| a >= *s && b <= *e).map(|(_, _, c)| *c);
+        let bg = bspans
+            .iter()
+            .rev()
+            .find(|(s, e, _)| a >= *s && b <= *e)
+            .map(|(_, _, c)| *c);
         runs.push(TextRun {
             len: b - a,
             font: font("Menlo"),
@@ -1848,7 +2056,12 @@ fn diff_line_runs(text: &str, styles: Option<&Vec<Run>>, spans: &[(usize, usize,
 }
 
 /// Selected (col_start, col_end) on `side` row `r` (line `len` chars), if any.
-fn diff_row_sel(sel: Option<&DiffSel>, side: DiffSide, r: usize, len: usize) -> Option<(usize, usize)> {
+fn diff_row_sel(
+    sel: Option<&DiffSel>,
+    side: DiffSide,
+    r: usize,
+    len: usize,
+) -> Option<(usize, usize)> {
     let s = sel?;
     if s.side != side {
         return None;
@@ -1884,7 +2097,15 @@ fn diff_side_w(rows: &[DiffRow], char_w: f32, side: DiffSide) -> f32 {
 fn h_scrollbar(handle: &ScrollHandle) -> impl IntoElement {
     let vp = f32::from(handle.bounds().size.width).max(1.0);
     let max = f32::from(handle.max_offset().x).max(0.0);
-    let bar = div().absolute().left(px(0.)).bottom(px(0.)).w_full().h(px(10.)).px_1().flex().items_center();
+    let bar = div()
+        .absolute()
+        .left(px(0.))
+        .bottom(px(0.))
+        .w_full()
+        .h(px(10.))
+        .px_1()
+        .flex()
+        .items_center();
     if max <= 0.5 {
         return bar;
     }
@@ -1893,11 +2114,15 @@ fn h_scrollbar(handle: &ScrollHandle) -> impl IntoElement {
     let thumb_w = (vp / content * vp).max(24.0);
     let left = (off / max) * (vp - thumb_w).max(0.0);
     bar.child(
-        div()
-            .relative()
-            .w_full()
-            .h(px(6.))
-            .child(div().absolute().left(px(left)).w(px(thumb_w)).h(px(6.)).rounded_sm().bg(rgb(MUTED))),
+        div().relative().w_full().h(px(6.)).child(
+            div()
+                .absolute()
+                .left(px(left))
+                .w(px(thumb_w))
+                .h(px(6.))
+                .rounded_sm()
+                .bg(rgb(MUTED)),
+        ),
     )
 }
 
@@ -1905,7 +2130,15 @@ fn h_scrollbar(handle: &ScrollHandle) -> impl IntoElement {
 fn v_scrollbar(handle: &ScrollHandle) -> impl IntoElement {
     let vp = f32::from(handle.bounds().size.height).max(1.0);
     let max = f32::from(handle.max_offset().y).max(0.0);
-    let bar = div().absolute().top(px(0.)).right(px(0.)).h_full().w(px(10.)).py_1().flex().justify_center();
+    let bar = div()
+        .absolute()
+        .top(px(0.))
+        .right(px(0.))
+        .h_full()
+        .w(px(10.))
+        .py_1()
+        .flex()
+        .justify_center();
     if max <= 0.5 {
         return bar;
     }
@@ -1914,11 +2147,15 @@ fn v_scrollbar(handle: &ScrollHandle) -> impl IntoElement {
     let thumb_h = (vp / content * vp).max(24.0);
     let top = (off / max) * (vp - thumb_h).max(0.0);
     bar.child(
-        div()
-            .relative()
-            .h_full()
-            .w(px(6.))
-            .child(div().absolute().top(px(top)).w(px(6.)).h(px(thumb_h)).rounded_sm().bg(rgb(MUTED))),
+        div().relative().h_full().w(px(6.)).child(
+            div()
+                .absolute()
+                .top(px(top))
+                .w(px(6.))
+                .h(px(thumb_h))
+                .rounded_sm()
+                .bg(rgb(MUTED)),
+        ),
     )
 }
 
@@ -1989,7 +2226,11 @@ fn diff_pane(
         let mut spans: Vec<(usize, usize, u32)> = Vec::new();
         for (mi, (ms, mr, cs, ce)) in matches.iter().enumerate() {
             if *ms == side && *mr == i {
-                let color = if mi == cur_match { SEARCH_CURRENT_BG } else { SEARCH_MATCH_BG };
+                let color = if mi == cur_match {
+                    SEARCH_CURRENT_BG
+                } else {
+                    SEARCH_MATCH_BG
+                };
                 spans.push((*cs, *ce, color));
             }
         }
@@ -2005,7 +2246,14 @@ fn diff_pane(
         }
         let line_styles = no.and_then(|n| styles.get(n - 1));
         let runs = diff_line_runs(&text, line_styles, &spans);
-        let mut line = div().relative().flex().flex_row().items_center().h(px(18.)).w(px(side_w)).flex_shrink_0();
+        let mut line = div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
+            .h(px(18.))
+            .w(px(side_w))
+            .flex_shrink_0();
         if bg != 0 {
             line = line.bg(rgb(bg));
         }
@@ -2026,7 +2274,9 @@ fn diff_pane(
             }
         }
         // a commented line gets the same ✎ marker as the editor's gutter
-        let has_note = row.right_no.is_some_and(|n| comments.iter().any(|(l, _)| *l == n));
+        let has_note = row
+            .right_no
+            .is_some_and(|n| comments.iter().any(|(l, _)| *l == n));
         area = area.child(
             line.child(
                 div()
@@ -2037,11 +2287,21 @@ fn diff_pane(
                     .gap(px(2.))
                     .text_color(rgb(if has_note { COMMENT_MARK } else { LINE_NUMBER }))
                     .when(has_note, |d| {
-                        d.child(div().font_family(ICON_FONT).text_size(px(9.)).child(IC_COMMENT))
+                        d.child(
+                            div()
+                                .font_family(ICON_FONT)
+                                .text_size(px(9.))
+                                .child(IC_COMMENT),
+                        )
                     })
                     .child(no.map(|n| n.to_string()).unwrap_or_default()),
             )
-            .child(div().flex_grow(1.0).px_2().child(StyledText::new(text).with_runs(runs))),
+            .child(
+                div()
+                    .flex_grow(1.0)
+                    .px_2()
+                    .child(StyledText::new(text).with_runs(runs)),
+            ),
         );
         // Notes and the comment input are extra rows. Both panes scroll
         // independently, so each extra row needs a matching spacer on the other
@@ -2114,7 +2374,13 @@ fn segmented_bar(pct: usize, color: u32, height: f32) -> Div {
 /// are half the point — they are what says how much is left — so on a surface
 /// that `HOVER` disappears into, the caller picks something that shows.
 fn segmented_bar_on(pct: usize, color: u32, height: f32, track: u32) -> Div {
-    let mut row = div().flex().flex_row().items_center().gap(px(2.)).w_full().h(px(height));
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(2.))
+        .w_full()
+        .h(px(height));
     for cell in 0..BAR_CELLS {
         let fill = cell_fill(pct, cell);
         row = row.child(
@@ -2156,10 +2422,22 @@ fn diffstat_squares(add: usize, del: usize) -> Div {
     let greens = if total == 0 {
         0
     } else {
-        ((add * N + total - 1) / total).min(N).max(usize::from(add > 0))
+        ((add * N + total - 1) / total)
+            .min(N)
+            .max(usize::from(add > 0))
     };
-    let reds = if total == 0 { 0 } else { (N - greens).min(usize::from(del > 0) * N) };
-    let mut row = div().flex().flex_row().items_center().gap(px(1.)).flex_shrink_0().ml_1();
+    let reds = if total == 0 {
+        0
+    } else {
+        (N - greens).min(usize::from(del > 0) * N)
+    };
+    let mut row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(1.))
+        .flex_shrink_0()
+        .ml_1();
     for i in 0..N {
         let colour = if i < greens {
             GIT_NEW
@@ -2177,12 +2455,13 @@ fn diffstat_squares(add: usize, del: usize) -> Div {
 /// you", so everything that answers that question looks the same. `frac` is
 /// 0..1 and `h` the track's height.
 fn progress_bar(frac: f32, h: f32, colour: u32) -> Div {
-    div()
-        .h(px(h))
-        .w_full()
-        .rounded_md()
-        .bg(rgb(BORDER))
-        .child(div().h_full().w(relative(frac.clamp(0.0, 1.0))).rounded_md().bg(rgb(colour)))
+    div().h(px(h)).w_full().rounded_md().bg(rgb(BORDER)).child(
+        div()
+            .h_full()
+            .w(relative(frac.clamp(0.0, 1.0)))
+            .rounded_md()
+            .bg(rgb(colour)),
+    )
 }
 
 /// Progress-bar color interpolated red (0%) → yellow → green (100%).
@@ -2234,9 +2513,11 @@ impl ChangeDir {
     fn insert(&mut self, comps: &[&str], full: PathBuf, state: GitState) {
         match comps {
             [name] => self.files.push((name.to_string(), full, state)),
-            [head, rest @ ..] => {
-                self.dirs.entry(head.to_string()).or_default().insert(rest, full, state)
-            }
+            [head, rest @ ..] => self
+                .dirs
+                .entry(head.to_string())
+                .or_default()
+                .insert(rest, full, state),
             [] => {}
         }
     }
@@ -2253,8 +2534,18 @@ impl ChangeDir {
 
 /// One flattened row of the commit tree.
 enum CommitRow {
-    Dir { depth: usize, key: PathBuf, label: String, files: Vec<PathBuf> },
-    File { depth: usize, path: PathBuf, name: String, state: GitState },
+    Dir {
+        depth: usize,
+        key: PathBuf,
+        label: String,
+        files: Vec<PathBuf>,
+    },
+    File {
+        depth: usize,
+        path: PathBuf,
+        name: String,
+        state: GitState,
+    },
 }
 
 /// Flatten the tree into display rows, compressing single-child directory
@@ -2280,13 +2571,23 @@ fn flatten_changes(
         let mut files = Vec::new();
         cur.collect_files(&mut files);
         let is_collapsed = collapsed.contains(&path);
-        out.push(CommitRow::Dir { depth, key: path.clone(), label, files });
+        out.push(CommitRow::Dir {
+            depth,
+            key: path.clone(),
+            label,
+            files,
+        });
         if !is_collapsed {
             flatten_changes(cur, &path, depth + 1, collapsed, out);
         }
     }
     for (name, p, state) in &node.files {
-        out.push(CommitRow::File { depth, path: p.clone(), name: name.clone(), state: *state });
+        out.push(CommitRow::File {
+            depth,
+            path: p.clone(),
+            name: name.clone(),
+            state: *state,
+        });
     }
 }
 
@@ -2352,10 +2653,7 @@ fn md_text(text: &str, size: f32, color: u32) -> Div {
 /// Every `#5619` in a line, as a link to that pull request. `owner/repo#5619`
 /// points at the repo it names; a bare number at this checkout's own, so it is
 /// only a link when we know where "here" is.
-fn pr_links(
-    text: &str,
-    repo_web: Option<&str>,
-) -> Vec<(std::ops::Range<usize>, LinkTarget)> {
+fn pr_links(text: &str, repo_web: Option<&str>) -> Vec<(std::ops::Range<usize>, LinkTarget)> {
     pr_refs(text)
         .into_iter()
         .filter_map(|(range, repo, num)| {
@@ -2366,7 +2664,10 @@ fn pr_links(
                 repo_web?; // only when we know where "here" is
                 return Some((range, LinkTarget::Pr(num)));
             }
-            Some((range, LinkTarget::Url(format!("https://github.com/{repo}/pull/{num}"))))
+            Some((
+                range,
+                LinkTarget::Url(format!("https://github.com/{repo}/pull/{num}")),
+            ))
         })
         .collect()
 }
@@ -2579,7 +2880,8 @@ fn md_links(
         col = col.child(div().text_size(px(size)).child(if links.is_empty() {
             md_row_el(row, Sel::None).into_any_element()
         } else {
-            let ranges: Vec<std::ops::Range<usize>> = links.iter().map(|(r, _)| r.clone()).collect();
+            let ranges: Vec<std::ops::Range<usize>> =
+                links.iter().map(|(r, _)| r.clone()).collect();
             let targets: Vec<LinkTarget> = links.iter().map(|(_, t)| t.clone()).collect();
             let styled = md_styled_links(row, row.heading, Sel::None, &ranges);
             let hover_ranges = ranges.clone();
@@ -2590,7 +2892,9 @@ fn md_links(
                 .tooltip(move |at, _w, cx| {
                     // `at` is a character index; find which link covers it
                     let hit = hover_ranges.iter().position(|r| r.contains(&at))?;
-                    let Some(LinkTarget::Url(u)) = hover_targets.get(hit) else { return None };
+                    let Some(LinkTarget::Url(u)) = hover_targets.get(hit) else {
+                        return None;
+                    };
                     let number: u64 = u.rsplit("/pull/").next()?.parse().ok()?;
                     let root = hover_me.upgrade()?.read(cx).root.clone();
                     pr_card_view(number, root, cx)
@@ -2665,7 +2969,9 @@ fn md_img_file(src: &str) -> Option<PathBuf> {
 fn open_img(src: &str, base: Option<&Path>) {
     if src.starts_with("http://") || src.starts_with("https://") {
         let cached = md_img_file(src).filter(|p| p.exists());
-        let Some(path) = cached else { return open_browser(src) };
+        let Some(path) = cached else {
+            return open_browser(src);
+        };
         let ext = std::fs::read(&path)
             .ok()
             .and_then(|b| img_format(&b))
@@ -2684,7 +2990,11 @@ fn open_img(src: &str, base: Option<&Path>) {
         return;
     }
     let p = PathBuf::from(src);
-    let p = if p.is_absolute() { p } else { base.map(|b| b.join(&p)).unwrap_or(p) };
+    let p = if p.is_absolute() {
+        p
+    } else {
+        base.map(|b| b.join(&p)).unwrap_or(p)
+    };
     let _ = Command::new("open").arg(p).spawn();
 }
 
@@ -2713,7 +3023,8 @@ fn remote_is_video(src: &str) -> bool {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase())
         .is_some_and(|h| {
-            h.lines().any(|l| l.starts_with("content-type:") && l.contains("video/"))
+            h.lines()
+                .any(|l| l.starts_with("content-type:") && l.contains("video/"))
         })
 }
 
@@ -2728,7 +3039,11 @@ fn is_video_bytes(b: &[u8]) -> bool {
 /// editor, which is right for an SVG and honest for the rest.
 fn is_image_file(path: &Path) -> bool {
     matches!(
-        path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str(),
+        path.extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase()
+            .as_str(),
         "png" | "jpg" | "jpeg" | "gif" | "webp"
     )
 }
@@ -2762,7 +3077,9 @@ fn md_img_load(src: &str, base: Option<&Path>) -> MdImg {
     const MAX: usize = 12 * 1024 * 1024;
     let remote = src.starts_with("https://") || src.starts_with("http://");
     let bytes = if remote {
-        let cached = md_img_file(src).filter(|p| p.exists()).and_then(|p| std::fs::read(p).ok());
+        let cached = md_img_file(src)
+            .filter(|p| p.exists())
+            .and_then(|p| std::fs::read(p).ok());
         match cached {
             Some(b) => b,
             None => {
@@ -2789,7 +3106,11 @@ fn md_img_load(src: &str, base: Option<&Path>) -> MdImg {
     } else {
         // a local path, absolute or relative to the document
         let p = PathBuf::from(src);
-        let p = if p.is_absolute() { p } else { base.map(|b| b.join(&p)).unwrap_or(p) };
+        let p = if p.is_absolute() {
+            p
+        } else {
+            base.map(|b| b.join(&p)).unwrap_or(p)
+        };
         match std::fs::read(p) {
             Ok(b) => b,
             Err(_) => return MdImg::Failed,
@@ -2799,7 +3120,11 @@ fn md_img_load(src: &str, base: Option<&Path>) -> MdImg {
         return MdImg::Failed;
     }
     let Some(format) = img_format(&bytes) else {
-        return if is_video_bytes(&bytes) { MdImg::Video } else { MdImg::Failed };
+        return if is_video_bytes(&bytes) {
+            MdImg::Video
+        } else {
+            MdImg::Failed
+        };
     };
     let dims = image_size(&bytes).map(|(w, h)| (w as f32, h as f32));
     MdImg::Ready(Arc::new(gpui::Image::from_bytes(format, bytes)), dims)
@@ -2862,7 +3187,12 @@ struct MdRow {
 /// clamped so one runaway cell can't squeeze the rest to nothing, and then
 /// read as a share of the whole. A heading counts like any other cell.
 fn md_col_shares(table: &[MdRow]) -> Vec<f32> {
-    let n = table.iter().filter_map(|r| r.cells.as_ref()).map(|c| c.len()).max().unwrap_or(0);
+    let n = table
+        .iter()
+        .filter_map(|r| r.cells.as_ref())
+        .map(|c| c.len())
+        .max()
+        .unwrap_or(0);
     if n == 0 {
         return Vec::new();
     }
@@ -2882,7 +3212,10 @@ fn md_col_shares(table: &[MdRow]) -> Vec<f32> {
 /// A cell that is nothing but a verdict reads as one. Only an exact match
 /// counts, so a sentence that happens to begin with "no" keeps its own colour.
 fn md_verdict(text: &str) -> Option<u32> {
-    let word = text.trim().trim_end_matches(['.', '!']).to_ascii_lowercase();
+    let word = text
+        .trim()
+        .trim_end_matches(['.', '!'])
+        .to_ascii_lowercase();
     match word.as_str() {
         "took" | "taken" | "yes" | "done" | "fixed" | "agreed" | "pass" => Some(GIT_NEW),
         "turned down" | "no" | "declined" | "skipped" | "wontfix" => Some(MUTED),
@@ -2961,7 +3294,17 @@ fn md_flatten_at(spans: &[md::Span], at: &[usize], size: f32, prefix: &str) -> M
     let mut mono = Vec::new();
     let mut images = Vec::new();
     let mut map = Vec::new();
-    md_push(spans, at, false, false, &mut text, &mut highlights, &mut mono, &mut images, &mut map);
+    md_push(
+        spans,
+        at,
+        false,
+        false,
+        &mut text,
+        &mut highlights,
+        &mut mono,
+        &mut images,
+        &mut map,
+    );
     MdRow {
         text: text.into(),
         highlights,
@@ -3055,7 +3398,9 @@ fn md_push(
             // shifted by where that text starts in the document.
             md::Span::Bold(t) => {
                 let (sp, inner) = md_spans_at(t, src);
-                md_push(&sp, &inner, true, italic, text, highlights, mono, images, map)
+                md_push(
+                    &sp, &inner, true, italic, text, highlights, mono, images, map,
+                )
             }
             md::Span::Italic(t) => {
                 let (sp, inner) = md_spans_at(t, src);
@@ -3078,7 +3423,12 @@ fn md_prepare(text: &str) -> Arc<Vec<MdRow>> {
     let mut h = DefaultHasher::new();
     text.hash(&mut h);
     let key = (h.finish(), text.len());
-    if let Some(hit) = CACHE.get_or_init(Default::default).lock().ok().and_then(|c| c.get(&key).cloned()) {
+    if let Some(hit) = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .ok()
+        .and_then(|c| c.get(&key).cloned())
+    {
         return hit;
     }
 
@@ -3135,7 +3485,10 @@ fn md_prepare(text: &str) -> Arc<Vec<MdRow>> {
                 if col < end && body.is_char_boundary(col) && body.is_char_boundary(end) {
                     highlights.push((
                         col..end,
-                        gpui::HighlightStyle { color: Some(rgb(*color).into()), ..Default::default() },
+                        gpui::HighlightStyle {
+                            color: Some(rgb(*color).into()),
+                            ..Default::default()
+                        },
                     ));
                 }
                 col = end;
@@ -3299,8 +3652,11 @@ fn char_floor(text: &str, at: usize) -> usize {
 /// mid-character; both are sorted out here.
 fn md_span_text(text: &str, span: (usize, usize, usize, usize)) -> Option<String> {
     let (ra, ba, rb, bb) = span;
-    let ((ra, ba), (rb, bb)) =
-        if (ra, ba) <= (rb, bb) { ((ra, ba), (rb, bb)) } else { ((rb, bb), (ra, ba)) };
+    let ((ra, ba), (rb, bb)) = if (ra, ba) <= (rb, bb) {
+        ((ra, ba), (rb, bb))
+    } else {
+        ((rb, bb), (ra, ba))
+    };
     let rows = md_prepare(text);
     let mut out = String::new();
     for i in ra..=rb.min(rows.len().saturating_sub(1)) {
@@ -3456,9 +3812,7 @@ fn md_before_after_el(lines: &[(String, String)], ix: usize, raw: &str) -> AnyEl
         .bg(rgb(PANEL_BG))
         .cursor_pointer()
         .tooltip(tip("Click to copy"))
-        .on_click(move |_e, _w, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
-        });
+        .on_click(move |_e, _w, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.clone())));
     for (i, (label, value)) in lines.iter().enumerate() {
         let side = match label.to_lowercase().as_str() {
             "before" => Some((DIFF_REMOVE_BG, GIT_DELETED)),
@@ -3496,15 +3850,16 @@ fn md_before_after_el(lines: &[(String, String)], ix: usize, raw: &str) -> AnyEl
                 .child(value),
             // a third line is a different kind of statement, not a third
             // reading: it takes the whole width and no tint
-            None => row.child(
-                div()
-                    .flex_shrink_0()
-                    .pt(px(1.))
-                    .text_size(px(10.))
-                    .text_color(rgb(LINE_NUMBER))
-                    .child(format!("{label}:")),
-            )
-            .child(value),
+            None => row
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .pt(px(1.))
+                        .text_size(px(10.))
+                        .text_color(rgb(LINE_NUMBER))
+                        .child(format!("{label}:")),
+                )
+                .child(value),
         });
     }
     card.into_any_element()
@@ -3530,10 +3885,14 @@ fn md_row_el(row: &MdRow, selected: Sel) -> AnyElement {
             .items_start()
             .when(row.table_header, |d| d.bg(rgb(CURRENT_LINE)))
             // the grid around the table draws the line under the last row
-            .when(!row.table_last, |d| d.border_b_1().border_color(rgb(BORDER)));
+            .when(!row.table_last, |d| {
+                d.border_b_1().border_color(rgb(BORDER))
+            });
         for (i, cell) in cells.iter().enumerate() {
             let share = row.cols.get(i).copied().unwrap_or(1.0 / n as f32);
-            let verdict = (!row.table_header).then(|| md_verdict(&cell.text)).flatten();
+            let verdict = (!row.table_header)
+                .then(|| md_verdict(&cell.text))
+                .flatten();
             el = el.child(
                 div()
                     .flex_basis(relative(share))
@@ -3571,7 +3930,10 @@ fn md_row_el(row: &MdRow, selected: Sel) -> AnyElement {
                         .child(label.to_uppercase()),
                 )
             })
-            .child(md_hang(row, md_styled_sel(row, false, selected).into_any_element()))
+            .child(md_hang(
+                row,
+                md_styled_sel(row, false, selected).into_any_element(),
+            ))
             .into_any_element();
     }
     if row.fence {
@@ -3579,7 +3941,11 @@ fn md_row_el(row: &MdRow, selected: Sel) -> AnyElement {
             return md_before_after_el(&lines, row.ix, &row.text);
         }
         return div()
-            .id(SharedString::from(format!("md-fence-{}-{}", row.ix, row.text.len())))
+            .id(SharedString::from(format!(
+                "md-fence-{}-{}",
+                row.ix,
+                row.text.len()
+            )))
             .my_1()
             .px_2()
             .py_1()
@@ -3588,12 +3954,19 @@ fn md_row_el(row: &MdRow, selected: Sel) -> AnyElement {
             .border_color(rgb(BORDER))
             .rounded_md()
             .overflow_x_scroll()
-            .child(div().whitespace_nowrap().child(md_styled_sel(row, false, selected)))
+            .child(
+                div()
+                    .whitespace_nowrap()
+                    .child(md_styled_sel(row, false, selected)),
+            )
             .into_any_element();
     }
     div()
         .when(row.heading, |d| d.mt_2())
-        .child(md_hang(row, md_styled_sel(row, row.heading, selected).into_any_element()))
+        .child(md_hang(
+            row,
+            md_styled_sel(row, row.heading, selected).into_any_element(),
+        ))
         .into_any_element()
 }
 
@@ -3717,7 +4090,8 @@ fn md_styled_links(
         ));
     }
     for r in links {
-        if row.text.is_char_boundary(r.start) && row.text.is_char_boundary(r.end.min(row.text.len()))
+        if row.text.is_char_boundary(r.start)
+            && row.text.is_char_boundary(r.end.min(row.text.len()))
         {
             hl.push((
                 r.start..r.end.min(row.text.len()),
@@ -3733,8 +4107,12 @@ fn md_styled_links(
             ));
         }
     }
-    let mut mono: Vec<(std::ops::Range<usize>, SharedString)> =
-        row.mono.iter().cloned().map(|r| (r, SharedString::from("Menlo"))).collect();
+    let mut mono: Vec<(std::ops::Range<usize>, SharedString)> = row
+        .mono
+        .iter()
+        .cloned()
+        .map(|r| (r, SharedString::from("Menlo")))
+        .collect();
     mono.sort_by_key(|(r, _)| r.start);
     gpui::StyledText::new(row.text.clone())
         .with_highlights(merged_highlights(hl))
@@ -3790,7 +4168,11 @@ fn md_doc_w(text: &str, width: f32) -> Div {
         let row = &rows[i];
         // a line that is nothing but a picture has no text to draw
         if !(row.images.is_empty() && row.text.is_empty()) && !row.text.is_empty() {
-            col = col.child(div().text_size(px(row.size.max(1.0))).child(md_row_el(row, Sel::None)));
+            col = col.child(
+                div()
+                    .text_size(px(row.size.max(1.0)))
+                    .child(md_row_el(row, Sel::None)),
+            );
         }
         for (alt, src) in &row.images {
             col = col.child(md_img_el(alt, src, width, None));
@@ -3840,26 +4222,47 @@ fn md_img_el(alt: &str, src: &str, max_w: f32, base: Option<PathBuf>) -> AnyElem
         // nothing here plays video, so the chip hands it to whatever does
         Some(Err(MdImg::Video)) => {
             let want = src.to_string();
-            note(if alt.is_empty() { "video".into() } else { alt.to_string() }, TEXT)
-                .id(SharedString::from(format!("md-vid-{src}")))
-                .cursor_pointer()
-                .tooltip(tip("Click to play it"))
-                .on_click(move |_e, _w, _cx| open_browser(&want))
-                .into_any_element()
+            note(
+                if alt.is_empty() {
+                    "video".into()
+                } else {
+                    alt.to_string()
+                },
+                TEXT,
+            )
+            .id(SharedString::from(format!("md-vid-{src}")))
+            .cursor_pointer()
+            .tooltip(tip("Click to play it"))
+            .on_click(move |_e, _w, _cx| open_browser(&want))
+            .into_any_element()
         }
         Some(Err(MdImg::Failed)) => note(
-            if alt.is_empty() { format!("couldn't load {src}") } else { format!("{alt} (couldn't load)") },
+            if alt.is_empty() {
+                format!("couldn't load {src}")
+            } else {
+                format!("{alt} (couldn't load)")
+            },
             MUTED,
         )
         .into_any_element(),
-        _ => note(if alt.is_empty() { "loading…".into() } else { format!("{alt} — loading…") }, LINE_NUMBER)
-            .into_any_element(),
+        _ => note(
+            if alt.is_empty() {
+                "loading…".into()
+            } else {
+                format!("{alt} — loading…")
+            },
+            LINE_NUMBER,
+        )
+        .into_any_element(),
     }
 }
 
 /// Every picture a document points at, so the caller can start fetching them.
 fn md_images_in(text: &str) -> Vec<String> {
-    md_prepare(text).iter().flat_map(|r| r.images.iter().map(|(_, src)| src.clone())).collect()
+    md_prepare(text)
+        .iter()
+        .flat_map(|r| r.images.iter().map(|(_, src)| src.clone()))
+        .collect()
 }
 
 /// An image pasted into the agent composer: what the adapter needs (mime type
@@ -3900,7 +4303,11 @@ impl Render for ImagePreview {
             .border_color(rgb(BORDER))
             .rounded_md()
             .shadow_lg()
-            .child(gpui::img(self.image.clone()).max_w(px(840.)).max_h(px(640.)))
+            .child(
+                gpui::img(self.image.clone())
+                    .max_w(px(840.))
+                    .max_h(px(640.)),
+            )
     }
 }
 
@@ -3951,7 +4358,9 @@ fn image_token_around(text: &str, caret: usize) -> Option<(usize, usize)> {
             (None, None) => break,
         };
         let start = at + rel;
-        let Some(close) = text.get(start..)?.find(']') else { break };
+        let Some(close) = text.get(start..)?.find(']') else {
+            break;
+        };
         let mut end = start + close + 1;
         if text.get(end..).is_some_and(|r| r.starts_with(' ')) {
             end += 1;
@@ -3975,7 +4384,9 @@ fn is_agent_src(path: &Path) -> bool {
 /// Which transcript message a comment on the answer belongs to — the index the
 /// sentinel path carries as its last segment.
 fn agent_msg_index(path: &Path) -> Option<usize> {
-    is_agent_src(path).then(|| path.file_name()?.to_str()?.parse().ok()).flatten()
+    is_agent_src(path)
+        .then(|| path.file_name()?.to_str()?.parse().ok())
+        .flatten()
 }
 
 /// Markdown by extension — the only files that get a rendered view.
@@ -3992,7 +4403,10 @@ fn is_markdown(path: &Path) -> bool {
 fn one_line(text: &str, max: usize) -> String {
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match t.chars().count() > max {
-        true => format!("{}\u{2026}", t.chars().take(max).collect::<String>().trim_end()),
+        true => format!(
+            "{}\u{2026}",
+            t.chars().take(max).collect::<String>().trim_end()
+        ),
         false => t,
     }
 }
@@ -4068,7 +4482,10 @@ fn arrival_target(live_busy: bool, live_ix: usize, busy: &[bool]) -> Option<usiz
     if live_busy {
         return None;
     }
-    let mut working = busy.iter().enumerate().filter(|(i, b)| *i != live_ix && **b);
+    let mut working = busy
+        .iter()
+        .enumerate()
+        .filter(|(i, b)| *i != live_ix && **b);
     match (working.next(), working.next()) {
         (Some((i, _)), None) => Some(i),
         _ => None,
@@ -4136,25 +4553,30 @@ fn thinking_dots(key: usize, accent: u32) -> AnyElement {
         .gap(px(4.))
         .children((0..3).map(|i| {
             let shift = i as f32 * THINK_SHIFT;
-            div().size(px(LIT)).flex().items_center().justify_center().child(
-                div()
-                    .size(px(REST))
-                    .rounded_full()
-                    .bg(rgb(SEPARATOR))
-                    .with_animation(
-                        ("thinking-dot", key * 8 + i),
-                        Animation::new(Duration::from_millis(THINK_MS))
-                            .repeat()
-                            // the same cycle in each dot, the left one first,
-                            // so the light travels the way the words will
-                            .with_easing(move |t| (t - shift).rem_euclid(1.0)),
-                        move |d, t| {
-                            let p = dot_pulse(t);
-                            d.size(px(REST + (LIT - REST) * p))
-                                .bg(rgb(blend(SEPARATOR, accent, p)))
-                        },
-                    ),
-            )
+            div()
+                .size(px(LIT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .size(px(REST))
+                        .rounded_full()
+                        .bg(rgb(SEPARATOR))
+                        .with_animation(
+                            ("thinking-dot", key * 8 + i),
+                            Animation::new(Duration::from_millis(THINK_MS))
+                                .repeat()
+                                // the same cycle in each dot, the left one first,
+                                // so the light travels the way the words will
+                                .with_easing(move |t| (t - shift).rem_euclid(1.0)),
+                            move |d, t| {
+                                let p = dot_pulse(t);
+                                d.size(px(REST + (LIT - REST) * p))
+                                    .bg(rgb(blend(SEPARATOR, accent, p)))
+                            },
+                        ),
+                )
         }))
         .into_any_element()
 }
@@ -4222,7 +4644,11 @@ fn spend_color(weighted: u64) -> u32 {
 /// A category as the list stores it: one of TIDE's conventional-commit keys,
 /// or empty for anything it doesn't recognise.
 fn category_key(raw: &str) -> &'static str {
-    TITLE_TYPES.iter().find(|(k, _, _)| *k == raw).map(|(k, _, _)| *k).unwrap_or("")
+    TITLE_TYPES
+        .iter()
+        .find(|(k, _, _)| *k == raw)
+        .map(|(k, _, _)| *k)
+        .unwrap_or("")
 }
 
 /// The phone's token, made once and kept. Everything else TIDE hands out is
@@ -4277,8 +4703,10 @@ fn random_id() -> String {
 /// watch`), flags are cut, and the rest is truncated.
 fn short_cmd(args: &str) -> String {
     let is_interpreter = |t: &str| {
-        matches!(t, "sh" | "bash" | "zsh" | "fish" | "env" | "sudo" | "npm" | "npx" | "bunx")
-            || t.starts_with("node")
+        matches!(
+            t,
+            "sh" | "bash" | "zsh" | "fish" | "env" | "sudo" | "npm" | "npx" | "bunx"
+        ) || t.starts_with("node")
             || t.starts_with("python")
             || t.starts_with("ruby")
             || t.starts_with("perl")
@@ -4308,14 +4736,23 @@ fn running_cmds(shell_pids: &[u32]) -> HashMap<u32, String> {
     if shell_pids.is_empty() {
         return out;
     }
-    let Ok(o) = Command::new("ps").args(["-axo", "pid=,ppid=,args="]).output() else { return out };
+    let Ok(o) = Command::new("ps")
+        .args(["-axo", "pid=,ppid=,args="])
+        .output()
+    else {
+        return out;
+    };
     let text = String::from_utf8_lossy(&o.stdout);
     // ppid -> (pid, args) children, in ps order (oldest first)
     let mut kids: HashMap<u32, Vec<(u32, String)>> = HashMap::new();
     for line in text.lines() {
         let mut it = line.split_whitespace();
-        let (Some(pid), Some(ppid)) = (it.next(), it.next()) else { continue };
-        let (Ok(pid), Ok(ppid)) = (pid.parse::<u32>(), ppid.parse::<u32>()) else { continue };
+        let (Some(pid), Some(ppid)) = (it.next(), it.next()) else {
+            continue;
+        };
+        let (Ok(pid), Ok(ppid)) = (pid.parse::<u32>(), ppid.parse::<u32>()) else {
+            continue;
+        };
         let args = it.collect::<Vec<_>>().join(" ");
         kids.entry(ppid).or_default().push((pid, args));
     }
@@ -4366,7 +4803,10 @@ fn git_default_branch(root: &Path) -> String {
     // origin/HEAD isn't always set (it's only written on clone); probe the usual
     // names, remote-tracking ref first so a branch we've never checked out counts
     for cand in ["main", "master", "next", "develop", "trunk"] {
-        for git_ref in [format!("refs/remotes/origin/{cand}"), format!("refs/heads/{cand}")] {
+        for git_ref in [
+            format!("refs/remotes/origin/{cand}"),
+            format!("refs/heads/{cand}"),
+        ] {
             let ok = Command::new("git")
                 .args(["rev-parse", "--verify", "--quiet", &git_ref])
                 .current_dir(root)
@@ -4394,7 +4834,12 @@ struct PrMeta {
 
 fn gh_pr_meta(root: &Path) -> Option<PrMeta> {
     let out = Command::new("gh")
-        .args(["pr", "view", "--json", "baseRefName,baseRefOid,changedFiles,id"])
+        .args([
+            "pr",
+            "view",
+            "--json",
+            "baseRefName,baseRefOid,changedFiles,id",
+        ])
         .current_dir(root)
         .output()
         .ok()
@@ -4406,9 +4851,17 @@ fn gh_pr_meta(root: &Path) -> Option<PrMeta> {
     }
     Some(PrMeta {
         base,
-        base_oid: v.get("baseRefOid").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        base_oid: v
+            .get("baseRefOid")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
         changed_files: v.get("changedFiles").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
-        node_id: v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        node_id: v
+            .get("id")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
     })
 }
 
@@ -4495,9 +4948,15 @@ fn git_pr_base(root: &Path) -> String {
 /// picture's shape shows up as empty space around it. PNG, GIF and JPEG cover
 /// everything that reaches the transcript.
 fn image_size(b: &[u8]) -> Option<(u32, u32)> {
-    let be16 = |i: usize| -> Option<u32> { Some(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?]) as u32) };
+    let be16 =
+        |i: usize| -> Option<u32> { Some(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?]) as u32) };
     let be32 = |i: usize| -> Option<u32> {
-        Some(u32::from_be_bytes([*b.get(i)?, *b.get(i + 1)?, *b.get(i + 2)?, *b.get(i + 3)?]))
+        Some(u32::from_be_bytes([
+            *b.get(i)?,
+            *b.get(i + 1)?,
+            *b.get(i + 2)?,
+            *b.get(i + 3)?,
+        ]))
     };
     // PNG: the IHDR chunk is always first, at a fixed offset
     if b.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -4592,8 +5051,13 @@ fn base_sync(root: &Path, base: &str) -> Option<BaseSync> {
         .parse()
         .ok()?;
     let (gh_conflict, unpushed) = pr_merge_state(root);
-    let mut sync =
-        BaseSync { base: base.to_string(), behind, conflicts: Vec::new(), gh_conflict, unpushed };
+    let mut sync = BaseSync {
+        base: base.to_string(),
+        behind,
+        conflicts: Vec::new(),
+        gh_conflict,
+        unpushed,
+    };
     // nothing to take means nothing to collide with: the base is an ancestor
     if behind == 0 {
         return Some(sync);
@@ -4800,8 +5264,16 @@ fn reviewed_from(raw: &str) -> HashMap<String, Reviewed> {
             let str_of = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
             let when = v.get("when").and_then(|x| x.as_u64()).unwrap_or(0);
             let who = str_of("who");
-            (!branch.is_empty() && !who.is_empty())
-                .then(|| (branch, Reviewed { oid: str_of("oid"), when, who }))
+            (!branch.is_empty() && !who.is_empty()).then(|| {
+                (
+                    branch,
+                    Reviewed {
+                        oid: str_of("oid"),
+                        when,
+                        who,
+                    },
+                )
+            })
         })
         .collect()
 }
@@ -4834,11 +5306,17 @@ fn mark_reviewed(root: &Path, branch: &str, oid: &str, who: &str) {
     if branch.is_empty() {
         return;
     }
-    let Some(path) = reviewed_path(root) else { return };
+    let Some(path) = reviewed_path(root) else {
+        return;
+    };
     let mut all = reviewed_all(root);
     all.insert(
         branch.to_string(),
-        Reviewed { oid: oid.to_string(), when: now_secs(), who: who.to_string() },
+        Reviewed {
+            oid: oid.to_string(),
+            when: now_secs(),
+            who: who.to_string(),
+        },
     );
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -4905,13 +5383,25 @@ impl PrChecks {
     fn summary(&self) -> (String, u32) {
         let total = self.total();
         if self.failed > 0 {
-            (format!("{} of {total} checks failing", self.failed), GIT_DELETED)
+            (
+                format!("{} of {total} checks failing", self.failed),
+                GIT_DELETED,
+            )
         } else if self.running > 0 {
-            (format!("{} of {total} checks running", self.running), FOLDER_ICON)
+            (
+                format!("{} of {total} checks running", self.running),
+                FOLDER_ICON,
+            )
         } else if self.stalled > 0 {
-            (format!("{} of {total} checks cancelled", self.stalled), MUTED)
+            (
+                format!("{} of {total} checks cancelled", self.stalled),
+                MUTED,
+            )
         } else {
-            (format!("{total} check{} passed", if total == 1 { "" } else { "s" }), GIT_NEW)
+            (
+                format!("{total} check{} passed", if total == 1 { "" } else { "s" }),
+                GIT_NEW,
+            )
         }
     }
 }
@@ -4958,7 +5448,10 @@ fn pr_checks(v: &serde_json::Value) -> PrChecks {
     let mut out = PrChecks::default();
     let mut running = Vec::new();
     for (name, c) in latest {
-        if c.get("status").and_then(|s| s.as_str()).is_some_and(|s| s != "COMPLETED") {
+        if c.get("status")
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| s != "COMPLETED")
+        {
             out.running += 1;
             running.push(name);
             continue;
@@ -5023,8 +5516,12 @@ fn brief_cache_path(number: u64) -> Option<PathBuf> {
 /// doesn't: when, and against what. Written back through the same parser it
 /// came in on, so there is no second format to keep in step.
 fn save_brief_cache(number: u64, raw: &str, oid: &str) {
-    let Some(path) = brief_cache_path(number) else { return };
-    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(raw) else { return };
+    let Some(path) = brief_cache_path(number) else {
+        return;
+    };
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return;
+    };
     let Some(obj) = v.as_object_mut() else { return };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -5041,9 +5538,15 @@ fn save_brief_cache(number: u64, raw: &str, oid: &str) {
 /// Write back which slides have been read, leaving the rest of the file as it
 /// was. A tick is not worth rewriting the brief for, so it edits the one key.
 fn save_brief_read(number: u64, read: &HashSet<usize>) {
-    let Some(path) = brief_cache_path(number) else { return };
-    let Ok(raw) = std::fs::read_to_string(&path) else { return };
-    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&raw) else { return };
+    let Some(path) = brief_cache_path(number) else {
+        return;
+    };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
     let Some(obj) = v.as_object_mut() else { return };
     let mut list: Vec<usize> = read.iter().copied().collect();
     list.sort_unstable();
@@ -5064,7 +5567,10 @@ fn brief_cached(number: u64) -> Option<Brief> {
 /// them. It is one file per workspace because there is one tour per workspace.
 fn tour_path(root: &Path) -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
-    Some(PathBuf::from(home).join(format!(".config/tide/tour/{}.json", usage::project_slug(root))))
+    Some(PathBuf::from(home).join(format!(
+        ".config/tide/tour/{}.json",
+        usage::project_slug(root)
+    )))
 }
 
 /// A thread under a slide or a stop, as JSON. The ids go with it: an answer
@@ -5091,14 +5597,21 @@ fn thread_from_json(v: &serde_json::Value) -> SlideThread {
                     Some(SlideTurn {
                         id: t.get("id")?.as_str()?.to_string(),
                         q: t.get("q")?.as_str()?.to_string(),
-                        answer: t.get("a").and_then(|a| a.as_str()).unwrap_or_default().to_string(),
+                        answer: t
+                            .get("a")
+                            .and_then(|a| a.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
                         when: t.get("when").and_then(|w| w.as_u64()).unwrap_or(0),
                     })
                 })
                 .collect()
         })
         .unwrap_or_default();
-    SlideThread { turns, folded: v.get("folded").and_then(|f| f.as_bool()).unwrap_or(false) }
+    SlideThread {
+        turns,
+        folded: v.get("folded").and_then(|f| f.as_bool()).unwrap_or(false),
+    }
 }
 
 /// Threads by index, the shape both stores keep them in.
@@ -5130,11 +5643,7 @@ fn threads_from_json(v: Option<&serde_json::Value>) -> Vec<(usize, SlideThread)>
 
 /// The tour and everything asked on it, written where the next run will find
 /// it. `None` deletes: a tour that was discarded must not come back.
-fn save_tour_rec(
-    root: &Path,
-    rec: Option<&TourRec>,
-    asks: &HashMap<(String, usize), SlideThread>,
-) {
+fn save_tour_rec(root: &Path, rec: Option<&TourRec>, asks: &HashMap<(String, usize), SlideThread>) {
     let Some(path) = tour_path(root) else { return };
     let Some(rec) = rec else {
         let _ = std::fs::remove_file(path);
@@ -5147,10 +5656,7 @@ fn save_tour_rec(
 }
 
 /// The tour as it goes to disk.
-fn tour_to_json(
-    rec: &TourRec,
-    asks: &HashMap<(String, usize), SlideThread>,
-) -> serde_json::Value {
+fn tour_to_json(rec: &TourRec, asks: &HashMap<(String, usize), SlideThread>) -> serde_json::Value {
     let id = rec.id.clone();
     serde_json::json!({
         "id": rec.id,
@@ -5196,10 +5702,26 @@ fn tour_from_json(
                 path: s.get("path")?.as_str()?.to_string(),
                 line: s.get("line").and_then(|l| l.as_u64()).unwrap_or(0) as usize,
                 end: s.get("end").and_then(|e| e.as_u64()).unwrap_or(0) as usize,
-                title: s.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
-                group: s.get("group").and_then(|g| g.as_str()).unwrap_or_default().to_string(),
-                said: s.get("said").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
-                flag: s.get("flag").and_then(|f| f.as_str()).unwrap_or_default().to_string(),
+                title: s
+                    .get("title")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                group: s
+                    .get("group")
+                    .and_then(|g| g.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                said: s
+                    .get("said")
+                    .and_then(|t| t.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                flag: s
+                    .get("flag")
+                    .and_then(|f| f.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
             })
         })
         .collect();
@@ -5209,14 +5731,26 @@ fn tour_from_json(
     let id = v.get("id")?.as_str()?.to_string();
     let rec = TourRec {
         id: id.clone(),
-        title: v.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
+        title: v
+            .get("title")
+            .and_then(|t| t.as_str())
+            .unwrap_or_default()
+            .to_string(),
         at: v.get("at").and_then(|a| a.as_u64()).unwrap_or(0) as usize,
         pr: v.get("pr").and_then(|p| p.as_u64()),
-        oid: v.get("oid").and_then(|o| o.as_str()).unwrap_or_default().to_string(),
+        oid: v
+            .get("oid")
+            .and_then(|o| o.as_str())
+            .unwrap_or_default()
+            .to_string(),
         seen: v
             .get("seen")
             .and_then(|s| s.as_array())
-            .map(|l| l.iter().filter_map(|i| i.as_u64().map(|i| i as usize)).collect())
+            .map(|l| {
+                l.iter()
+                    .filter_map(|i| i.as_u64().map(|i| i as usize))
+                    .collect()
+            })
             .unwrap_or_default(),
         stops,
     };
@@ -5230,19 +5764,37 @@ fn tour_from_json(
 /// The questions asked under a brief's slides, kept in the brief's own cache
 /// file. A brief outlives the app already; what was asked of it should too.
 fn save_slide_asks(number: u64, asks: &HashMap<(u64, usize), SlideThread>) {
-    let Some(path) = brief_cache_path(number) else { return };
-    let Ok(raw) = std::fs::read_to_string(&path) else { return };
-    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&raw) else { return };
+    let Some(path) = brief_cache_path(number) else {
+        return;
+    };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
     let Some(obj) = v.as_object_mut() else { return };
-    obj.insert("asks".into(), threads_to_json(asks, |(p, i)| (*p == number).then_some(*i)));
+    obj.insert(
+        "asks".into(),
+        threads_to_json(asks, |(p, i)| (*p == number).then_some(*i)),
+    );
     let _ = std::fs::write(path, v.to_string());
 }
 
 fn load_slide_asks(number: u64) -> Vec<((u64, usize), SlideThread)> {
-    let Some(path) = brief_cache_path(number) else { return Vec::new() };
-    let Ok(raw) = std::fs::read_to_string(&path) else { return Vec::new() };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return Vec::new() };
-    threads_from_json(v.get("asks")).into_iter().map(|(i, t)| ((number, i), t)).collect()
+    let Some(path) = brief_cache_path(number) else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Vec::new();
+    };
+    threads_from_json(v.get("asks"))
+        .into_iter()
+        .map(|(i, t)| ((number, i), t))
+        .collect()
 }
 
 /// Where a PR's last-read JSON lives, so reopening it is instant and offline.
@@ -5260,7 +5812,9 @@ fn pr_body_cached(number: u64) -> Option<(String, String, PrDoc)> {
 }
 
 fn save_pr_cache(number: u64, raw: &str) {
-    let Some(path) = pr_cache_path(number) else { return };
+    let Some(path) = pr_cache_path(number) else {
+        return;
+    };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -5322,8 +5876,11 @@ fn pr_body_from(v: &serde_json::Value) -> Option<(String, String, PrDoc)> {
 
     // the body alone, exactly as it is on GitHub — the title and the rest are
     // the header's, so Raw shows the document someone actually wrote
-    let mut doc =
-        if body.trim().is_empty() { "*No description.*".to_string() } else { body.trim().to_string() };
+    let mut doc = if body.trim().is_empty() {
+        "*No description.*".to_string()
+    } else {
+        body.trim().to_string()
+    };
     doc.push('\n');
     // `.md` so the tab renders it rather than showing the source
     Some((format!("PR #{number}.md"), doc, meta))
@@ -5332,7 +5889,6 @@ fn pr_body_from(v: &serde_json::Value) -> Option<(String, String, PrDoc)> {
 /// How many steps the dashboard shows. Enough to cover a morning without the
 /// card growing past the pane it sits in.
 const STEPS_ON_CARD: usize = 6;
-
 
 /// How a message to the agent reads in the step list.
 ///
@@ -5346,7 +5902,10 @@ fn step_for_send(shown: &str, by: Sender) -> String {
     }
     let one = shown.split_whitespace().collect::<Vec<_>>().join(" ");
     match one.chars().count() > 60 {
-        true => format!("Asked: {}…", one.chars().take(60).collect::<String>().trim_end()),
+        true => format!(
+            "Asked: {}…",
+            one.chars().take(60).collect::<String>().trim_end()
+        ),
         false => format!("Asked: {one}"),
     }
 }
@@ -5503,7 +6062,8 @@ fn command_step(cmd: &str, ok: bool) -> Option<String> {
 /// and over, reopen one they closed on purpose, and ask for a second brief and
 /// a second review each time.
 fn pr_just_opened(asked: bool, knew_none: bool, had: Option<u64>, now: Option<u64>) -> Option<u64> {
-    now.filter(|_| asked || knew_none).filter(|n| Some(*n) != had)
+    now.filter(|_| asked || knew_none)
+        .filter(|n| Some(*n) != had)
 }
 
 /// What TIDE says to the agent after a merge. The title and base are there so
@@ -5520,7 +6080,6 @@ fn merged_note(number: u64, about: Option<&PrDoc>) -> String {
     };
     format!("{what}\n\nWhat's next?")
 }
-
 
 /// One side of a row in a stop's own before/after: the line number to print,
 /// the text, and the syntax runs the editor would paint on it. `runs` is
@@ -5552,7 +6111,11 @@ fn stop_before_after(old: &str, new: &str, line: usize, end: usize, cap: usize) 
         return Vec::new();
     }
     let side = |no: Option<usize>, text: Option<String>| {
-        no.zip(text).map(|(no, text)| StopSide { no, text, runs: Vec::new() })
+        no.zip(text).map(|(no, text)| StopSide {
+            no,
+            text,
+            runs: Vec::new(),
+        })
     };
     let mut out: Vec<StopRow> = Vec::new();
     let mut last_right = 0usize;
@@ -5573,7 +6136,10 @@ fn stop_before_after(old: &str, new: &str, line: usize, end: usize, cap: usize) 
             DiffKind::Replace => 2,
             _ => 1,
         };
-        out.push(StopRow { left: side(r.left_no, r.left), right: side(r.right_no, r.right) });
+        out.push(StopRow {
+            left: side(r.left_no, r.left),
+            right: side(r.right_no, r.right),
+        });
         // the cap counts what changed, not what is drawn around it: a stop
         // over twenty untouched lines is still a snippet, a stop over twenty
         // changed ones is a diff
@@ -5601,7 +6167,11 @@ fn stop_diff_sides(rows: &[StopRow]) -> (bool, bool) {
     let right = rows.iter().any(|r| r.right.is_some() && !context(r));
     // a block with nothing on either side is not drawn at all; if one ever
     // gets here, draw it the usual way rather than dropping both halves
-    if !left && !right { (true, true) } else { (left, right) }
+    if !left && !right {
+        (true, true)
+    } else {
+        (left, right)
+    }
 }
 
 /// One side of a stop's before/after: its own 2D scroll and its own
@@ -5677,7 +6247,9 @@ fn stop_diff_side(
                         .child(if plain {
                             div().child(side.text.clone()).into_any_element()
                         } else {
-                            StyledText::new(side.text.clone()).with_runs(runs).into_any_element()
+                            StyledText::new(side.text.clone())
+                                .with_runs(runs)
+                                .into_any_element()
                         }),
                 );
         }
@@ -5951,11 +6523,7 @@ fn brief_read_note(slides: &[Slide], read: &HashSet<usize>) -> String {
 /// Which slides of a rewritten deck were already read. Only an exact match
 /// counts: a slide whose words have changed is a slide to read again.
 fn brief_read_carried(old: &Brief, fresh: &[Slide]) -> HashSet<usize> {
-    let done: Vec<&Slide> = old
-        .read
-        .iter()
-        .filter_map(|i| old.slides.get(*i))
-        .collect();
+    let done: Vec<&Slide> = old.read.iter().filter_map(|i| old.slides.get(*i)).collect();
     fresh
         .iter()
         .enumerate()
@@ -5967,7 +6535,7 @@ fn brief_read_carried(old: &Brief, fresh: &[Slide]) -> HashSet<usize> {
 /// How a brief is written and posted.
 fn brief_spec(number: u64) -> String {
     format!(
-            "A \
+        "A \
          brief is at most five slides, each one idea, each one standing on its \
          own. Post the whole thing in one call:\n\
          \x20 curl -s -X POST \"$TIDE_RPC/brief\" -H \"X-Tide-Token: $TIDE_TOKEN\" \\\n\
@@ -6066,7 +6634,7 @@ fn brief_spec(number: u64) -> String {
          after, and put one on every box that is really a place in the code — \
          seeing where a box lives is half of what the picture is for. Leave it \
          off boxes that are ideas rather than code.\n\n"
-        )
+    )
 }
 
 const BRIEF_TAIL: &str = "No line \
@@ -6177,9 +6745,7 @@ fn pr_brief_tour_request(number: u64, base: &str, brief_read: &str, tour_read: &
 /// read. Reviewing a 26-file PR top to bottom in the files list is reading a
 /// story in the order the pages were printed.
 fn pr_tour_request(number: u64, base: &str, read: &str) -> String {
-    let about = format!(
-        "#{number} — what it changes, in the order it should be read{read}"
-    );
+    let about = format!("#{number} — what it changes, in the order it should be read{read}");
     let against = match base.trim() {
         "" => "its base".to_string(),
         b => format!("`{b}`"),
@@ -6232,9 +6798,15 @@ fn ask_changed_note(paths: &[String], base: &str, all: bool) -> String {
     let list: String = paths.iter().map(|p| format!("- {p}\n")).collect();
     let base = base.trim();
     let (against, how) = if base.is_empty() {
-        ("its base".to_string(), "Read the diff for those paths".to_string())
+        (
+            "its base".to_string(),
+            "Read the diff for those paths".to_string(),
+        )
     } else {
-        (format!("`{base}`"), format!("Read the diff for those paths (`git diff {base}...HEAD -- <paths>`)"))
+        (
+            format!("`{base}`"),
+            format!("Read the diff for those paths (`git diff {base}...HEAD -- <paths>`)"),
+        )
     };
     let scope = if all {
         "That is every file in the change."
@@ -6299,8 +6871,11 @@ impl PrRow {
     /// Everything the filter box matches against, lowercased once per keystroke
     /// rather than per field.
     fn haystack(&self) -> String {
-        format!("{} {} {} {} {}", self.number, self.title, self.head, self.base, self.author)
-            .to_lowercase()
+        format!(
+            "{} {} {} {} {}",
+            self.number, self.title, self.head, self.base, self.author
+        )
+        .to_lowercase()
     }
 }
 
@@ -6362,7 +6937,9 @@ fn exe_repo() -> Option<&'static Path> {
     static REPO: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     REPO.get_or_init(|| {
         let exe = std::env::current_exe().ok()?;
-        exe.ancestors().find(|d| d.join(".git").exists()).map(|d| d.to_path_buf())
+        exe.ancestors()
+            .find(|d| d.join(".git").exists())
+            .map(|d| d.to_path_buf())
     })
     .as_deref()
 }
@@ -6375,7 +6952,9 @@ fn exe_repo() -> Option<&'static Path> {
 fn git_ran() -> &'static str {
     static SHA: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SHA.get_or_init(|| {
-        let Some(repo) = exe_repo() else { return String::new() };
+        let Some(repo) = exe_repo() else {
+            return String::new();
+        };
         Command::new("git")
             .args(["rev-parse", "HEAD"])
             .current_dir(repo)
@@ -6395,7 +6974,9 @@ fn git_ran() -> &'static str {
 /// commit lands carries work no line here names yet — but it is the list of
 /// what changed, in the words the changes were written down in.
 fn built_since() -> Vec<String> {
-    let (Some(repo), sha) = (exe_repo(), git_ran()) else { return Vec::new() };
+    let (Some(repo), sha) = (exe_repo(), git_ran()) else {
+        return Vec::new();
+    };
     if sha.is_empty() {
         return Vec::new();
     }
@@ -6406,7 +6987,12 @@ fn built_since() -> Vec<String> {
         .ok()
         .filter(|o| o.status.success())
         .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.lines().map(str::to_string).filter(|l| !l.is_empty()).collect())
+        .map(|s| {
+            s.lines()
+                .map(str::to_string)
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -6443,7 +7029,11 @@ fn clock_label(at: i64, off: i64) -> String {
         return String::new();
     }
     let local = at + off;
-    format!("{:02}:{:02}", local.rem_euclid(86_400) / 3600, local.rem_euclid(3600) / 60)
+    format!(
+        "{:02}:{:02}",
+        local.rem_euclid(86_400) / 3600,
+        local.rem_euclid(3600) / 60
+    )
 }
 
 /// Which day something happened on, as a heading: `Today`, `Yesterday`,
@@ -6494,8 +7084,14 @@ fn when_label(at: i64, now: i64, off: i64) -> String {
 /// this exact shape, so a parser beats a date crate here.
 fn iso_secs(s: &str) -> u64 {
     let num = |r: std::ops::Range<usize>| s.get(r).and_then(|x| x.parse::<i64>().ok());
-    let (Some(y), Some(m), Some(d)) = (num(0..4), num(5..7), num(8..10)) else { return 0 };
-    let (h, mi, sec) = (num(11..13).unwrap_or(0), num(14..16).unwrap_or(0), num(17..19).unwrap_or(0));
+    let (Some(y), Some(m), Some(d)) = (num(0..4), num(5..7), num(8..10)) else {
+        return 0;
+    };
+    let (h, mi, sec) = (
+        num(11..13).unwrap_or(0),
+        num(14..16).unwrap_or(0),
+        num(17..19).unwrap_or(0),
+    );
     // days from the civil calendar (Howard Hinnant's algorithm), epoch 1970-01-01
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -6510,7 +7106,16 @@ fn iso_secs(s: &str) -> u64 {
 /// differs: `--author @me` for yours, a `--search` for the release branches.
 fn pr_list_raw(root: &Path, extra: &[&str]) -> Option<serde_json::Value> {
     let out = Command::new("gh")
-        .args(["pr", "list", "--state", "open", "--limit", "50", "--json", PR_LIST_FIELDS])
+        .args([
+            "pr",
+            "list",
+            "--state",
+            "open",
+            "--limit",
+            "50",
+            "--json",
+            PR_LIST_FIELDS,
+        ])
         .args(extra)
         .current_dir(root)
         .output()
@@ -6520,7 +7125,9 @@ fn pr_list_raw(root: &Path, extra: &[&str]) -> Option<serde_json::Value> {
 }
 
 fn pr_rows(v: &serde_json::Value) -> Vec<PrRow> {
-    v.as_array().map(|a| a.iter().filter_map(pr_row_from).collect()).unwrap_or_default()
+    v.as_array()
+        .map(|a| a.iter().filter_map(pr_row_from).collect())
+        .unwrap_or_default()
 }
 
 fn pr_list_cache_path() -> Option<PathBuf> {
@@ -6542,7 +7149,9 @@ fn pr_list_cached() -> Option<(Vec<PrRow>, Vec<PrRow>, u64)> {
 }
 
 fn save_pr_list(mine: &serde_json::Value, releases: &serde_json::Value) {
-    let Some(path) = pr_list_cache_path() else { return };
+    let Some(path) = pr_list_cache_path() else {
+        return;
+    };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -6555,11 +7164,18 @@ fn save_pr_list(mine: &serde_json::Value, releases: &serde_json::Value) {
 /// per folder, and a detached head simply has no branch to report.
 fn checkouts_by_branch(dir: &Path) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    let Ok(entries) = std::fs::read_dir(dir) else { return out };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
     for e in entries.flatten() {
-        let Ok(head) = std::fs::read_to_string(e.path().join(".git/HEAD")) else { continue };
+        let Ok(head) = std::fs::read_to_string(e.path().join(".git/HEAD")) else {
+            continue;
+        };
         if let Some(branch) = head.trim().strip_prefix("ref: refs/heads/") {
-            out.insert(branch.to_string(), e.file_name().to_string_lossy().to_string());
+            out.insert(
+                branch.to_string(),
+                e.file_name().to_string_lossy().to_string(),
+            );
         }
     }
     out
@@ -6594,11 +7210,24 @@ fn gh_json_field(root: &Path, args: &[&str]) -> Option<String> {
 /// paths. Paginated GraphQL, so it covers PRs with thousands of files.
 fn gh_pr_viewed_files(root: &Path) -> HashSet<PathBuf> {
     let mut out = HashSet::new();
-    let Some(nwo) = gh_json_field(root, &["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]) else {
+    let Some(nwo) = gh_json_field(
+        root,
+        &[
+            "repo",
+            "view",
+            "--json",
+            "nameWithOwner",
+            "-q",
+            ".nameWithOwner",
+        ],
+    ) else {
         return out;
     };
-    let Some((owner, repo)) = nwo.split_once('/') else { return out };
-    let Some(num) = gh_json_field(root, &["pr", "view", "--json", "number", "-q", ".number"]) else {
+    let Some((owner, repo)) = nwo.split_once('/') else {
+        return out;
+    };
+    let Some(num) = gh_json_field(root, &["pr", "view", "--json", "number", "-q", ".number"])
+    else {
         return out;
     };
     let query = "query($owner:String!,$repo:String!,$num:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$num){files(first:100,after:$endCursor){nodes{path viewerViewedState} pageInfo{hasNextPage endCursor}}}}}";
@@ -6635,7 +7264,11 @@ fn gh_pr_viewed_files(root: &Path) -> HashSet<PathBuf> {
 
 /// Mark/unmark a file as viewed on the PR via GitHub's GraphQL API.
 fn gh_set_file_viewed(root: &Path, pr_id: &str, path: &str, viewed: bool) -> bool {
-    let field = if viewed { "markFileAsViewed" } else { "unmarkFileAsViewed" };
+    let field = if viewed {
+        "markFileAsViewed"
+    } else {
+        "unmarkFileAsViewed"
+    };
     let query = format!(
         "mutation($id:ID!,$path:String!){{ {field}(input:{{pullRequestId:$id, path:$path}}){{ clientMutationId }} }}"
     );
@@ -6661,7 +7294,12 @@ fn gh_set_file_viewed(root: &Path, pr_id: &str, path: &str, viewed: bool) -> boo
 fn resolve_base_ref(root: &Path, base: &str) -> String {
     let origin = format!("origin/{}", base);
     let ok = Command::new("git")
-        .args(["rev-parse", "--verify", "--quiet", &format!("{}^{{commit}}", origin)])
+        .args([
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{}^{{commit}}", origin),
+        ])
         .current_dir(root)
         .output()
         .map(|o| o.status.success())
@@ -6697,7 +7335,14 @@ fn diff_base_rev(root: &Path, base: &str) -> String {
 /// Files changed by a single commit, as (absolute path, status).
 fn git_commit_files(root: &Path, sha: &str) -> Vec<(PathBuf, GitState)> {
     let out = Command::new("git")
-        .args(["diff-tree", "--no-commit-id", "--name-status", "-M", "-r", sha])
+        .args([
+            "diff-tree",
+            "--no-commit-id",
+            "--name-status",
+            "-M",
+            "-r",
+            sha,
+        ])
         .current_dir(root)
         .output();
     let Ok(out) = out else { return Vec::new() };
@@ -6736,7 +7381,9 @@ fn git_pr_numstat(root: &Path, base: &str) -> HashMap<PathBuf, (usize, usize)> {
         .args(["diff", "--numstat", &format!("{}...HEAD", base_ref)])
         .current_dir(root)
         .output();
-    let Ok(out) = out.map_err(|_| ()).and_then(|o| if o.status.success() { Ok(o) } else { Err(()) })
+    let Ok(out) = out
+        .map_err(|_| ())
+        .and_then(|o| if o.status.success() { Ok(o) } else { Err(()) })
     else {
         return HashMap::new();
     };
@@ -6752,7 +7399,9 @@ fn git_pr_numstat(root: &Path, base: &str) -> HashMap<PathBuf, (usize, usize)> {
             continue;
         }
         // a binary file reports "-" for both, which is not a line count
-        let (Ok(add), Ok(del)) = (add.parse::<usize>(), del.parse::<usize>()) else { continue };
+        let (Ok(add), Ok(del)) = (add.parse::<usize>(), del.parse::<usize>()) else {
+            continue;
+        };
         map.insert(root.join(path), (add, del));
     }
     map
@@ -6816,7 +7465,10 @@ fn git_log_range(root: &Path, range: &str) -> Vec<(String, String)> {
     }
     String::from_utf8_lossy(&out.stdout)
         .lines()
-        .filter_map(|l| l.split_once('\0').map(|(h, s)| (h.to_string(), s.to_string())))
+        .filter_map(|l| {
+            l.split_once('\0')
+                .map(|(h, s)| (h.to_string(), s.to_string()))
+        })
         .collect()
 }
 
@@ -6836,7 +7488,11 @@ struct BranchCommit {
 fn git_branch_commits(root: &Path, base: &str) -> Vec<BranchCommit> {
     let base_ref = resolve_base_ref(root, base);
     let out = Command::new("git")
-        .args(["log", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%cr", &format!("{base_ref}..HEAD")])
+        .args([
+            "log",
+            "--format=%H%x1f%h%x1f%s%x1f%an%x1f%cr",
+            &format!("{base_ref}..HEAD"),
+        ])
         .current_dir(root)
         .output();
     let Ok(out) = out else { return Vec::new() };
@@ -6995,7 +7651,12 @@ fn git_local_branches(root: &Path) -> HashSet<String> {
         .ok()
         .filter(|o| o.status.success())
         .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
+        .map(|s| {
+            s.lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -7026,7 +7687,6 @@ enum BranchAction {
     Merge,
     Delete,
 }
-
 
 /// Commands available in the command palette (cmd+shift+p).
 ///
@@ -7117,11 +7777,26 @@ const PALETTE: &[(Cmd, &str, &str, &str)] = &[
     (Cmd::GoToFile, "Go to File", IC_FILES, "⌘⇧O"),
     (Cmd::GoToLine, "Go to Line", IC_HOME, "⌘L"),
     (Cmd::CopyBranch, "Copy Branch Name", IC_BRANCH, ""),
-    (Cmd::CopyRenameSession, "Copy Claude /rename Command", IC_COPY, ""),
-    (Cmd::HandOff, "Send to Another Workspace  (⌥⇧↩)", IC_AGENT, ""),
+    (
+        Cmd::CopyRenameSession,
+        "Copy Claude /rename Command",
+        IC_COPY,
+        "",
+    ),
+    (
+        Cmd::HandOff,
+        "Send to Another Workspace  (⌥⇧↩)",
+        IC_AGENT,
+        "",
+    ),
     (Cmd::AgentBriefing, "Show the Agent Briefing", IC_GEAR, ""),
     (Cmd::PhoneLink, "Copy the Phone Link", IC_BROWSER, ""),
-    (Cmd::PhoneLinkIp, "Copy the Phone Link  (by IP)", IC_BROWSER, ""),
+    (
+        Cmd::PhoneLinkIp,
+        "Copy the Phone Link  (by IP)",
+        IC_BROWSER,
+        "",
+    ),
     (
         Cmd::PhoneTunnel,
         "Phone Link over the Internet  (ngrok tunnel \u{b7} anyone with the link is in)",
@@ -7129,39 +7804,124 @@ const PALETTE: &[(Cmd, &str, &str, &str)] = &[
         "",
     ),
     (Cmd::ProcessManager, "Process Manager", IC_TOOLS, ""),
-    (Cmd::ToggleReadOnly, "Toggle Read-Only / Edit Mode", IC_HOME, ""),
-    (Cmd::ResolveConflicts, "Resolve Merge Conflicts", IC_BRANCH, ""),
+    (
+        Cmd::ToggleReadOnly,
+        "Toggle Read-Only / Edit Mode",
+        IC_HOME,
+        "",
+    ),
+    (
+        Cmd::ResolveConflicts,
+        "Resolve Merge Conflicts",
+        IC_BRANCH,
+        "",
+    ),
     (Cmd::OpenAdmin, "Open the Local App", IC_BROWSER, ""),
     (Cmd::SetWorkspaceTitle, "Set Workspace Title…", IC_HOME, ""),
     (Cmd::ResetWorkspace, "Reset Workspace", IC_HOME, ""),
-    (Cmd::CloseWorkspace, "Close Workspace  (leaves the checkout as it is)", IC_HOME, ""),
-    (Cmd::ResetWorkspaceClose, "Reset Workspace & Close", IC_HOME, ""),
-    (Cmd::ResetWorkspacePause, "Reset Workspace & Pause", IC_HOME, ""),
-    (Cmd::Steps, "Timeline…  (every step taken in this workspace)", IC_HISTORY, ""),
-    (Cmd::Tour, "Code Tour  (walk it, or build one of this PR)", IC_TOUR, "⌥]"),
-    (Cmd::TourRestart, "Code Tour from the First Stop", IC_TOUR, ""),
-    (Cmd::WorkspaceHistory, "Workspace History…  (every folder, and what it was for)", IC_HISTORY, "⌘⇧E"),
-    (Cmd::TogglePause, "Pause / Resume Workspace  (⌥Tab skips paused)", IC_HOME, ""),
-    (Cmd::SendOnPaste, "Send Dictation on Paste (no ↩)", IC_HOME, ""),
-    (Cmd::Tokens, "Where the Tokens Went…  (by workspace, by hour)", IC_GRAPH, ""),
+    (
+        Cmd::CloseWorkspace,
+        "Close Workspace  (leaves the checkout as it is)",
+        IC_HOME,
+        "",
+    ),
+    (
+        Cmd::ResetWorkspaceClose,
+        "Reset Workspace & Close",
+        IC_HOME,
+        "",
+    ),
+    (
+        Cmd::ResetWorkspacePause,
+        "Reset Workspace & Pause",
+        IC_HOME,
+        "",
+    ),
+    (
+        Cmd::Steps,
+        "Timeline…  (every step taken in this workspace)",
+        IC_HISTORY,
+        "",
+    ),
+    (
+        Cmd::Tour,
+        "Code Tour  (walk it, or build one of this PR)",
+        IC_TOUR,
+        "⌥]",
+    ),
+    (
+        Cmd::TourRestart,
+        "Code Tour from the First Stop",
+        IC_TOUR,
+        "",
+    ),
+    (
+        Cmd::WorkspaceHistory,
+        "Workspace History…  (every folder, and what it was for)",
+        IC_HISTORY,
+        "⌘⇧E",
+    ),
+    (
+        Cmd::TogglePause,
+        "Pause / Resume Workspace  (⌥Tab skips paused)",
+        IC_HOME,
+        "",
+    ),
+    (
+        Cmd::SendOnPaste,
+        "Send Dictation on Paste (no ↩)",
+        IC_HOME,
+        "",
+    ),
+    (
+        Cmd::Tokens,
+        "Where the Tokens Went…  (by workspace, by hour)",
+        IC_GRAPH,
+        "",
+    ),
     (Cmd::AddComment, "Comment on This Line…", IC_COMMIT, "⌥C"),
     (Cmd::ShowComments, "Review Comments…", IC_COMMIT, "⌥⇧C"),
-    (Cmd::SendComments, "Send Comments to Agent", IC_PUSH, "⌥↩ / ⌘F12"),
-    (Cmd::LocalReview, "Review This Branch (CodeRabbit CLI → the agent)", IC_PR, ""),
-    (Cmd::Reviewers, "Send In the Reviewers (footprint, style, architecture, CodeRabbit)", IC_PR, ""),
+    (
+        Cmd::SendComments,
+        "Send Comments to Agent",
+        IC_PUSH,
+        "⌥↩ / ⌘F12",
+    ),
+    (
+        Cmd::LocalReview,
+        "Review This Branch (CodeRabbit CLI → the agent)",
+        IC_PR,
+        "",
+    ),
+    (
+        Cmd::Reviewers,
+        "Send In the Reviewers (footprint, style, architecture, CodeRabbit)",
+        IC_PR,
+        "",
+    ),
     (Cmd::Todo, "New Task…", IC_CHECK, "⌘⇧L"),
-    (Cmd::OpenRepository, "Open Repository or Project…  (clones a GitHub URL into ~/dev)", IC_FILES, "⌘O"),
-    (Cmd::RestartApp, "Restart TIDE…  (comes back up on the newest build)", IC_TOOLS, ""),
+    (
+        Cmd::OpenRepository,
+        "Open Repository or Project…  (clones a GitHub URL into ~/dev)",
+        IC_FILES,
+        "⌘O",
+    ),
+    (
+        Cmd::RestartApp,
+        "Restart TIDE…  (comes back up on the newest build)",
+        IC_TOOLS,
+        "",
+    ),
 ];
 
 /// A running process row for the Process Manager dialog.
 #[derive(Clone)]
 struct Proc {
     pid: u32,
-    ppid: u32,      // parent pid (to find tide's descendant tree)
-    name: String,   // basename of the executable
-    comm: String,   // full command path (used for filtering)
-    rss_kb: u64,    // resident memory in KB
+    ppid: u32,    // parent pid (to find tide's descendant tree)
+    name: String, // basename of the executable
+    comm: String, // full command path (used for filtering)
+    rss_kb: u64,  // resident memory in KB
     user: String,
 }
 
@@ -7194,7 +7954,14 @@ fn list_processes() -> Vec<Proc> {
             continue;
         }
         let name = comm.rsplit('/').next().unwrap_or(&comm).to_string();
-        procs.push(Proc { pid, ppid, name, comm, rss_kb, user: user.to_string() });
+        procs.push(Proc {
+            pid,
+            ppid,
+            name,
+            comm,
+            rss_kb,
+            user: user.to_string(),
+        });
     }
     procs.sort_by(|a, b| b.rss_kb.cmp(&a.rss_kb));
     procs
@@ -7283,7 +8050,11 @@ fn merge_source(root: &Path) -> String {
         .filter(|s| !s.is_empty())
         .map(|d| {
             let p = PathBuf::from(&d);
-            if p.is_absolute() { p } else { root.join(p) }
+            if p.is_absolute() {
+                p
+            } else {
+                root.join(p)
+            }
         });
     if let Some(dir) = git_dir {
         if let Ok(msg) = std::fs::read_to_string(dir.join("MERGE_MSG")) {
@@ -7328,10 +8099,18 @@ fn git_branch_parent(root: &Path, branch: &str) -> Option<String> {
     let parent = text
         .lines()
         .rev()
-        .find_map(|l| l.split_once("Created from ").map(|(_, p)| p.trim().to_string()))
+        .find_map(|l| {
+            l.split_once("Created from ")
+                .map(|(_, p)| p.trim().to_string())
+        })
         .filter(|p| !p.is_empty() && p != branch && p != "HEAD")?;
     // tidy display: drop a leading remote prefix (origin/next -> next)
-    Some(parent.strip_prefix("origin/").unwrap_or(&parent).to_string())
+    Some(
+        parent
+            .strip_prefix("origin/")
+            .unwrap_or(&parent)
+            .to_string(),
+    )
 }
 
 /// The open PR for `branch`, as (number, url), via `gh`. None if there's no PR
@@ -7387,7 +8166,13 @@ impl PrState {
 
     /// Merged/closed win over `isDraft` (a closed draft reads as closed).
     fn from_json(v: &serde_json::Value) -> PrState {
-        match v.get("state").and_then(|s| s.as_str()).unwrap_or("OPEN").to_uppercase().as_str() {
+        match v
+            .get("state")
+            .and_then(|s| s.as_str())
+            .unwrap_or("OPEN")
+            .to_uppercase()
+            .as_str()
+        {
             "MERGED" => PrState::Merged,
             "CLOSED" => PrState::Closed,
             _ if v.get("isDraft").and_then(|d| d.as_bool()).unwrap_or(false) => PrState::Draft,
@@ -7429,7 +8214,10 @@ fn rollup_status(v: &serde_json::Value) -> PrStatus {
     PrStatus::Passing
 }
 
-fn fetch_pr_link(root: &Path, branch: &str) -> Option<(u64, String, PrStatus, String, String, PrState)> {
+fn fetch_pr_link(
+    root: &Path,
+    branch: &str,
+) -> Option<(u64, String, PrStatus, String, String, PrState)> {
     if branch.is_empty() {
         return None;
     }
@@ -7450,9 +8238,24 @@ fn fetch_pr_link(root: &Path, branch: &str) -> Option<(u64, String, PrStatus, St
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let number = v.get("number")?.as_u64()?;
     let url = v.get("url")?.as_str()?.to_string();
-    let base = v.get("baseRefName").and_then(|b| b.as_str()).unwrap_or("").to_string();
-    let head = v.get("headRefName").and_then(|b| b.as_str()).unwrap_or("").to_string();
-    Some((number, url, rollup_status(&v), base, head, PrState::from_json(&v)))
+    let base = v
+        .get("baseRefName")
+        .and_then(|b| b.as_str())
+        .unwrap_or("")
+        .to_string();
+    let head = v
+        .get("headRefName")
+        .and_then(|b| b.as_str())
+        .unwrap_or("")
+        .to_string();
+    Some((
+        number,
+        url,
+        rollup_status(&v),
+        base,
+        head,
+        PrState::from_json(&v),
+    ))
 }
 
 /// Open milestone titles for the repo, newest first (via `gh api`). Empty when
@@ -7524,7 +8327,11 @@ enum TermPane {
     Leaf(Entity<Terminal>),
     /// `shares` are flex weights, one per kid — dragging a divider moves weight
     /// between the two panes it separates.
-    Split { horizontal: bool, kids: Vec<TermPane>, shares: Vec<f32> },
+    Split {
+        horizontal: bool,
+        kids: Vec<TermPane>,
+        shares: Vec<f32>,
+    },
 }
 
 impl TermPane {
@@ -7661,7 +8468,8 @@ const TITLE_TYPES: &[(&str, &str, &str)] = &[
 /// briefing as written. Absent, empty or unreadable means nothing is added.
 fn agent_notes() -> Option<String> {
     let home = std::env::var("HOME").ok()?;
-    let body = std::fs::read_to_string(PathBuf::from(home).join(".config/tide/agent-notes.md")).ok()?;
+    let body =
+        std::fs::read_to_string(PathBuf::from(home).join(".config/tide/agent-notes.md")).ok()?;
     let body = body.trim();
     (!body.is_empty()).then(|| body.to_string())
 }
@@ -7698,7 +8506,9 @@ fn typed_title(proposed: &str) -> String {
     if split_title(t).0.is_some() {
         return t.to_string();
     }
-    let Some((head, rest)) = t.split_once(':') else { return t.to_string() };
+    let Some((head, rest)) = t.split_once(':') else {
+        return t.to_string();
+    };
     let key = head.trim().to_ascii_lowercase();
     let key = key.split('(').next().unwrap_or(&key).trim();
     let Some((_, emoji, _)) = TITLE_TYPES.iter().find(|(k, _, _)| *k == key) else {
@@ -7784,7 +8594,12 @@ fn comment_marker(n: usize, size: f32) -> Div {
         .gap(px(1.))
         .flex_shrink_0()
         .text_color(rgb(COMMENT_MARK))
-        .child(div().font_family(ICON_FONT).text_size(px(size)).child(IC_COMMENT));
+        .child(
+            div()
+                .font_family(ICON_FONT)
+                .text_size(px(size))
+                .child(IC_COMMENT),
+        );
     if n > 0 {
         row = row.child(div().text_size(px(size - 1.0)).child(n.to_string()));
     }
@@ -7799,7 +8614,13 @@ fn rc_button(
     primary: bool,
     danger: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    let fg = if primary { BG } else if danger { MUTED } else { TEXT };
+    let fg = if primary {
+        BG
+    } else if danger {
+        MUTED
+    } else {
+        TEXT
+    };
     div()
         .id(id)
         .px_2()
@@ -7811,7 +8632,12 @@ fn rc_button(
         .border_color(rgb(if primary { COMMENT_MARK } else { BORDER }))
         .when(primary, |d| d.bg(rgb(COMMENT_MARK)))
         .text_color(rgb(fg))
-        .when(!primary && danger, |d| d.hover(|s| s.text_color(rgb(GIT_DELETED)).border_color(rgb(GIT_DELETED))))
+        .when(!primary && danger, |d| {
+            d.hover(|s| {
+                s.text_color(rgb(GIT_DELETED))
+                    .border_color(rgb(GIT_DELETED))
+            })
+        })
         .when(!primary && !danger, |d| d.hover(|s| s.bg(rgb(HOVER))))
         .when(primary, |d| d.hover(|s| s.opacity(0.85)))
         .child(label)
@@ -7909,8 +8735,11 @@ enum CardGrows {
 
 /// Rows the description takes at the card's width.
 fn tour_card_rows(text: &str) -> usize {
-    let rows: usize =
-        text.trim().split('\n').map(|l| 1 + l.chars().count() / TOUR_CARD_COLS).sum();
+    let rows: usize = text
+        .trim()
+        .split('\n')
+        .map(|l| 1 + l.chars().count() / TOUR_CARD_COLS)
+        .sum();
     rows.clamp(1, TOUR_CARD_ROWS)
 }
 
@@ -7924,7 +8753,11 @@ fn tour_thread_h(turns: &[ReviewReply]) -> f32 {
         .iter()
         .map(|t| {
             // a name line, then the text at the card's width
-            1 + t.text.split('\n').map(|l| 1 + l.chars().count() / TOUR_CARD_COLS).sum::<usize>()
+            1 + t
+                .text
+                .split('\n')
+                .map(|l| 1 + l.chars().count() / TOUR_CARD_COLS)
+                .sum::<usize>()
         })
         .sum();
     (rows.min(11) as f32 * TOUR_LINE_H) + 10.0
@@ -7932,7 +8765,11 @@ fn tour_thread_h(turns: &[ReviewReply]) -> f32 {
 
 /// Space the editor reserves under a stop's last line for the card.
 fn tour_gap_h(text: &str) -> f32 {
-    let body = if text.trim().is_empty() { 0.0 } else { tour_card_rows(text) as f32 * TOUR_LINE_H };
+    let body = if text.trim().is_empty() {
+        0.0
+    } else {
+        tour_card_rows(text) as f32 * TOUR_LINE_H
+    };
     TOUR_CARD_CHROME + body + TOUR_CARD_VPAD * 2.0
 }
 
@@ -7952,7 +8789,12 @@ fn rc_thread_rows(turns: &[ReviewReply]) -> usize {
         .iter()
         .map(|r| {
             // rough wrap: the box is ~80 chars wide at 12px, plus a spacer row
-            r.text.lines().map(|l| 1 + l.chars().count() / 80).sum::<usize>().max(1) + 1
+            r.text
+                .lines()
+                .map(|l| 1 + l.chars().count() / 80)
+                .sum::<usize>()
+                .max(1)
+                + 1
         })
         .sum();
     // a thread ending on your own turn has a line under it — "waiting for the
@@ -7992,7 +8834,10 @@ fn parse_repo_ref(input: &str) -> Option<(String, String)> {
         let name = path.rsplit('/').next()?.trim_end_matches(".git");
         return (!name.is_empty()).then(|| (raw.to_string(), name.to_string()));
     }
-    if let Some(rest) = raw.strip_prefix("https://").or_else(|| raw.strip_prefix("http://")) {
+    if let Some(rest) = raw
+        .strip_prefix("https://")
+        .or_else(|| raw.strip_prefix("http://"))
+    {
         let mut parts = rest.split('/');
         let host = parts.next()?;
         let owner = parts.next()?;
@@ -8001,7 +8846,10 @@ fn parse_repo_ref(input: &str) -> Option<(String, String)> {
         if host.is_empty() || owner.is_empty() || repo.is_empty() {
             return None;
         }
-        return Some((format!("https://{host}/{owner}/{repo}.git"), repo.to_string()));
+        return Some((
+            format!("https://{host}/{owner}/{repo}.git"),
+            repo.to_string(),
+        ));
     }
     // owner/repo — only when it isn't a path on this machine
     let (owner, repo) = raw.split_once('/')?;
@@ -8012,8 +8860,15 @@ fn parse_repo_ref(input: &str) -> Option<(String, String)> {
     let ok = !looks_like_path
         && !owner.is_empty()
         && !repo.is_empty()
-        && raw.chars().all(|c| c.is_alphanumeric() || "._-/".contains(c));
-    ok.then(|| (format!("https://github.com/{owner}/{repo}.git"), repo.trim_end_matches(".git").to_string()))
+        && raw
+            .chars()
+            .all(|c| c.is_alphanumeric() || "._-/".contains(c));
+    ok.then(|| {
+        (
+            format!("https://github.com/{owner}/{repo}.git"),
+            repo.trim_end_matches(".git").to_string(),
+        )
+    })
 }
 
 /// Where a cloned repo lands: alongside the projects already there.
@@ -8100,7 +8955,11 @@ impl Conv {
     fn empty() -> Self {
         Self {
             input: Field::multiline(),
-            list: Some(gpui::ListState::new(0, gpui::ListAlignment::Bottom, px(600.))),
+            list: Some(gpui::ListState::new(
+                0,
+                gpui::ListAlignment::Bottom,
+                px(600.),
+            )),
             resumed: true,
             ..Self::default()
         }
@@ -8148,10 +9007,18 @@ struct Reviewer {
 /// The chips under the bubble say what was attached, which is why the bubble
 /// needs its own copy rather than only the base64.
 fn split_images(imgs: Vec<PastedImage>) -> (Vec<(String, String)>, Vec<SentImage>) {
-    let wire = imgs.iter().map(|i| (i.mime.clone(), i.b64.clone())).collect();
+    let wire = imgs
+        .iter()
+        .map(|i| (i.mime.clone(), i.b64.clone()))
+        .collect();
     let kept = imgs
         .into_iter()
-        .map(|i| SentImage { label: i.label, mime: i.mime, bytes: i.bytes, image: i.image })
+        .map(|i| SentImage {
+            label: i.label,
+            mime: i.mime,
+            bytes: i.bytes,
+            image: i.image,
+        })
         .collect();
     (wire, kept)
 }
@@ -8238,7 +9105,13 @@ fn tour_nodes(stops: &[Stop]) -> Vec<TourNode> {
             None => (String::new(), s.path.clone()),
         };
         let repeat = out.iter().any(|n| file_key(n) == s.path);
-        out.push(TourNode { file, dir, group: s.group.clone(), steps: vec![i], repeat });
+        out.push(TourNode {
+            file,
+            dir,
+            group: s.group.clone(),
+            steps: vec![i],
+            repeat,
+        });
     }
     out
 }
@@ -8305,7 +9178,9 @@ fn pkg_json_name(root: &Path, dir: &str) -> Option<String> {
 /// files whose names carry nothing.
 fn stops_mentioned(stops: &[Stop], at: usize) -> Vec<usize> {
     const MIN: usize = 6;
-    let Some(here) = stops.get(at) else { return Vec::new() };
+    let Some(here) = stops.get(at) else {
+        return Vec::new();
+    };
     let said = &here.said;
     if said.is_empty() {
         return Vec::new();
@@ -8340,7 +9215,12 @@ fn stops_mentioned(stops: &[Stop], at: usize) -> Vec<usize> {
 /// this is the name it gives that one. The first word is what decides, so
 /// "Tests", "Tests and types" and "Appendix: the numbers" all land.
 fn tour_extra(group: &str) -> bool {
-    let first = group.trim().split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+    let first = group
+        .trim()
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     matches!(
         first.trim_end_matches([':', ',']),
         "tests" | "test" | "testing" | "appendix" | "annex" | "extras"
@@ -8359,9 +9239,19 @@ fn tour_main_len(stops: &[Stop]) -> usize {
 /// of a tour you had just finished.
 fn tour_place(stops: &[Stop], at: usize) -> (usize, usize, bool) {
     let main = tour_main_len(stops);
-    let Some(stop) = stops.get(at) else { return (0, main, false) };
+    let Some(stop) = stops.get(at) else {
+        return (0, main, false);
+    };
     if !tour_extra(&stop.group) {
-        return (stops.iter().take(at + 1).filter(|s| !tour_extra(&s.group)).count(), main, false);
+        return (
+            stops
+                .iter()
+                .take(at + 1)
+                .filter(|s| !tour_extra(&s.group))
+                .count(),
+            main,
+            false,
+        );
     }
     let group = stop.group.trim();
     let mine: Vec<usize> = stops
@@ -8370,7 +9260,14 @@ fn tour_place(stops: &[Stop], at: usize) -> (usize, usize, bool) {
         .filter(|(_, s)| s.group.trim() == group)
         .map(|(i, _)| i)
         .collect();
-    (mine.iter().position(|i| *i == at).map(|p| p + 1).unwrap_or(0), mine.len(), true)
+    (
+        mine.iter()
+            .position(|i| *i == at)
+            .map(|p| p + 1)
+            .unwrap_or(0),
+        mine.len(),
+        true,
+    )
 }
 
 /// How far along the route a walk is, 0 to 100. The route is what progress
@@ -8508,13 +9405,20 @@ impl SlideThread {
         self.turns.last().map(|t| t.when).unwrap_or(0)
     }
     fn waiting(&self) -> bool {
-        self.turns.last().is_some_and(|t| t.answer.trim().is_empty())
+        self.turns
+            .last()
+            .is_some_and(|t| t.answer.trim().is_empty())
     }
 
     /// Add a question to the end of the thread. The ones before it stay: this
     /// is the whole point of a thread rather than a box.
     fn ask(&mut self, id: String, q: String, when: u64) {
-        self.turns.push(SlideTurn { id, q, answer: String::new(), when });
+        self.turns.push(SlideTurn {
+            id,
+            q,
+            answer: String::new(),
+            when,
+        });
         // a slide you have asked a dozen questions about is a slide that
         // wants writing again, not a longer thread
         if self.turns.len() > 12 {
@@ -8537,14 +9441,23 @@ const SLIDE_CLARIFY_NOTE: &str = "This slide isn't clear to me. Say what it \
 /// is only words reads as a dialog; this says "you are at one end of a walk".
 fn tour_mini(at_start: bool, accent: u32) -> Div {
     let cell = |lit: bool, w: f32| {
-        div().w(px(w)).h(px(9.)).rounded_sm().bg(rgb(if lit { accent } else { BORDER }))
+        div()
+            .w(px(w))
+            .h(px(9.))
+            .rounded_sm()
+            .bg(rgb(if lit { accent } else { BORDER }))
     };
     let link = |lit: bool| {
         div()
             .flex()
             .flex_col()
             .items_center()
-            .child(div().w(px(2.)).h(px(7.)).bg(rgb(if lit { accent } else { BORDER })))
+            .child(
+                div()
+                    .w(px(2.))
+                    .h(px(7.))
+                    .bg(rgb(if lit { accent } else { BORDER })),
+            )
             .child(
                 div()
                     .text_size(px(8.))
@@ -8604,7 +9517,10 @@ fn looks_like_a_name(tok: &str) -> bool {
         return false;
     }
     // camelCase, PascalCase with a second word, snake_case, or a call
-    bare.chars().skip(1).any(|c| c.is_ascii_uppercase() || c == '_') || tok.ends_with("()")
+    bare.chars()
+        .skip(1)
+        .any(|c| c.is_ascii_uppercase() || c == '_')
+        || tok.ends_with("()")
 }
 
 /// Words of `text`, lowercased, with where each one sits in the original. The
@@ -8629,7 +9545,14 @@ fn word_spans(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
 }
 
 /// Words that point back through the tour, and words that point forward.
-const STOP_BACK: &[&str] = &["above", "before", "earlier", "back", "previous", "preceding"];
+const STOP_BACK: &[&str] = &[
+    "above",
+    "before",
+    "earlier",
+    "back",
+    "previous",
+    "preceding",
+];
 const STOP_FWD: &[&str] = &["below", "after", "next", "later", "following"];
 
 /// "two" and "2" are both two.
@@ -8698,12 +9621,14 @@ fn stop_refs(text: &str, at: usize, stops: &[Stop]) -> Vec<(std::ops::Range<usiz
         }
         // "the stop before" and "two stops back", or "the previous stop"
         let before = i.checked_sub(1).and_then(|j| words.get(j));
-        let (back, mut start, end) =
-            match (after.and_then(|(_, a)| dir(a)), before.and_then(|(_, b)| dir(b))) {
-                (Some(back), _) => (back, span.start, words[i + 1].0.end),
-                (_, Some(back)) => (back, words[i - 1].0.start, span.end),
-                _ => continue,
-            };
+        let (back, mut start, end) = match (
+            after.and_then(|(_, a)| dir(a)),
+            before.and_then(|(_, b)| dir(b)),
+        ) {
+            (Some(back), _) => (back, span.start, words[i + 1].0.end),
+            (_, Some(back)) => (back, words[i - 1].0.start, span.end),
+            _ => continue,
+        };
         let mut step = 1;
         if let Some((r, word)) = earlier(start) {
             if text[r.end..start].trim().is_empty() {
@@ -8743,7 +9668,9 @@ fn stop_refs(text: &str, at: usize, stops: &[Stop]) -> Vec<(std::ops::Range<usiz
 /// tour introduced it; failing that, the earliest that mentions it at all. At
 /// most three, so the row stays something you read rather than skip.
 fn earlier_mentions(stops: &[Stop], at: usize) -> Vec<(String, usize)> {
-    let Some(here) = stops.get(at) else { return Vec::new() };
+    let Some(here) = stops.get(at) else {
+        return Vec::new();
+    };
     let mut out: Vec<(String, usize)> = Vec::new();
     let mut taken: HashSet<String> = HashSet::new();
     for tok in code_spans(&here.said) {
@@ -8938,7 +9865,6 @@ struct Brief {
     slides: Vec<Slide>,
 }
 
-
 /// The files a diagram's boxes stand for, in the order they are drawn. The
 /// fallback for a slide that didn't list any of its own.
 fn slide_files_from(d: Option<&rpc::BriefDiagram>) -> Vec<(String, usize)> {
@@ -9064,7 +9990,9 @@ fn pr_refs(text: &str) -> Vec<(std::ops::Range<usize>, String, u64)> {
             continue;
         }
         // the digits have to end the word too, or `#2b2d30` reads as PR 2
-        if b.get(i + 1 + digits).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+        if b.get(i + 1 + digits)
+            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        {
             continue;
         }
         let num: u64 = text[i + 1..i + 1 + digits].parse().unwrap_or(0);
@@ -9084,13 +10012,23 @@ fn pr_refs(text: &str) -> Vec<(std::ops::Range<usize>, String, u64)> {
         let owned = repo.contains('/')
             && repo.split('/').count() == 2
             && repo.split('/').all(|p| {
-                !p.is_empty() && p.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == '.')
+                !p.is_empty()
+                    && p.chars()
+                        .all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == '.')
             });
         if !owned && !repo.is_empty() {
             continue; // glued to a word: not a reference
         }
         let start = if owned { i - repo.len() } else { i };
-        out.push((start..i + 1 + digits, if owned { repo.to_string() } else { String::new() }, num));
+        out.push((
+            start..i + 1 + digits,
+            if owned {
+                repo.to_string()
+            } else {
+                String::new()
+            },
+            num,
+        ));
     }
     out
 }
@@ -9099,7 +10037,9 @@ fn pr_refs(text: &str) -> Vec<(std::ops::Range<usize>, String, u64)> {
 /// token? Those carry their own numbering, so the `#2` in them is a count and
 /// not a reference to anything.
 fn in_tide_token(head: &str) -> bool {
-    let Some(open) = head.rfind('[') else { return false };
+    let Some(open) = head.rfind('[') else {
+        return false;
+    };
     if head[open..].contains(']') {
         return false; // that bracket is already closed, so we are outside it
     }
@@ -9128,8 +10068,10 @@ fn url_spans(text: &str) -> Vec<std::ops::Range<usize>> {
         while end > i {
             let last = text[i..end].chars().next_back().unwrap_or(' ');
             let unbalanced = last == ')' && !text[i..end].contains('(');
-            if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '>' | ']' | '}')
-                || unbalanced
+            if matches!(
+                last,
+                '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '>' | ']' | '}'
+            ) || unbalanced
             {
                 end -= last.len_utf8();
             } else {
@@ -9154,7 +10096,8 @@ fn file_refs(text: &str) -> Vec<FileRef> {
         "yml", "yaml", "sh", "py", "go", "java", "sql", "txt", "lock", "env",
     ];
     let b = text.as_bytes();
-    let is_path_char = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-' | b'/' | b'@');
+    let is_path_char =
+        |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-' | b'/' | b'@');
     let mut out: Vec<FileRef> = Vec::new();
     let mut i = 0usize;
     while i < b.len() {
@@ -9181,33 +10124,48 @@ fn file_refs(text: &str) -> Vec<FileRef> {
         let mut ref_end = end;
         let (mut line, mut last) = (0usize, 0usize);
         if text[end..].starts_with(':') {
-            let digits: String = text[end + 1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+            let digits: String = text[end + 1..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
             if !digits.is_empty() {
                 line = digits.parse().unwrap_or(0);
                 last = line;
                 ref_end = end + 1 + digits.len();
                 // `Icon.tsx:43-51`, and the en dash a model writes half the time
                 let rest = &text[ref_end..];
-                let dash = ["-", "–", "—"].iter().find(|d| rest.starts_with(**d)).copied();
+                let dash = ["-", "–", "—"]
+                    .iter()
+                    .find(|d| rest.starts_with(**d))
+                    .copied();
                 if let Some(d) = dash {
                     let after = ref_end + d.len();
-                    let more: String =
-                        text[after..].chars().take_while(|c| c.is_ascii_digit()).collect();
+                    let more: String = text[after..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect();
                     if !more.is_empty() {
                         last = more.parse().unwrap_or(line).max(line);
                         ref_end = after + more.len();
                     }
                 } else if rest.starts_with(',') {
                     // `Icon.tsx:14,25` — a second line belongs to the same ref
-                    let more: String =
-                        text[ref_end + 1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+                    let more: String = text[ref_end + 1..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .collect();
                     if !more.is_empty() {
                         ref_end += 1 + more.len();
                     }
                 }
             }
         }
-        out.push(FileRef { range: start..ref_end, path: word.to_string(), line, end: last })
+        out.push(FileRef {
+            range: start..ref_end,
+            path: word.to_string(),
+            line,
+            end: last,
+        })
     }
     out
 }
@@ -9228,7 +10186,11 @@ fn review_path(root: &Path) -> Option<PathBuf> {
 /// restart never hijacks the editor on its own.
 fn walk_from_rec(t: &TourRec, restart: bool) -> Walk {
     Walk {
-        at: if restart { 0 } else { t.at.min(t.stops.len().saturating_sub(1)) },
+        at: if restart {
+            0
+        } else {
+            t.at.min(t.stops.len().saturating_sub(1))
+        },
         // walking it again is still the same tour: what you have read stays
         // read, or every rebuild would hand back twenty unread stops
         seen: t.seen.iter().copied().collect(),
@@ -9271,7 +10233,9 @@ fn review_to_json(root: &Path, comments: &[ReviewComment]) -> String {
 }
 
 fn review_from_json(root: &Path, body: &str) -> Vec<ReviewComment> {
-    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(body) else { return Vec::new() };
+    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(body) else {
+        return Vec::new();
+    };
     items
         .iter()
         .filter_map(|v| {
@@ -9290,7 +10254,11 @@ fn review_from_json(root: &Path, body: &str) -> Vec<ReviewComment> {
                 path: root.join(rel),
                 line,
                 end: v.get("end").and_then(|e| e.as_u64()).unwrap_or(line as u64) as usize,
-                snippet: v.get("snippet").and_then(|s| s.as_str()).unwrap_or("").to_string(),
+                snippet: v
+                    .get("snippet")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("")
+                    .to_string(),
                 text,
                 draft: v.get("draft").and_then(|d| d.as_bool()).unwrap_or(false),
                 sent: v.get("sent").and_then(|d| d.as_bool()).unwrap_or(false),
@@ -9461,7 +10429,12 @@ struct TermTab {
 
 impl TermTab {
     fn new(t: Entity<Terminal>) -> Self {
-        Self { active: t.entity_id(), panes: TermPane::Leaf(t), zoomed: false, title: None }
+        Self {
+            active: t.entity_id(),
+            panes: TermPane::Leaf(t),
+            zoomed: false,
+            title: None,
+        }
     }
 
     fn terminals(&self) -> Vec<Entity<Terminal>> {
@@ -9471,7 +10444,9 @@ impl TermTab {
     }
 
     fn active_terminal(&self) -> &Entity<Terminal> {
-        self.panes.find(self.active).unwrap_or_else(|| self.panes.first())
+        self.panes
+            .find(self.active)
+            .unwrap_or_else(|| self.panes.first())
     }
 }
 
@@ -9561,7 +10536,7 @@ struct Storm {
     pane_cmds: HashMap<u64, String>, // pane entity id -> the command it's running
     // ── review comments: notes pinned to lines, sent to the agent in one go ──
     review: Vec<ReviewComment>,
-    rc_open: bool,          // the "write a comment" prompt
+    rc_open: bool, // the "write a comment" prompt
     rc_focus: FocusHandle,
     rc_query: Field,
     rc_target: Option<(PathBuf, usize, usize)>, // path + 1-based line span
@@ -9717,7 +10692,7 @@ struct Storm {
     /// The PR pane's Commits tab: the branch's own commits, and the one opened.
     pr_commits_tab: bool,
     pr_commits: Vec<BranchCommit>,
-    pr_commit_open: Option<String>,        // sha
+    pr_commit_open: Option<String>, // sha
     pr_commit_files: Vec<(PathBuf, GitState)>,
     /// Collapsed folders inside the open commit's tree.
     pr_commit_collapsed: HashSet<PathBuf>,
@@ -9813,7 +10788,7 @@ struct Storm {
     nf_open: bool,
     nf_focus: FocusHandle,
     nf_query: Field,
-    nf_dir: PathBuf, // directory the new file is created in
+    nf_dir: PathBuf,  // directory the new file is created in
     br_make_pr: bool, // checkbox: also create a PR after the branch
     // create-PR prompt: optional milestone for `gh pr create`
     prc_open: bool,
@@ -9836,7 +10811,7 @@ struct Storm {
     /// A folder is picked out of this list to put work in, so which ones are
     /// free is the question being asked.
     newproj_idle: HashSet<String>,
-    newproj_sel: usize,            // highlighted row in the filtered recents list
+    newproj_sel: usize, // highlighted row in the filtered recents list
     // ── the step list: everything done in this workspace, as its own dialog ──
     /// Open, and read off disk when it opens: the card shows the end of the
     /// list, this shows the whole of it.
@@ -9845,7 +10820,7 @@ struct Storm {
     hist_focus: FocusHandle,
     hist_query: Field, // type-to-filter across title, subtitle, branch and folder
     hist_rows: Vec<wshist::Stint>, // read off disk when the dialog opens, not per frame
-    hist_sel: usize,               // highlighted row in the filtered list
+    hist_sel: usize,   // highlighted row in the filtered list
     // commit message
     commit_msg: Field,
     commit_focus: FocusHandle,
@@ -9977,24 +10952,24 @@ struct Storm {
     ws_active: usize,
     ws_open: bool, // project-switcher dropdown expanded
     // ── native agent panel (ACP) ───────────────────────────────────────────
-    agent_open: bool,                // right-side dock visible
-    term_folded: bool,              // ⌘⇧↩ on the agent: take the whole dock
+    agent_open: bool,  // right-side dock visible
+    term_folded: bool, // ⌘⇧↩ on the agent: take the whole dock
     /// ⌘⇧↩ on a terminal pane: the mirror image — the panes take the whole dock
     /// and the agent is hidden until it's toggled back.
     term_zoomed: bool,
-    acp: Option<Arc<acp::Acp>>,      // lazily spawned on first open
-    acp_polling: bool,               // the drain poll loop is running
-    agent_msgs: Vec<AgentMsg>,       // conversation transcript
-    agent_cur: Option<usize>,        // index of the assistant text bubble being streamed
+    acp: Option<Arc<acp::Acp>>,       // lazily spawned on first open
+    acp_polling: bool,                // the drain poll loop is running
+    agent_msgs: Vec<AgentMsg>,        // conversation transcript
+    agent_cur: Option<usize>,         // index of the assistant text bubble being streamed
     agent_cur_thought: Option<usize>, // index of the reasoning bubble being streamed
-    agent_busy: bool,                // a turn is in flight
+    agent_busy: bool,                 // a turn is in flight
     /// A base merge is with the agent. One click on the behind/conflict chips
     /// is a long turn of fetching, resolving and building, and a second click
     /// only queues a second one behind it. Held until that turn ends.
     merge_sent: bool,
-    agent_input: Field,              // prompt input box
-    agent_focus: FocusHandle,        // focus for the dock (routes typing)
-    agent_ctx: Option<(u64, u64)>,   // ACP usage_update: (context used, window)
+    agent_input: Field,                    // prompt input box
+    agent_focus: FocusHandle,              // focus for the dock (routes typing)
+    agent_ctx: Option<(u64, u64)>,         // ACP usage_update: (context used, window)
     agent_sessions: Vec<(String, String)>, // resumable sessions: (id, title)
     /// When each of them started and was last written to, off its log.
     agent_session_at: HashMap<String, (i64, i64)>,
@@ -10030,12 +11005,12 @@ struct Storm {
     fresh_pending: bool,
     /// The current title was written by an agent, so an agent may improve it.
     agent_titled: bool,
-    agent_picker: bool,              // the resume list is open
+    agent_picker: bool, // the resume list is open
     /// The briefing panel: what TIDE tells the agent before your first prompt.
     /// The text is built when the panel opens, not per frame — it reads files.
     agent_brief_open: bool,
     agent_brief_text: String,
-    agent_title: Option<String>,     // the adapter's title for this session
+    agent_title: Option<String>, // the adapter's title for this session
     /// Rows selected in one agent message: `(message, anchor row, current row)`.
     /// Row granularity on purpose — pixel→byte mapping through gpui's text
     /// layout was unreliable (it can't address headings, fences or table cells at
@@ -10246,25 +11221,25 @@ struct Storm {
     /// links on to the tour at the end of it.
     tour_waits: bool,
     // ── Git log panel (bottom dock) ────────────────────────────────────────
-    git_open: bool,                          // dock visible
-    git_height: f32,                         // dock height
-    resizing_git: bool,                      // dragging the top divider
-    git_focus: FocusHandle,                  // commit-list nav focus
-    git_filter_focus: FocusHandle,           // filter input focus
-    git_query: Field,                        // text/hash/author filter
-    git_rev: String,                         // branch/rev the log is showing ("HEAD" default)
-    git_commits: Vec<LogCommit>,             // loaded log (newest first)
-    git_sel: Option<usize>,                  // selected commit (index into git_commits)
-    git_gen: u64,                            // async-load generation guard
-    git_branches_list: Vec<String>,          // branches for the left tree
-    git_collapsed: HashSet<String>,          // collapsed branch-tree folders
-    git_details_msg: String,                 // full message of the selected commit
+    git_open: bool,                              // dock visible
+    git_height: f32,                             // dock height
+    resizing_git: bool,                          // dragging the top divider
+    git_focus: FocusHandle,                      // commit-list nav focus
+    git_filter_focus: FocusHandle,               // filter input focus
+    git_query: Field,                            // text/hash/author filter
+    git_rev: String,                             // branch/rev the log is showing ("HEAD" default)
+    git_commits: Vec<LogCommit>,                 // loaded log (newest first)
+    git_sel: Option<usize>,                      // selected commit (index into git_commits)
+    git_gen: u64,                                // async-load generation guard
+    git_branches_list: Vec<String>,              // branches for the left tree
+    git_collapsed: HashSet<String>,              // collapsed branch-tree folders
+    git_details_msg: String,                     // full message of the selected commit
     git_details_files: Vec<(PathBuf, GitState)>, // its changed files
-    git_scroll: ScrollHandle,                // commit list scroll
+    git_scroll: ScrollHandle,                    // commit list scroll
     // ── in-pane browser (shares the right dock with the terminal) ──────────
     #[allow(dead_code)] // the parked WebView path; see `mod browser`
     browser: Option<browser::Browser>,
-    browser_url: Field,                // address bar
+    browser_url: Field, // address bar
     // the live mirror of agent-browser's Chromium: the connection, the frame
     // being painted, and the textures the last frames left behind
     mirror: Option<mirror::Mirror>,
@@ -10435,7 +11410,11 @@ enum ProjectNav {
     /// Give another workspace something to work on: `send` posts it to its
     /// agent, otherwise it waits in its composer. Either way TIDE switches to
     /// it, because handing work over means going with it.
-    HandOff { to: usize, text: String, send: bool },
+    HandOff {
+        to: usize,
+        text: String,
+        send: bool,
+    },
     /// Open the ⌘E switcher (the dialog lives on the parent).
     Switcher,
     Open,
@@ -10449,7 +11428,14 @@ enum ProjectNav {
 impl EventEmitter<ProjectNav> for Storm {}
 
 // directories never walked by the finder / search-fallback index (heavy/noise)
-const IGNORED: &[&str] = &["node_modules", ".git", ".DS_Store", "target", "dist", "build"];
+const IGNORED: &[&str] = &[
+    "node_modules",
+    ".git",
+    ".DS_Store",
+    "target",
+    "dist",
+    "build",
+];
 // the tree only hides git internals + macOS noise; everything else shows, with
 // git-ignored entries dimmed (not hidden)
 const TREE_HIDDEN: &[&str] = &[".git", ".DS_Store"];
@@ -10458,7 +11444,13 @@ const TREE_HIDDEN: &[&str] = &[".git", ".DS_Store"];
 /// can hide them. Untracked + ignored, via `git ls-files`; empty if not a repo.
 fn git_ignored_paths(root: &Path) -> HashSet<PathBuf> {
     let out = Command::new("git")
-        .args(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"])
+        .args([
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ])
         .current_dir(root)
         .output();
     let mut set = HashSet::new();
@@ -11032,7 +12024,11 @@ impl Storm {
     }
 
     fn caret(&self) -> &'static str {
-        if self.caret_on { "▏" } else { " " }
+        if self.caret_on {
+            "▏"
+        } else {
+            " "
+        }
     }
 
     /// Caret glyph for an inline input that's only visible/blinking when its
@@ -11051,7 +12047,7 @@ impl Storm {
     /// which is why the id is a parameter.
     fn admin_play_btn(&self, id: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
         let ours = self.admin_terminal(cx).is_some(); // started from here, so stoppable
-        // the release lines have no standalone server, so say which one runs
+                                                      // the release lines have no standalone server, so say which one runs
         let run_tip = if self.legacy_admin() {
             "Run `admin` in its own terminal tab (this branch targets a release line)"
         } else {
@@ -11122,7 +12118,9 @@ impl Storm {
     /// Where this workspace's local app serves, if it has one. The live portless
     /// route wins; the name-based guess only fills in before anything is up.
     fn app_url(&self) -> Option<String> {
-        self.app_url_live.clone().or_else(|| admin_url(&self.root, self.legacy_admin()))
+        self.app_url_live
+            .clone()
+            .or_else(|| admin_url(&self.root, self.legacy_admin()))
     }
 
     /// Poll the wby-next admin URL periodically (every ~15s) and cache up/down.
@@ -11133,16 +12131,29 @@ impl Storm {
         cx.spawn(async move |this, cx| loop {
             // re-read every tick: checking out a release branch moves the app
             // from wby{N}.localhost to admin{N}.localhost
-            let Ok(root) = this.read_with(cx, |this, _| this.root.clone()) else { break };
-            let live = cx.background_executor().spawn(async move { portless_url(&root) }).await;
+            let Ok(root) = this.read_with(cx, |this, _| this.root.clone()) else {
+                break;
+            };
+            let live = cx
+                .background_executor()
+                .spawn(async move { portless_url(&root) })
+                .await;
             if this.update(cx, |this, _| this.app_url_live = live).is_err() {
                 break;
             }
-            let Ok(Some(url)) = this.read_with(cx, |this, _| this.app_url()) else { break };
-            let host = url.trim_start_matches("https://").trim_start_matches("http://").to_string();
+            let Ok(Some(url)) = this.read_with(cx, |this, _| this.app_url()) else {
+                break;
+            };
+            let host = url
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .to_string();
             let open_url = url.clone();
             let u = url.clone();
-            let up = cx.background_executor().spawn(async move { admin_reachable(&u) }).await;
+            let up = cx
+                .background_executor()
+                .spawn(async move { admin_reachable(&u) })
+                .await;
             // while a build we started is still coming up, check often so the
             // spinner stops promptly; otherwise idle along at 7s
             let Ok(waiting) = this.update(cx, |this, cx| {
@@ -11161,7 +12172,9 @@ impl Storm {
                 break;
             };
             let wait = if waiting { 2 } else { 7 };
-            cx.background_executor().timer(Duration::from_secs(wait)).await;
+            cx.background_executor()
+                .timer(Duration::from_secs(wait))
+                .await;
         })
         .detach();
     }
@@ -11226,7 +12239,10 @@ impl Storm {
             // is a file tail and goes to the background with the limits
             let Ok((live, spend_at)) = this.update(cx, |this, _cx| {
                 (
-                    (this.root.clone(), this.acp.as_ref().and_then(|a| a.session_id())),
+                    (
+                        this.root.clone(),
+                        this.acp.as_ref().and_then(|a| a.session_id()),
+                    ),
                     this.spend_at,
                 )
             }) else {
@@ -11236,7 +12252,10 @@ impl Storm {
                 .background_executor()
                 .spawn(async move {
                     let (root, id) = live;
-                    (id.and_then(|id| tokens::live_context(&root, &id)), spend::tail(spend_at))
+                    (
+                        id.and_then(|id| tokens::live_context(&root, &id)),
+                        spend::tail(spend_at),
+                    )
                 })
                 .await;
             if this
@@ -11251,7 +12270,9 @@ impl Storm {
             {
                 break;
             }
-            cx.background_executor().timer(Duration::from_secs(15)).await;
+            cx.background_executor()
+                .timer(Duration::from_secs(15))
+                .await;
         })
         .detach();
     }
@@ -11263,7 +12284,10 @@ impl Storm {
         self.spend_at = at;
         let mut moved = false;
         for r in rows.into_iter().filter(|r| !r.tag.is_empty()) {
-            let slot = self.spend_tags.entry(r.tag).or_insert((tokens::Use::default(), 0));
+            let slot = self
+                .spend_tags
+                .entry(r.tag)
+                .or_insert((tokens::Use::default(), 0));
             slot.0.add(&r.used);
             slot.1 += 1;
             moved = true;
@@ -11276,14 +12300,18 @@ impl Storm {
     /// What the thing under this tag has cost so far, as the chip says it:
     /// the weighted number and how many turns went into it.
     fn spent_on(&self, tag: &str) -> Option<(u64, u32)> {
-        self.spend_tags.get(tag).map(|(u, turns)| (u.weighted(), *turns))
+        self.spend_tags
+            .get(tag)
+            .map(|(u, turns)| (u.weighted(), *turns))
     }
 
     /// Spin the admin button while a build we started is coming up. Runs only for
     /// the wait itself, so nothing ticks when there's nothing to show.
     fn start_admin_spinner(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(120)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
             let Ok(spinning) = this.update(cx, |this, cx| {
                 let spinning = this.admin_pane.is_some() && this.admin_up != Some(true);
                 if spinning {
@@ -11304,7 +12332,10 @@ impl Storm {
     /// The terminal pane running `admin`, if it's still alive.
     fn admin_terminal(&self, _cx: &App) -> Option<Entity<Terminal>> {
         let id = self.admin_pane?;
-        let t = self.all_terminals().into_iter().find(|t| t.entity_id().as_u64() == id)?;
+        let t = self
+            .all_terminals()
+            .into_iter()
+            .find(|t| t.entity_id().as_u64() == id)?;
         // The shell outlives the command, so a pane sitting at its prompt means
         // admin has exited. `pane_cmds` only lists panes with a child process, so
         // an entry at all means something is still running there.
@@ -11319,20 +12350,27 @@ impl Storm {
         }
         let (was_tab, was_terminal) = (self.active_term, self.show_terminal);
         self.new_terminal(window, cx);
-        let Some(t) = self.focused_pane(window, cx) else { return };
+        let Some(t) = self.focused_pane(window, cx) else {
+            return;
+        };
         // `wdev` puts api and admin behind one portless URL (wby{N}.localhost),
         // which is the whole project rather than the admin app on its own. The
         // 6.4 / 6.5 release lines have no standalone server, so work aimed there
         // still runs the admin app by itself.
         let legacy = self.legacy_admin();
-        t.read(cx).send_text(if legacy { "admin\n" } else { "wdev\n" });
+        t.read(cx)
+            .send_text(if legacy { "admin\n" } else { "wdev\n" });
         self.admin_pane = Some(t.entity_id().as_u64());
         self.admin_up = None; // unknown until it answers
         self.admin_spin = 0;
         self.admin_autoopen = true; // show it as soon as it's actually serving
         self.start_admin_spinner(cx);
         if let Some(tab) = self.term_tabs.get_mut(self.active_term) {
-            tab.title = Some(if legacy { "Admin".into() } else { "Dev".to_string() });
+            tab.title = Some(if legacy {
+                "Admin".into()
+            } else {
+                "Dev".to_string()
+            });
         }
         // hand focus back: this is meant to run in the background
         if was_tab < self.term_tabs.len() {
@@ -11366,7 +12404,9 @@ impl Storm {
 
     /// Ctrl-C the admin watch (the tab stays, so the log can still be read).
     fn stop_admin(&mut self, cx: &mut Context<Self>) {
-        let Some(t) = self.admin_terminal(cx) else { return };
+        let Some(t) = self.admin_terminal(cx) else {
+            return;
+        };
         t.read(cx).send_text("\x03");
         self.admin_autoopen = false; // a stop cancels the pending browser open
         self.show_flash("Stopped the local app", cx);
@@ -11390,7 +12430,10 @@ impl Storm {
         self.admin_autoopen = false; // a stop cancels the pending browser open
         self.show_flash(&format!("Stopping {host} (pid {pid})"), cx);
         cx.spawn(async move |this, cx| {
-            let forced = cx.background_executor().spawn(async move { kill_tree(pid) }).await;
+            let forced = cx
+                .background_executor()
+                .spawn(async move { kill_tree(pid) })
+                .await;
             this.update(cx, |this, cx| {
                 this.admin_up = Some(false);
                 let said = match forced {
@@ -11415,22 +12458,34 @@ impl Storm {
         }
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
-            let live = cx.background_executor().spawn(async move { portless_url(&root) }).await;
+            let live = cx
+                .background_executor()
+                .spawn(async move { portless_url(&root) })
+                .await;
             let Ok(Some(url)) = this.update(cx, |this, _| {
                 this.app_url_live = live;
                 this.app_url()
             }) else {
                 return;
             };
-            let up = cx.background_executor().spawn(async move { admin_reachable(&url) }).await;
-            this.update(cx, |this, cx| { this.admin_up = Some(up); cx.notify(); }).ok();
+            let up = cx
+                .background_executor()
+                .spawn(async move { admin_reachable(&url) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.admin_up = Some(up);
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
     }
 
     fn start_caret_blink(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(530)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(530))
+                .await;
             let ok = this
                 .update(cx, |this, cx| {
                     this.caret_on = !this.caret_on;
@@ -11447,7 +12502,9 @@ impl Storm {
     }
 
     fn active_terminal(&self) -> Option<&Entity<Terminal>> {
-        self.term_tabs.get(self.active_term).map(|t| t.active_terminal())
+        self.term_tabs
+            .get(self.active_term)
+            .map(|t| t.active_terminal())
     }
 
     /// Every shell in the dock — all panes of all tabs.
@@ -11505,7 +12562,9 @@ impl Storm {
     /// Hand a task to this workspace's agent and mark it in progress. The
     /// point is not having to copy the thing you already wrote down.
     fn start_todo(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(t) = self.todos.iter().find(|t| t.id == id).cloned() else { return };
+        let Some(t) = self.todos.iter().find(|t| t.id == id).cloned() else {
+            return;
+        };
         todo::set_status(&mut self.todos, id, todo::Status::Doing);
         self.save_todos();
         // everything the line knows, in the order it reads: what, then why,
@@ -11696,7 +12755,8 @@ impl Storm {
             });
         }
         // a card in the transcript, so the pane says what it is waiting for
-        self.agent_msgs.retain(|m| !matches!(m, AgentMsg::Reviewing));
+        self.agent_msgs
+            .retain(|m| !matches!(m, AgentMsg::Reviewing));
         self.agent_msgs.push(AgentMsg::Reviewing);
         self.agent_cur = None;
         self.agent_list.scroll_to_end();
@@ -11721,8 +12781,12 @@ impl Storm {
         }
         // the poll loop ends itself on an empty list
         self.agent_tab = 0;
-        self.agent_msgs.retain(|m| !matches!(m, AgentMsg::Reviewing));
-        self.show_flash(&format!("Stopped {n} reviewer{}", if n == 1 { "" } else { "s" }), cx);
+        self.agent_msgs
+            .retain(|m| !matches!(m, AgentMsg::Reviewing));
+        self.show_flash(
+            &format!("Stopped {n} reviewer{}", if n == 1 { "" } else { "s" }),
+            cx,
+        );
         cx.notify();
     }
 
@@ -11731,7 +12795,9 @@ impl Storm {
     /// last one is done.
     fn start_reviewer_poll(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(150)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
             let alive = this.update(cx, |this, cx| {
                 if this.reviewers.is_empty() {
                     return false;
@@ -11802,7 +12868,8 @@ impl Storm {
                         }
                     }
                 }
-                if this.reviewers.iter().all(|r| r.done) && this.reviewers.iter().any(|r| !r.reported)
+                if this.reviewers.iter().all(|r| r.done)
+                    && this.reviewers.iter().any(|r| !r.reported)
                 {
                     let reports: Vec<(&'static str, String)> = this
                         .reviewers
@@ -11839,7 +12906,11 @@ impl Storm {
         let body: String = reports
             .iter()
             .map(|(name, text)| {
-                let text = if text.is_empty() { "(said nothing)" } else { text.as_str() };
+                let text = if text.is_empty() {
+                    "(said nothing)"
+                } else {
+                    text.as_str()
+                };
                 format!("## {name}\n\n{text}\n\n")
             })
             .collect();
@@ -11849,7 +12920,11 @@ impl Storm {
         // the summary is sectioned by reviewer, and the sections are named here
         // rather than in the briefing, so adding a third reviewer sections the
         // card for it without anything else changing
-        let headings = names.iter().map(|n| format!("`## {n}`")).collect::<Vec<_>>().join(", ");
+        let headings = names
+            .iter()
+            .map(|n| format!("`## {n}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let prompt = format!(
             "{n} reviewers read this branch in their own sessions — {who}. Their reports:\n\n\
              {body}\
@@ -11876,7 +12951,8 @@ impl Storm {
              `## Other`, as prose rather than a table. Title it \"Reviewers\"."
         );
         // the reports replace the waiting card
-        self.agent_msgs.retain(|m| !matches!(m, AgentMsg::Reviewing));
+        self.agent_msgs
+            .retain(|m| !matches!(m, AgentMsg::Reviewing));
         // this branch has now been read, which is what the merge button asks
         mark_reviewed(&self.root, &self.branch, &self.head_oid, &names.join(" + "));
         self.reviewed = reviewed_all(&self.root);
@@ -11998,7 +13074,11 @@ impl Storm {
     fn show_agent_shot(&mut self, shot: &rpc::Shot, cx: &mut Context<Self>) {
         // a relative path is relative to the workspace, so `./shot.png` works
         let path = PathBuf::from(&shot.path);
-        let path = if path.is_absolute() { path } else { self.root.join(path) };
+        let path = if path.is_absolute() {
+            path
+        } else {
+            self.root.join(path)
+        };
         let Ok(bytes) = std::fs::read(&path) else {
             self.show_flash(&format!("No screenshot at {}", shot.path), cx);
             return;
@@ -12008,7 +13088,13 @@ impl Storm {
             self.show_flash("That screenshot is too large to show", cx);
             return;
         }
-        let format = match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str() {
+        let format = match path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase()
+            .as_str()
+        {
             "jpg" | "jpeg" => gpui::ImageFormat::Jpeg,
             "gif" => gpui::ImageFormat::Gif,
             "webp" => gpui::ImageFormat::Webp,
@@ -12084,9 +13170,15 @@ impl Storm {
                 }
                 continue;
             }
-            let group = t.group.filter(|g| !g.is_empty()).unwrap_or_else(|| fallback.clone());
-            let status =
-                t.status.as_deref().and_then(todo::Status::parse).unwrap_or(todo::Status::Todo);
+            let group = t
+                .group
+                .filter(|g| !g.is_empty())
+                .unwrap_or_else(|| fallback.clone());
+            let status = t
+                .status
+                .as_deref()
+                .and_then(todo::Status::parse)
+                .unwrap_or(todo::Status::Todo);
             let text = t.text.unwrap_or_default();
             // the id is read back to you in the pane and quoted in answers,
             // so it is made of the words it is about
@@ -12199,7 +13291,11 @@ impl Storm {
                     .map(|i| (i.image.id(), i.mime.clone(), i.image.clone()))
                     .collect::<Vec<_>>(),
                 AgentMsg::Shot { image, .. } => {
-                    vec![(image.id(), image.format.mime_type().to_string(), image.clone())]
+                    vec![(
+                        image.id(),
+                        image.format.mime_type().to_string(),
+                        image.clone(),
+                    )]
                 }
                 _ => Vec::new(),
             })
@@ -12232,7 +13328,9 @@ impl Storm {
     /// Drain agent reports into `agent_states` a few times a second.
     fn start_agent_poll(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(250)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(250))
+                .await;
             let alive = this
                 .update(cx, |this, cx| {
                     let (reports, replies, refresh, titles, viewed) = match this.agent_rpc.as_ref()
@@ -12246,25 +13344,43 @@ impl Storm {
                         ),
                         None => (Vec::new(), Vec::new(), false, Vec::new(), Vec::new()),
                     };
-                    let filed = this.agent_rpc.as_ref().map(|s| s.drain_todos()).unwrap_or_default();
+                    let filed = this
+                        .agent_rpc
+                        .as_ref()
+                        .map(|s| s.drain_todos())
+                        .unwrap_or_default();
                     if !filed.is_empty() {
                         this.file_agent_todos(filed, cx);
                     }
-                    let shots = this.agent_rpc.as_ref().map(|s| s.drain_shots()).unwrap_or_default();
+                    let shots = this
+                        .agent_rpc
+                        .as_ref()
+                        .map(|s| s.drain_shots())
+                        .unwrap_or_default();
                     for shot in shots {
                         this.show_agent_shot(&shot, cx);
                     }
-                    let tours = this.agent_rpc.as_ref().map(|s| s.drain_tours()).unwrap_or_default();
+                    let tours = this
+                        .agent_rpc
+                        .as_ref()
+                        .map(|s| s.drain_tours())
+                        .unwrap_or_default();
                     for tour in tours {
                         this.start_tour(tour, cx);
                     }
-                    let briefs =
-                        this.agent_rpc.as_ref().map(|s| s.drain_briefs()).unwrap_or_default();
+                    let briefs = this
+                        .agent_rpc
+                        .as_ref()
+                        .map(|s| s.drain_briefs())
+                        .unwrap_or_default();
                     for brief in briefs {
                         this.start_brief(brief, cx);
                     }
-                    let summaries =
-                        this.agent_rpc.as_ref().map(|s| s.drain_summaries()).unwrap_or_default();
+                    let summaries = this
+                        .agent_rpc
+                        .as_ref()
+                        .map(|s| s.drain_summaries())
+                        .unwrap_or_default();
                     for summary in summaries {
                         let at = this.arrival_conv_from(&summary.from);
                         if at.is_none() {
@@ -12272,7 +13388,10 @@ impl Storm {
                         }
                         this.push_to_conv(
                             at,
-                            AgentMsg::Summary { title: summary.title, text: summary.text },
+                            AgentMsg::Summary {
+                                title: summary.title,
+                                text: summary.text,
+                            },
                             cx,
                         );
                     }
@@ -12360,7 +13479,10 @@ impl Storm {
                         let mut answered_briefs: HashSet<u64> = HashSet::new();
                         for r in replies {
                             if let Some(c) = this.review.iter_mut().find(|c| c.id == r.id) {
-                                c.replies.push(ReviewReply { who: "agent".into(), text: r.text });
+                                c.replies.push(ReviewReply {
+                                    who: "agent".into(),
+                                    text: r.text,
+                                });
                                 landed += 1;
                                 continue;
                             }
@@ -12406,8 +13528,11 @@ impl Storm {
                         }
                         if landed + on_slides > 0 {
                             let n = landed + on_slides;
-                            let where_ =
-                                if landed == 0 { "where you asked" } else { "in review threads" };
+                            let where_ = if landed == 0 {
+                                "where you asked"
+                            } else {
+                                "in review threads"
+                            };
                             this.show_flash(
                                 &format!("{n} answer{} {where_}", if n == 1 { "" } else { "s" }),
                                 cx,
@@ -12434,10 +13559,13 @@ impl Storm {
                         // no pane in the report (someone curl'd by hand) → pin it
                         // on the active pane so it still shows up somewhere
                         let pane = r.pane.or_else(|| {
-                            this.term_tabs.get(this.active_term).map(|t| t.active.as_u64())
+                            this.term_tabs
+                                .get(this.active_term)
+                                .map(|t| t.active.as_u64())
                         });
                         if let Some(pane) = pane {
-                            this.agent_states.insert(pane, (r.state, r.summary, now_secs()));
+                            this.agent_states
+                                .insert(pane, (r.state, r.summary, now_secs()));
                         }
                     }
                     // a pane that is still printing is still working,
@@ -12469,13 +13597,20 @@ impl Storm {
             let Ok(panes) = this.update(cx, |this, cx| {
                 this.all_terminals()
                     .into_iter()
-                    .filter_map(|t| t.read(cx).child_pid().map(|pid| (t.entity_id().as_u64(), pid)))
+                    .filter_map(|t| {
+                        t.read(cx)
+                            .child_pid()
+                            .map(|pid| (t.entity_id().as_u64(), pid))
+                    })
                     .collect::<Vec<_>>()
             }) else {
                 break;
             };
             let pids: Vec<u32> = panes.iter().map(|(_, p)| *p).collect();
-            let cmds = cx.background_executor().spawn(async move { running_cmds(&pids) }).await;
+            let cmds = cx
+                .background_executor()
+                .spawn(async move { running_cmds(&pids) })
+                .await;
             let ok = this
                 .update(cx, |this, cx| {
                     let next: HashMap<u64, String> = panes
@@ -12536,7 +13671,10 @@ impl Storm {
         self.agent_busy
             || self.reviewers.iter().any(|r| !r.done)
             || self.acp_live() == Some(AgentState::Working)
-            || self.convs.iter().any(|c| conv_live(c) == Some(AgentState::Working))
+            || self
+                .convs
+                .iter()
+                .any(|c| conv_live(c) == Some(AgentState::Working))
             || self
                 .term_tabs
                 .iter()
@@ -12612,7 +13750,9 @@ impl Storm {
     fn split_terminal(&mut self, horizontal: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.show_terminal = true;
         self.ensure_terminal(cx);
-        let Some(target) = self.focused_pane(window, cx).map(|t| t.entity_id()) else { return };
+        let Some(target) = self.focused_pane(window, cx).map(|t| t.entity_id()) else {
+            return;
+        };
         let (root, rpc) = (self.root.clone(), self.rpc_env());
         let new = cx.new(|cx| Terminal::new(root, rpc, cx));
         let tab = &mut self.term_tabs[self.active_term];
@@ -12634,9 +13774,13 @@ impl Storm {
             cx.notify();
             return;
         }
-        let Some(cur) = self.focused_pane(window, cx) else { return };
+        let Some(cur) = self.focused_pane(window, cx) else {
+            return;
+        };
         let ix = self.active_term;
-        let Some(tab) = self.term_tabs.get_mut(ix) else { return };
+        let Some(tab) = self.term_tabs.get_mut(ix) else {
+            return;
+        };
         tab.active = cur.entity_id();
         let zoom = !tab.zoomed;
         tab.zoomed = zoom;
@@ -12652,7 +13796,13 @@ impl Storm {
     /// then descends to that subtree's nearest edge pane. While zoomed there is
     /// no geometry to walk, so the arrows just cycle panes in tree order
     /// (left/up = previous, right/down = next, wrapping around).
-    fn move_pane_focus(&mut self, horizontal: bool, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_pane_focus(
+        &mut self,
+        horizontal: bool,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The agent UI sits above the panes in the same dock, so vertical moves
         // cross into it: ⌘↓ from the agent lands on the top-left pane, and ⌘↑
         // from a pane with nothing above it goes back to the agent.
@@ -12668,8 +13818,12 @@ impl Storm {
             }
             return; // ⌘↑ from the agent has nowhere to go
         }
-        let Some(cur) = self.focused_pane(window, cx).map(|t| t.entity_id()) else { return };
-        let Some(tab) = self.term_tabs.get(self.active_term) else { return };
+        let Some(cur) = self.focused_pane(window, cx).map(|t| t.entity_id()) else {
+            return;
+        };
+        let Some(tab) = self.term_tabs.get(self.active_term) else {
+            return;
+        };
         if tab.zoomed {
             let panes = tab.terminals();
             let n = panes.len();
@@ -12677,15 +13831,28 @@ impl Storm {
                 return;
             }
             let at = panes.iter().position(|t| t.entity_id() == cur).unwrap_or(0);
-            let next = if forward { (at + 1) % n } else { (at + n - 1) % n };
+            let next = if forward {
+                (at + 1) % n
+            } else {
+                (at + n - 1) % n
+            };
             let target = panes[next].clone();
             self.focus_pane(&target, window, cx);
             cx.notify();
             return;
         }
-        let Some(mut path) = tab.panes.path_to(cur) else { return };
+        let Some(mut path) = tab.panes.path_to(cur) else {
+            return;
+        };
         while let Some(ix) = path.pop() {
-            let Some(TermPane::Split { horizontal: axis, kids, .. }) = tab.panes.at(&path) else { break };
+            let Some(TermPane::Split {
+                horizontal: axis,
+                kids,
+                ..
+            }) = tab.panes.at(&path)
+            else {
+                break;
+            };
             if *axis != horizontal {
                 continue; // wrong axis — keep climbing
             }
@@ -12731,11 +13898,21 @@ impl Storm {
         self.move_pane_focus(false, true, window, cx);
     }
 
-    fn act_split_term_right(&mut self, _: &SplitTermRight, window: &mut Window, cx: &mut Context<Self>) {
+    fn act_split_term_right(
+        &mut self,
+        _: &SplitTermRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.split_terminal(true, window, cx);
     }
 
-    fn act_split_term_down(&mut self, _: &SplitTermDown, window: &mut Window, cx: &mut Context<Self>) {
+    fn act_split_term_down(
+        &mut self,
+        _: &SplitTermDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.split_terminal(false, window, cx);
     }
 
@@ -12788,7 +13965,12 @@ impl Storm {
     }
 
     /// ⌘W in the terminal: close the focused pane; the last pane closes the tab.
-    fn act_close_terminal(&mut self, _: &CloseTerminalTab, window: &mut Window, cx: &mut Context<Self>) {
+    fn act_close_terminal(
+        &mut self,
+        _: &CloseTerminalTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.term_tabs.is_empty() {
             return;
         }
@@ -12796,7 +13978,9 @@ impl Storm {
             self.close_terminal(self.active_term, window, cx);
             return;
         }
-        let Some(target) = self.focused_pane(window, cx) else { return };
+        let Some(target) = self.focused_pane(window, cx) else {
+            return;
+        };
         target.update(cx, |t, _| t.kill());
         let id = target.entity_id();
         let tab = &mut self.term_tabs[self.active_term];
@@ -12807,7 +13991,12 @@ impl Storm {
         cx.notify();
     }
 
-    fn act_close_other_terminals(&mut self, _: &CloseOtherTerminals, window: &mut Window, cx: &mut Context<Self>) {
+    fn act_close_other_terminals(
+        &mut self,
+        _: &CloseOtherTerminals,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.term_tabs.is_empty() {
             return;
         }
@@ -12860,8 +14049,11 @@ impl Storm {
     /// background thread.
     fn start_git_poll(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
-            let Some((root, prev_pr_branch)) =
-                this.update(cx, |this, _| (this.root.clone(), this.pr_link_branch.clone())).ok()
+            let Some((root, prev_pr_branch)) = this
+                .update(cx, |this, _| {
+                    (this.root.clone(), this.pr_link_branch.clone())
+                })
+                .ok()
             else {
                 break;
             };
@@ -12886,7 +14078,9 @@ impl Storm {
                 let (root3, br) = (root.clone(), branch.clone());
                 let (pr, parent) = cx
                     .background_executor()
-                    .spawn(async move { (fetch_pr_link(&root3, &br), git_branch_parent(&root3, &br)) })
+                    .spawn(
+                        async move { (fetch_pr_link(&root3, &br), git_branch_parent(&root3, &br)) },
+                    )
                     .await;
                 (Some(pr), Some(parent))
             } else {
@@ -12946,9 +14140,17 @@ impl Storm {
         let root = self.root.clone();
         // the project root itself is the first node (like WebStorm); selecting it
         // scopes find-in-files to the whole project. Its children sit at depth 1.
-        let root_name =
-            root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
-        out.push(Entry { name: root_name, path: root.clone(), is_dir: true, depth: 0, ignored: false });
+        let root_name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "project".into());
+        out.push(Entry {
+            name: root_name,
+            path: root.clone(),
+            is_dir: true,
+            depth: 0,
+            ignored: false,
+        });
         if self.expanded.contains(&root) {
             self.walk(&root, 1, false, &mut out);
         }
@@ -12958,7 +14160,9 @@ impl Storm {
     /// Read + sort a directory's children (dirs first, then case-insensitive by
     /// name), hiding only git internals + macOS noise. Shared by both tree walks.
     fn read_children(dir: &Path) -> Vec<(String, PathBuf, bool)> {
-        let Ok(rd) = fs::read_dir(dir) else { return Vec::new() };
+        let Ok(rd) = fs::read_dir(dir) else {
+            return Vec::new();
+        };
         let mut items: Vec<(String, PathBuf, bool)> = rd
             .filter_map(|e| e.ok())
             .filter_map(|e| {
@@ -12982,7 +14186,13 @@ impl Storm {
     fn walk(&self, dir: &Path, depth: usize, ignored_ancestor: bool, out: &mut Vec<Entry>) {
         for (name, path, is_dir) in Self::read_children(dir) {
             let ignored = ignored_ancestor || self.ignored.contains(&path);
-            out.push(Entry { name, path: path.clone(), is_dir, depth, ignored });
+            out.push(Entry {
+                name,
+                path: path.clone(),
+                is_dir,
+                depth,
+                ignored,
+            });
             if is_dir && self.expanded.contains(&path) {
                 self.walk(&path, depth + 1, ignored, out);
             }
@@ -13138,7 +14348,9 @@ impl Storm {
     /// the anchor to here; cmd = cherry-pick toggle. Multi-selection scopes
     /// find-in-files to several paths.
     fn select_entry(&mut self, ix: usize, shift: bool, cmd: bool, cx: &mut Context<Self>) {
-        let Some(entry) = self.entries.get(ix) else { return };
+        let Some(entry) = self.entries.get(ix) else {
+            return;
+        };
         let path = entry.path.clone();
         if shift {
             // range from the anchor (last plain/cmd selection) to the clicked row
@@ -13148,7 +14360,10 @@ impl Storm {
                 .and_then(|a| self.entries.iter().position(|e| &e.path == a))
                 .unwrap_or(ix);
             let (lo, hi) = (anchor_ix.min(ix), anchor_ix.max(ix));
-            self.tree_multi = self.entries[lo..=hi].iter().map(|e| e.path.clone()).collect();
+            self.tree_multi = self.entries[lo..=hi]
+                .iter()
+                .map(|e| e.path.clone())
+                .collect();
             // keep the anchor so re-shift-clicking re-ranges from the same start
         } else if cmd {
             // cherry-pick: seed with the anchor, then toggle this entry
@@ -13252,7 +14467,9 @@ impl Storm {
         let held = tree_clip().lock().unwrap().clone();
         let from_system = system_clip_files();
         let sources: Vec<PathBuf> = if from_system.is_empty() {
-            held.as_ref().map(|(p, _)| vec![p.clone()]).unwrap_or_default()
+            held.as_ref()
+                .map(|(p, _)| vec![p.clone()])
+                .unwrap_or_default()
         } else {
             from_system
         };
@@ -13263,7 +14480,10 @@ impl Storm {
         // target dir: the selected folder, or the selected file's parent, or root
         let target_dir = match &self.tree_selected {
             Some(p) if p.is_dir() => p.clone(),
-            Some(p) => p.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| self.root.clone()),
+            Some(p) => p
+                .parent()
+                .map(|d| d.to_path_buf())
+                .unwrap_or_else(|| self.root.clone()),
             None => self.root.clone(),
         };
 
@@ -13297,7 +14517,9 @@ impl Storm {
             if !src.exists() {
                 continue;
             }
-            let Some(name) = src.file_name() else { continue };
+            let Some(name) = src.file_name() else {
+                continue;
+            };
             let dest = unique_dest(target_dir.join(name));
             // a folder can't be pasted into itself or into its own child
             if src == dest || target_dir.starts_with(&src) {
@@ -13332,7 +14554,11 @@ impl Storm {
         }
         let verb = if moved { "Moved" } else { "Pasted" };
         self.show_flash(
-            &if done == 1 { verb.to_string() } else { format!("{verb} {done} items") },
+            &if done == 1 {
+                verb.to_string()
+            } else {
+                format!("{verb} {done} items")
+            },
             cx,
         );
         cx.notify();
@@ -13355,7 +14581,9 @@ impl Storm {
     /// any open tabs under it without re-saving them (which would resurrect the
     /// file), then rebuild the tree.
     fn do_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.confirm_delete.take() else { return };
+        let Some(path) = self.confirm_delete.take() else {
+            return;
+        };
         let res = if path.is_dir() {
             std::fs::remove_dir_all(&path)
         } else {
@@ -13363,7 +14591,8 @@ impl Storm {
         };
         if res.is_ok() {
             // drop tabs for the deleted file or files under a deleted dir (no save)
-            self.tabs.retain(|t| !(t.path == path || t.path.starts_with(&path)));
+            self.tabs
+                .retain(|t| !(t.path == path || t.path.starts_with(&path)));
             if self.active >= self.tabs.len() {
                 self.active = self.tabs.len().saturating_sub(1);
             }
@@ -13398,7 +14627,9 @@ impl Storm {
     /// Revert the confirmed file to its HEAD version (`git checkout HEAD -- path`),
     /// discarding staged + unstaged changes, then reload any open tab for it.
     fn do_revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.confirm_revert.take() else { return };
+        let Some(path) = self.confirm_revert.take() else {
+            return;
+        };
         let rel = self.rel(&path);
         let ok = Command::new("git")
             .args(["checkout", "HEAD", "--", &rel])
@@ -13424,7 +14655,9 @@ impl Storm {
 
     /// Double click in the tree: expand/collapse a folder or open a file.
     fn on_entry(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.entries.get(ix) else { return };
+        let Some(entry) = self.entries.get(ix) else {
+            return;
+        };
         let path = entry.path.clone();
         self.tree_selected = Some(path.clone());
         if entry.is_dir {
@@ -13469,7 +14702,11 @@ impl Storm {
         // the package build can report structured progress (webiny-js #5629):
         // ask for it, and drive a real bar off the event stream
         let json_build = build::is_build_command(&cmd);
-        let cmd = if json_build { build::with_json(&cmd) } else { cmd };
+        let cmd = if json_build {
+            build::with_json(&cmd)
+        } else {
+            cmd
+        };
         self.run_progress = json_build.then(build::Progress::default);
         self.run_cmd = cmd.clone();
         self.run_running = true;
@@ -13546,7 +14783,10 @@ impl Storm {
                     // long after the build itself had finished.
                     let status = c.wait();
                     pid.store(0, Ordering::Relaxed);
-                    ok.store(status.map(|s| s.success()).unwrap_or(false), Ordering::Relaxed);
+                    ok.store(
+                        status.map(|s| s.success()).unwrap_or(false),
+                        Ordering::Relaxed,
+                    );
                     // they are usually at EOF by now; this is for the last
                     // lines, before the console stops being read
                     let until = std::time::Instant::now() + Duration::from_secs(2);
@@ -13570,7 +14810,9 @@ impl Storm {
 
         // poll the buffer ~10x/s, animate the spinner, and append output
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(100)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(100))
+                .await;
             let keep_going = this
                 .update(cx, |this, cx| {
                     if this.run_gen != gen {
@@ -13621,7 +14863,11 @@ impl Storm {
                         // after a merge/pull/rebase, auto-open the conflicts dialog
                         // if it left unresolved conflicts
                         let cl = this.run_cmd.to_lowercase();
-                        if cl.contains("merge") || cl.contains("pull") || cl.contains("rebase") || cl.contains("cherry-pick") {
+                        if cl.contains("merge")
+                            || cl.contains("pull")
+                            || cl.contains("rebase")
+                            || cl.contains("cherry-pick")
+                        {
                             // whatever it did, the branch now sits somewhere
                             // else against its base
                             this.refresh_base_sync(cx);
@@ -13636,7 +14882,10 @@ impl Storm {
                         }
                         // "Already up to date" → say it in a toast, no console
                         if success
-                            && this.run_lines.iter().any(|l| l.to_lowercase().contains("already up to date"))
+                            && this
+                                .run_lines
+                                .iter()
+                                .any(|l| l.to_lowercase().contains("already up to date"))
                         {
                             this.run_active = false;
                             this.show_flash("Already up to date", cx);
@@ -13729,8 +14978,8 @@ impl Storm {
         let n = self.scratch_count;
         let editor = cx.new(|cx| Editor::new(None, cx));
         editor.update(cx, |e, _| e.set_read_only(false)); // scratch is always editable
-        // synthetic path just for the tab label; the editor itself has no path
-        // (so save() is a no-op — nothing hits disk)
+                                                          // synthetic path just for the tab label; the editor itself has no path
+                                                          // (so save() is a no-op — nothing hits disk)
         let path = PathBuf::from(format!("scratch {n}"));
         self.tabs.push(Tab {
             path,
@@ -13769,22 +15018,30 @@ impl Storm {
                 e.load(path.clone(), cx);
             });
             // go-to-definition: open the target file at the position
-            cx.subscribe_in(&editor, window, |this, _ed, ev: &OpenLocation, window, cx| {
-                this.open_file(ev.path.clone(), window, cx);
-                if let Some(tab) = this.tabs.get(this.active) {
-                    let (line, col) = (ev.line, ev.col);
-                    tab.editor.update(cx, |e, cx| e.goto(line, col, cx));
-                }
-            })
+            cx.subscribe_in(
+                &editor,
+                window,
+                |this, _ed, ev: &OpenLocation, window, cx| {
+                    this.open_file(ev.path.clone(), window, cx);
+                    if let Some(tab) = this.tabs.get(this.active) {
+                        let (line, col) = (ev.line, ev.col);
+                        tab.editor.update(cx, |e, cx| e.goto(line, col, cx));
+                    }
+                },
+            )
             .detach();
             // the gutter "+" (click, or drag over a range) asks for a comment box
-            cx.subscribe_in(&editor, window, |this, _ed, ev: &CommentRequest, window, cx| {
-                let (line, end) = (ev.line, ev.end);
-                if let Some(tab) = this.tabs.get(this.active) {
-                    let path = tab.path.clone();
-                    this.begin_comment(path, line, end, window, cx);
-                }
-            })
+            cx.subscribe_in(
+                &editor,
+                window,
+                |this, _ed, ev: &CommentRequest, window, cx| {
+                    let (line, end) = (ev.line, ev.end);
+                    if let Some(tab) = this.tabs.get(this.active) {
+                        let path = tab.path.clone();
+                        this.begin_comment(path, line, end, window, cx);
+                    }
+                },
+            )
             .detach();
             // clicking the read-only hint's "enable EDIT" link flips edit mode
             cx.subscribe(&editor, |this, _ed, _ev: &ToggleReadOnly, cx| {
@@ -13851,7 +15108,9 @@ impl Storm {
     /// Show the active file in the explorer: switch to the Files view, select +
     /// reveal it, and move focus to the tree. Used by the editor context menu.
     fn reveal_active_in_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.active_path().cloned() else { return };
+        let Some(path) = self.active_path().cloned() else {
+            return;
+        };
         self.left_view = LeftView::Files;
         self.show_left = true;
         self.tree_selected = Some(path.clone());
@@ -13875,7 +15134,9 @@ impl Storm {
     }
 
     fn reveal_active_in_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.active_path().cloned() else { return };
+        let Some(path) = self.active_path().cloned() else {
+            return;
+        };
         if !self.git_status.contains_key(&path) {
             self.show_flash("Not in Changes — file is unmodified", cx);
             return;
@@ -13889,7 +15150,9 @@ impl Storm {
     }
 
     fn reveal_active_in_pr(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.active_path().cloned() else { return };
+        let Some(path) = self.active_path().cloned() else {
+            return;
+        };
         if !self.pr_files.iter().any(|(p, _)| p == &path) {
             self.show_flash("Not in this PR", cx);
             return;
@@ -13897,7 +15160,11 @@ impl Storm {
         self.left_view = LeftView::PullRequest;
         self.show_left = true;
         // a name or viewed-state filter would hide the row we just revealed
-        if !self.rel(&path).to_lowercase().contains(&self.pr_filter.text.to_lowercase()) {
+        if !self
+            .rel(&path)
+            .to_lowercase()
+            .contains(&self.pr_filter.text.to_lowercase())
+        {
             self.pr_filter.set(String::new());
         }
         let viewed = self.pr_viewed.contains(&path);
@@ -14010,7 +15277,7 @@ impl Storm {
         }
         self.show_terminal = !self.show_terminal;
         if self.show_terminal {
-                self.ensure_terminal(cx);
+            self.ensure_terminal(cx);
             if let Some(t) = self.active_terminal() {
                 let fh = t.read(cx).focus_handle.clone();
                 window.focus(&fh, cx);
@@ -14132,10 +15399,14 @@ impl Storm {
             match watching {
                 // checking faster than frames arrive only burns wakeups
                 Ok(Some(true)) => {
-                    cx.background_executor().timer(Duration::from_millis(50)).await
+                    cx.background_executor()
+                        .timer(Duration::from_millis(50))
+                        .await
                 }
                 Ok(Some(false)) => {
-                    cx.background_executor().timer(Duration::from_millis(400)).await
+                    cx.background_executor()
+                        .timer(Duration::from_millis(400))
+                        .await
                 }
                 _ => break,
             }
@@ -14160,12 +15431,17 @@ impl Storm {
             Some(f) if self.mirror_width > 0. && f.page_w > 0. => f.page_w / self.mirror_width,
             _ => 1.,
         };
-        ((f32::from(pos.x) - ox) * scale, (f32::from(pos.y) - oy) * scale)
+        (
+            (f32::from(pos.x) - ox) * scale,
+            (f32::from(pos.y) - oy) * scale,
+        )
     }
 
     /// Keys typed at the page go to the browser, not to TIDE.
     fn mirror_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(m) = self.mirror.as_ref() else { return };
+        let Some(m) = self.mirror.as_ref() else {
+            return;
+        };
         let ks = &ev.keystroke;
         // a shortcut is TIDE's; only plain typing belongs to the page
         if ks.modifiers.platform || ks.modifiers.control || ks.modifiers.function {
@@ -14200,7 +15476,8 @@ impl Storm {
     fn mirror_cmd(&self, args: &[&str]) {
         let mut c = Command::new("agent-browser");
         c.args(args);
-        c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        c.stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
         let _ = c.spawn();
     }
 
@@ -14257,19 +15534,33 @@ impl Storm {
         let (path_q, _, _) = split_finder_query(&raw);
         // a trailing '/' switches the finder to listing folders
         let dirs_mode = path_q.ends_with('/');
-        let query = if dirs_mode { path_q.trim_end_matches('/').to_string() } else { path_q.to_string() };
+        let query = if dirs_mode {
+            path_q.trim_end_matches('/').to_string()
+        } else {
+            path_q.to_string()
+        };
         let root = self.root.clone();
-        let source = if dirs_mode { &self.all_dirs } else { &self.all_files };
+        let source = if dirs_mode {
+            &self.all_dirs
+        } else {
+            &self.all_files
+        };
         let mut scored: Vec<(i32, PathBuf)> = source
             .iter()
             .filter_map(|p| {
-                let rel = p.strip_prefix(&root).unwrap_or(p).to_string_lossy().to_string();
+                let rel = p
+                    .strip_prefix(&root)
+                    .unwrap_or(p)
+                    .to_string_lossy()
+                    .to_string();
                 finder_score(&query, &rel).map(|sc| (sc, p.clone()))
             })
             .collect();
         scored.sort_by(|a, b| {
             b.0.cmp(&a.0).then_with(|| {
-                a.1.to_string_lossy().len().cmp(&b.1.to_string_lossy().len())
+                a.1.to_string_lossy()
+                    .len()
+                    .cmp(&b.1.to_string_lossy().len())
             })
         });
         self.finder_results = scored.into_iter().take(50).map(|(_, p)| p).collect();
@@ -14281,7 +15572,9 @@ impl Storm {
         self.finder_gen += 1;
         let gen = self.finder_gen;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(80)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(80))
+                .await;
             this.update(cx, |this, cx| {
                 if this.finder_gen == gen {
                     this.update_finder();
@@ -14306,9 +15599,10 @@ impl Storm {
         !m.platform
             && !m.control
             && !m.function
-            && ks.key_char.as_deref().is_some_and(|c| {
-                !c.is_empty() && !c.chars().any(|ch| ch.is_control())
-            })
+            && ks
+                .key_char
+                .as_deref()
+                .is_some_and(|c| !c.is_empty() && !c.chars().any(|ch| ch.is_control()))
     }
 
     fn field_input(
@@ -14339,7 +15633,8 @@ impl Storm {
                     self.open_finder_result(p, window, cx);
                     if let Some(line) = line {
                         if let Some(tab) = self.tabs.get(self.active) {
-                            tab.editor.update(cx, |e, cx| e.goto(line, col.unwrap_or(1), cx));
+                            tab.editor
+                                .update(cx, |e, cx| e.goto(line, col.unwrap_or(1), cx));
                         }
                     }
                 }
@@ -14419,8 +15714,14 @@ impl Storm {
             }
             "enter" => {
                 let mut parts = self.goto_query.text.split(':');
-                let line: usize = parts.next().and_then(|s| s.trim().parse().ok()).unwrap_or(1);
-                let col: usize = parts.next().and_then(|s| s.trim().parse().ok()).unwrap_or(1);
+                let line: usize = parts
+                    .next()
+                    .and_then(|s| s.trim().parse().ok())
+                    .unwrap_or(1);
+                let col: usize = parts
+                    .next()
+                    .and_then(|s| s.trim().parse().ok())
+                    .unwrap_or(1);
                 if let Some(tab) = self.tabs.get(self.active) {
                     tab.editor.update(cx, |e, cx| e.goto(line, col, cx));
                 }
@@ -14442,8 +15743,10 @@ impl Storm {
         let (ty, desc) = split_title(self.ws_title.as_deref().unwrap_or(""));
         self.title_type = ty;
         self.title_query.set(desc);
-        self.title_client.set(self.ws_client.clone().unwrap_or_default());
-        self.title_sub.set(self.ws_subtitle.clone().unwrap_or_default());
+        self.title_client
+            .set(self.ws_client.clone().unwrap_or_default());
+        self.title_sub
+            .set(self.ws_subtitle.clone().unwrap_or_default());
         self.title_field = 0;
         window.focus(&self.title_focus, cx);
         cx.notify();
@@ -14546,10 +15849,17 @@ impl Storm {
                     .child(div().text_size(px(11.)).child(*emoji))
                     .child(*key)
                     .tooltip(move |_w, cx| {
-                        cx.new(|_| TooltipView { text: tip_text.clone() }).into()
+                        cx.new(|_| TooltipView {
+                            text: tip_text.clone(),
+                        })
+                        .into()
                     })
                     .on_click(cx.listener(move |this, _e, window, cx| {
-                        this.title_type = if this.title_type == Some(i) { None } else { Some(i) };
+                        this.title_type = if this.title_type == Some(i) {
+                            None
+                        } else {
+                            Some(i)
+                        };
                         window.focus(&this.title_focus, cx); // keep typing in the field
                         cx.notify();
                     })),
@@ -14694,7 +16004,10 @@ impl Storm {
     fn open_new_file_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.nf_dir = match self.tree_ctx_path.clone() {
             Some(p) if p.is_dir() => p,
-            Some(p) => p.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| self.root.clone()),
+            Some(p) => p
+                .parent()
+                .map(|d| d.to_path_buf())
+                .unwrap_or_else(|| self.root.clone()),
             None => self.root.clone(),
         };
         self.nf_open = true;
@@ -14707,7 +16020,10 @@ impl Storm {
     /// stem and the extension selected-off, so typing replaces the part you
     /// almost always mean and `.env` survives a rename of `example copy`.
     fn open_rename_prompt(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
         if name.is_empty() {
             return;
         }
@@ -14730,7 +16046,9 @@ impl Storm {
                 window.focus(&self.tree_focus, cx);
             }
             "enter" if self.rn_paste.is_some() => {
-                let Some((src, dir, cut)) = self.rn_paste.take() else { return };
+                let Some((src, dir, cut)) = self.rn_paste.take() else {
+                    return;
+                };
                 let name = self.rn_query.text.trim().to_string();
                 window.focus(&self.tree_focus, cx);
                 if name.is_empty() || name.contains('/') {
@@ -14765,7 +16083,9 @@ impl Storm {
                 cx.notify();
             }
             "enter" => {
-                let Some(from) = self.rn_path.take() else { return };
+                let Some(from) = self.rn_path.take() else {
+                    return;
+                };
                 let name = self.rn_query.text.trim().to_string();
                 // a name with a slash would move the file somewhere else, which
                 // is not what a rename is
@@ -14819,15 +16139,24 @@ impl Storm {
     fn render_rename_prompt(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let w = 420.0_f32;
         let left = ((self.win_width - w) / 2.0).max(0.);
-        let subject = self.rn_path.clone().or_else(|| self.rn_paste.as_ref().map(|(s, ..)| s.clone()));
-        let what = subject.map(|p| if p.is_dir() { "folder" } else { "file" }).unwrap_or("file");
+        let subject = self
+            .rn_path
+            .clone()
+            .or_else(|| self.rn_paste.as_ref().map(|(s, ..)| s.clone()));
+        let what = subject
+            .map(|p| if p.is_dir() { "folder" } else { "file" })
+            .unwrap_or("file");
         let head = match &self.rn_paste {
             Some((_, dir, cut)) => format!(
                 "{} {what} into {}  ·  ↩ paste · esc cancel",
                 if *cut { "Move" } else { "Paste" },
                 {
                     let r = self.rel(dir);
-                    if r.is_empty() { ".".into() } else { r }
+                    if r.is_empty() {
+                        ".".into()
+                    } else {
+                        r
+                    }
                 }
             ),
             None => format!("Rename {what}  ·  ↩ rename · esc cancel"),
@@ -14988,7 +16317,10 @@ impl Storm {
         window.focus(&self.prc_focus, cx);
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
-            let list = cx.background_executor().spawn(async move { gh_milestones(&root) }).await;
+            let list = cx
+                .background_executor()
+                .spawn(async move { gh_milestones(&root) })
+                .await;
             this.update(cx, |this, cx| {
                 if this.prc_open {
                     this.prc_milestones = list;
@@ -15198,7 +16530,8 @@ impl Storm {
         self.todo_scope.clear();
         // client work in this workspace is probably client work on the list too;
         // it's a starting point, not a rule — clear it and it's gone
-        self.todo_client.set(self.ws_client.clone().unwrap_or_default());
+        self.todo_client
+            .set(self.ws_client.clone().unwrap_or_default());
         self.todo_group.clear();
         self.todo_field = 0;
         self.todo_details_md = false; // writing, not reading
@@ -15209,10 +16542,15 @@ impl Storm {
 
     /// The form, filled in, for a line that already exists.
     fn edit_todo(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(t) = self.todos.iter().find(|t| t.id == id).cloned() else { return };
+        let Some(t) = self.todos.iter().find(|t| t.id == id).cloned() else {
+            return;
+        };
         self.todo_edit = Some(t.id);
         self.todo_cat = TITLE_TYPES.iter().position(|(k, _, _)| *k == t.category);
-        self.todo_status = todo::Status::ALL.iter().position(|s| *s == t.status).unwrap_or(0);
+        self.todo_status = todo::Status::ALL
+            .iter()
+            .position(|s| *s == t.status)
+            .unwrap_or(0);
         self.todo_desc.set(t.text);
         self.todo_details.set(t.details);
         self.todo_link.set(t.link);
@@ -15234,8 +16572,11 @@ impl Storm {
             self.show_flash("A task needs a description", cx);
             return;
         }
-        let category =
-            self.todo_cat.and_then(|i| TITLE_TYPES.get(i)).map(|(k, _, _)| *k).unwrap_or("");
+        let category = self
+            .todo_cat
+            .and_then(|i| TITLE_TYPES.get(i))
+            .map(|(k, _, _)| *k)
+            .unwrap_or("");
         let status = todo::Status::ALL[self.todo_status.min(2)];
         let details = self.todo_details.text.trim().to_string();
         let link = self.todo_link.text.trim().to_string();
@@ -15376,7 +16717,10 @@ impl Storm {
 
     fn hist_filtered(&self) -> Vec<&wshist::Stint> {
         let q = self.hist_query.text.trim();
-        self.hist_rows.iter().filter(|s| wshist::matches(s, q)).collect()
+        self.hist_rows
+            .iter()
+            .filter(|s| wshist::matches(s, q))
+            .collect()
     }
 
     fn hist_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -15394,7 +16738,10 @@ impl Storm {
             // ⌘⌫ drops the highlighted row. The folder and its checkout are
             // untouched: this forgets the note, not the work.
             "backspace" if ks.modifiers.platform => {
-                let Some(gone) = self.hist_filtered().get(self.hist_sel).map(|s| (*s).clone())
+                let Some(gone) = self
+                    .hist_filtered()
+                    .get(self.hist_sel)
+                    .map(|s| (*s).clone())
                 else {
                     return;
                 };
@@ -15405,7 +16752,10 @@ impl Storm {
                 self.show_flash(&format!("Forgot “{}”", gone.title), cx);
             }
             "enter" => {
-                let Some(root) = self.hist_filtered().get(self.hist_sel).map(|s| s.root.clone())
+                let Some(root) = self
+                    .hist_filtered()
+                    .get(self.hist_sel)
+                    .map(|s| s.root.clone())
                 else {
                     return;
                 };
@@ -15491,7 +16841,9 @@ impl Storm {
         }
         // expand a leading ~ to the home directory for convenience
         let expanded = if let Some(rest) = raw.strip_prefix("~/") {
-            std::env::var("HOME").map(|h| format!("{h}/{rest}")).unwrap_or_else(|_| raw.to_string())
+            std::env::var("HOME")
+                .map(|h| format!("{h}/{rest}"))
+                .unwrap_or_else(|_| raw.to_string())
         } else {
             raw.to_string()
         };
@@ -15603,7 +16955,12 @@ impl Storm {
         cx.notify();
     }
 
-    fn commit_filter_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn commit_filter_key(
+        &mut self,
+        ev: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if ev.keystroke.key == "escape" {
             self.commit_filter.clear();
             cx.notify();
@@ -15666,8 +17023,11 @@ impl Storm {
         // "diff what I'm looking at", and on a tour that is the stop — but only
         // while the stop's file is the one actually open, so clicking away into
         // the PR tree gives the PR tree's answer again
-        if let Some(stop) =
-            self.walk.as_ref().filter(|w| !w.intro && !w.done).and_then(|w| w.stops.get(w.at).cloned())
+        if let Some(stop) = self
+            .walk
+            .as_ref()
+            .filter(|w| !w.intro && !w.done)
+            .and_then(|w| w.stops.get(w.at).cloned())
         {
             let abs = self.stop_abs(&stop);
             if self.active_path() == Some(&abs) {
@@ -15706,14 +17066,25 @@ impl Storm {
         if files.is_empty() {
             return;
         }
-        let idx = focus.and_then(|p| files.iter().position(|f| f == &p)).unwrap_or(0);
+        let idx = focus
+            .and_then(|p| files.iter().position(|f| f == &p))
+            .unwrap_or(0);
         // carry the Changes-pane filter text when that's the pane in use
         let filter_text = if self.left_view == LeftView::Changes {
             self.commit_filter.text.clone()
         } else {
             String::new()
         };
-        self.open_diff_window(files, idx, None, None, false, filter_text, PrViewFilter::All, cx);
+        self.open_diff_window(
+            files,
+            idx,
+            None,
+            None,
+            false,
+            filter_text,
+            PrViewFilter::All,
+            cx,
+        );
     }
 
     /// Open a diff in its own window. `old` Some → committed diff of `old` vs
@@ -15735,12 +17106,19 @@ impl Storm {
         // computes + syntax-highlights the whole thing and freezes the UI
         const MAX_DIFF_BYTES: u64 = 2_000_000;
         if let Some(p) = files.get(idx) {
-            if std::fs::metadata(p).map(|m| m.len() > MAX_DIFF_BYTES).unwrap_or(false) {
+            if std::fs::metadata(p)
+                .map(|m| m.len() > MAX_DIFF_BYTES)
+                .unwrap_or(false)
+            {
                 self.show_flash("File too large to diff (>2 MB)", cx);
                 return;
             }
         }
-        let pr_viewed = if pr_mode { self.pr_viewed.clone() } else { HashSet::new() };
+        let pr_viewed = if pr_mode {
+            self.pr_viewed.clone()
+        } else {
+            HashSet::new()
+        };
         // added/modified/deleted colours for the sidebar: the PR's own file states
         // in review mode, the working tree's otherwise
         let states: HashMap<PathBuf, GitState> = if pr_mode {
@@ -15773,8 +17151,19 @@ impl Storm {
             move |_, cx| {
                 cx.new(|cx| {
                     DiffWindow::new(
-                        root, files, idx, old, new_rev, pr_mode, pr_viewed, states, filter_text,
-                        pr_view, storm, main, cx,
+                        root,
+                        files,
+                        idx,
+                        old,
+                        new_rev,
+                        pr_mode,
+                        pr_viewed,
+                        states,
+                        filter_text,
+                        pr_view,
+                        storm,
+                        main,
+                        cx,
                     )
                 })
             },
@@ -15836,7 +17225,10 @@ impl Storm {
         }
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
-            let sync = cx.background_executor().spawn(async move { base_sync(&root, &base) }).await;
+            let sync = cx
+                .background_executor()
+                .spawn(async move { base_sync(&root, &base) })
+                .await;
             this.update(cx, |this, cx| {
                 this.base_sync = sync;
                 cx.notify();
@@ -15856,7 +17248,9 @@ impl Storm {
             self.show_flash("The merge is already with the agent", cx);
             return;
         }
-        let Some(sync) = self.base_sync.clone() else { return };
+        let Some(sync) = self.base_sync.clone() else {
+            return;
+        };
         let (base, n) = (sync.base.clone(), sync.behind);
         // nothing to merge here, and GitHub still complaining, means it is
         // judging a head this checkout has already moved past
@@ -15894,8 +17288,10 @@ impl Storm {
             self.send_agent_prompt_as(p, Some(label), cx);
             return;
         }
-        let mut p =
-            format!("This branch is {n} commit{} behind {base}.", if n == 1 { "" } else { "s" });
+        let mut p = format!(
+            "This branch is {n} commit{} behind {base}.",
+            if n == 1 { "" } else { "s" }
+        );
         if sync.conflicts.is_empty() {
             p.push_str(" Merging it in is clean.\n\n");
         } else {
@@ -15903,7 +17299,11 @@ impl Storm {
             p.push_str(&format!(
                 " Merging it in conflicts in {c} file{}:\n{}\n\n",
                 if c == 1 { "" } else { "s" },
-                sync.conflicts.iter().map(|f| format!("- {f}")).collect::<Vec<_>>().join("\n")
+                sync.conflicts
+                    .iter()
+                    .map(|f| format!("- {f}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
             ));
         }
         p.push_str(&format!(
@@ -15973,7 +17373,10 @@ impl Storm {
             self.show_flash("Reading the pull request…", cx);
         }
         cx.spawn(async move |this, cx| {
-            let doc = cx.background_executor().spawn(async move { pr_body_doc(&root, number) }).await;
+            let doc = cx
+                .background_executor()
+                .spawn(async move { pr_body_doc(&root, number) })
+                .await;
             this.update(cx, |this, cx| {
                 if let Some(n) = number {
                     this.pr_syncing.remove(&n);
@@ -16075,8 +17478,12 @@ impl Storm {
         let keep = |r: &PrRow| q.is_empty() || r.haystack().contains(&q);
         let rel: Vec<PrRow> = self.prs_rel.iter().filter(|r| keep(r)).cloned().collect();
         // a release PR is boxed above, so it doesn't repeat in the list below
-        let mine: Vec<PrRow> =
-            self.prs_mine.iter().filter(|r| !r.is_release() && keep(r)).cloned().collect();
+        let mine: Vec<PrRow> = self
+            .prs_mine
+            .iter()
+            .filter(|r| !r.is_release() && keep(r))
+            .cloned()
+            .collect();
         (rel, mine)
     }
 
@@ -16089,7 +17496,13 @@ impl Storm {
     /// Open a row: the body as a tab, the way the PR chip does it. ⌘ sends it
     /// to GitHub instead, for the things TIDE doesn't show — the file diff
     /// conversation, the reviewers, the merge queue.
-    fn open_pr_row(&mut self, row: &PrRow, on_github: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_pr_row(
+        &mut self,
+        row: &PrRow,
+        on_github: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.prs_open = false;
         self.focus_active(window, cx);
         if on_github {
@@ -16174,8 +17587,11 @@ impl Storm {
         // the tab for *this* PR. `find_map` took the first tab holding any PR
         // and then checked its number, so with two PR tabs open the merge
         // button on the second one did nothing at all.
-        let Some(doc) =
-            self.tabs.iter().filter_map(|t| t.pr.clone()).find(|d| d.number == number)
+        let Some(doc) = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.pr.clone())
+            .find(|d| d.number == number)
         else {
             return;
         };
@@ -16194,20 +17610,21 @@ impl Storm {
         self.show_flash("Reading what it would merge…", cx);
         window.focus(&self.merge_focus, cx);
         cx.spawn(async move |this, cx| {
-            let files =
-                cx.background_executor().spawn(async move { pr_merge_facts(&root, number) }).await;
+            let files = cx
+                .background_executor()
+                .spawn(async move { pr_merge_facts(&root, number) })
+                .await;
             this.update(cx, |this, cx| {
-                this.merge_confirm =
-                    Some(MergeConfirm {
-                        doc,
-                        files,
-                        collapsed: HashSet::new(),
-                        merging: false,
-                        tell: true,
-                        review,
-                        moved,
-                        skip_reviewers: false,
-                    });
+                this.merge_confirm = Some(MergeConfirm {
+                    doc,
+                    files,
+                    collapsed: HashSet::new(),
+                    merging: false,
+                    tell: true,
+                    review,
+                    moved,
+                    skip_reviewers: false,
+                });
                 cx.notify();
             })
             .ok();
@@ -16215,7 +17632,12 @@ impl Storm {
         .detach();
     }
 
-    fn merge_confirm_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn merge_confirm_key(
+        &mut self,
+        ev: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match ev.keystroke.key.as_str() {
             "escape" => {
                 // nothing to cancel once GitHub has been asked
@@ -16241,7 +17663,9 @@ impl Storm {
     }
 
     fn do_confirmed_merge(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(c) = self.merge_confirm.as_mut() else { return };
+        let Some(c) = self.merge_confirm.as_mut() else {
+            return;
+        };
         if c.merging {
             return; // already asked
         }
@@ -16295,7 +17719,10 @@ impl Storm {
                     }
                     Ok(o) => {
                         let why = String::from_utf8_lossy(&o.stderr);
-                        let why = why.lines().find(|l| !l.trim().is_empty()).unwrap_or("gh refused");
+                        let why = why
+                            .lines()
+                            .find(|l| !l.trim().is_empty())
+                            .unwrap_or("gh refused");
                         this.show_flash(&format!("Couldn't comment — {why}"), cx);
                     }
                     Err(e) => this.show_flash(&format!("Couldn't run gh — {e}"), cx),
@@ -16314,7 +17741,12 @@ impl Storm {
     /// Only when a session is already up: starting one here would mean a merge
     /// in a workspace nobody is pairing in launches an agent on its own. A turn
     /// in flight is fine, `send_agent_prompt_as` queues behind it.
-    fn tell_agent_merged(&mut self, number: u64, about: Option<PrDoc>, cx: &mut Context<Self>) -> bool {
+    fn tell_agent_merged(
+        &mut self,
+        number: u64,
+        about: Option<PrDoc>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.acp.is_none() {
             return false;
         }
@@ -16346,7 +17778,12 @@ impl Storm {
             .as_ref()
             .map(|c| c.doc.clone())
             .filter(|d| d.number == number)
-            .or_else(|| self.tabs.iter().filter_map(|t| t.pr.clone()).find(|d| d.number == number));
+            .or_else(|| {
+                self.tabs
+                    .iter()
+                    .filter_map(|t| t.pr.clone())
+                    .find(|d| d.number == number)
+            });
         self.show_flash("Merging…", cx);
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -16387,7 +17824,10 @@ impl Storm {
                     Ok(out) => {
                         // gh's own words, which say what GitHub refused and why
                         let why = String::from_utf8_lossy(&out.stderr);
-                        let why = why.lines().find(|l| !l.trim().is_empty()).unwrap_or("gh refused");
+                        let why = why
+                            .lines()
+                            .find(|l| !l.trim().is_empty())
+                            .unwrap_or("gh refused");
                         this.show_flash(&format!("Merge failed — {why}"), cx);
                     }
                     Err(e) => this.show_flash(&format!("Couldn't run gh — {e}"), cx),
@@ -16406,7 +17846,12 @@ impl Storm {
         // than this branch's — opened by number, or left behind by a branch
         // switch — and fetching "the current PR" for it would quietly replace
         // one PR's body with another's.
-        let numbers: Vec<u64> = self.tabs.iter().filter_map(|t| t.pr.as_ref()).map(|p| p.number).collect();
+        let numbers: Vec<u64> = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.pr.as_ref())
+            .map(|p| p.number)
+            .collect();
         if numbers.is_empty() {
             return;
         }
@@ -16415,7 +17860,10 @@ impl Storm {
             let docs = cx
                 .background_executor()
                 .spawn(async move {
-                    numbers.into_iter().filter_map(|n| pr_body_doc(&root, Some(n))).collect::<Vec<_>>()
+                    numbers
+                        .into_iter()
+                        .filter_map(|n| pr_body_doc(&root, Some(n)))
+                        .collect::<Vec<_>>()
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -16466,7 +17914,10 @@ impl Storm {
                         .ok()
                         .filter(|o| o.status.success())
                         .and_then(|o| String::from_utf8(o.stdout).ok())?;
-                    Some((sha.chars().take(7).collect::<String>(), message.trim().to_string()))
+                    Some((
+                        sha.chars().take(7).collect::<String>(),
+                        message.trim().to_string(),
+                    ))
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -16500,7 +17951,11 @@ impl Storm {
     ) {
         let path = PathBuf::from(&name);
         // the merge line belongs to the PR it came from, not to the next one
-        if self.tabs.iter().any(|t| t.pr.as_ref().is_some_and(|p| p.number != meta.number)) {
+        if self
+            .tabs
+            .iter()
+            .any(|t| t.pr.as_ref().is_some_and(|p| p.number != meta.number))
+        {
             self.pr_merged_as = None;
         }
         if let Some(ix) = self.tabs.iter().position(|t| t.path == path) {
@@ -16585,16 +18040,25 @@ impl Storm {
                 .background_executor()
                 .spawn(async move {
                     let meta = gh_pr_meta(&root);
-                    let base = meta.as_ref().map(|m| m.base.clone()).unwrap_or_else(|| git_pr_base(&root));
+                    let base = meta
+                        .as_ref()
+                        .map(|m| m.base.clone())
+                        .unwrap_or_else(|| git_pr_base(&root));
                     let files = git_pr_files(&root, &base);
                     let stats = git_pr_numstat(&root, &base);
-                    let node_id = match meta.as_ref().map(|m| m.node_id.clone()).filter(|s| !s.is_empty()) {
+                    let node_id = match meta
+                        .as_ref()
+                        .map(|m| m.node_id.clone())
+                        .filter(|s| !s.is_empty())
+                    {
                         Some(id) => Some(id),
                         None => gh_pr_node_id(&root),
                     };
                     // restore the "viewed" state from the actual PR on GitHub
                     let viewed = gh_pr_viewed_files(&root);
-                    let stale = meta.as_ref().and_then(|m| pr_stale_note(&root, m, files.len()));
+                    let stale = meta
+                        .as_ref()
+                        .and_then(|m| pr_stale_note(&root, m, files.len()));
                     // the branch's own commits, for the Commits tab
                     let commits = git_branch_commits(&root, &base);
                     (base, files, node_id, viewed, stale, commits, stats)
@@ -16762,7 +18226,9 @@ impl Storm {
         if paths.is_empty() {
             return;
         }
-        let Some(pr_id) = self.pr_node_id.clone() else { return };
+        let Some(pr_id) = self.pr_node_id.clone() else {
+            return;
+        };
         let root = self.root.clone();
         // (absolute path, repo-relative path, viewed-now) for each file
         let items: Vec<(PathBuf, String, bool)> = paths
@@ -16801,10 +18267,17 @@ impl Storm {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let b = base.clone();
-            let ok = cx.background_executor().spawn(async move { git_fetch_base(&root, &b) }).await;
+            let ok = cx
+                .background_executor()
+                .spawn(async move { git_fetch_base(&root, &b) })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.show_flash(
-                    &if ok { format!("Fetched origin/{base}") } else { format!("Could not fetch origin/{base}") },
+                    &if ok {
+                        format!("Fetched origin/{base}")
+                    } else {
+                        format!("Could not fetch origin/{base}")
+                    },
                     cx,
                 );
                 this.load_pr(cx);
@@ -16815,10 +18288,21 @@ impl Storm {
 
     fn open_pr_diff(&mut self, path: PathBuf, _window: &mut Window, cx: &mut Context<Self>) {
         let files: Vec<PathBuf> = self.pr_files.iter().map(|(p, _)| p.clone()).collect();
-        let Some(idx) = files.iter().position(|p| p == &path) else { return };
+        let Some(idx) = files.iter().position(|p| p == &path) else {
+            return;
+        };
         let old = Some(diff_base_rev(&self.root, &self.pr_base));
         // carry the PR pane's path filter + viewed-state chip into the diff window
-        self.open_diff_window(files, idx, old, None, true, self.pr_filter.text.clone(), self.pr_view_filter, cx);
+        self.open_diff_window(
+            files,
+            idx,
+            old,
+            None,
+            true,
+            self.pr_filter.text.clone(),
+            self.pr_view_filter,
+            cx,
+        );
     }
 
     /// PR pane keys: F4 opens the selected file in a tab, Enter shows its diff,
@@ -16925,9 +18409,19 @@ impl Storm {
             return None;
         }
         let where_ = self.rel(&under);
-        let where_ = if where_.is_empty() { "this branch".to_string() } else { where_ };
+        let where_ = if where_.is_empty() {
+            "this branch".to_string()
+        } else {
+            where_
+        };
         let n = paths.len();
-        Some((paths, format!("{n} changed file{} in {where_}", if n == 1 { "" } else { "s" })))
+        Some((
+            paths,
+            format!(
+                "{n} changed file{} in {where_}",
+                if n == 1 { "" } else { "s" }
+            ),
+        ))
     }
 
     fn open_find_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -16945,11 +18439,17 @@ impl Storm {
             underline: None,
             strikethrough: None,
         };
-        self.find_char_w =
-            f32::from(window.text_system().shape_line("0".into(), px(13.), &[run], None).width);
+        self.find_char_w = f32::from(
+            window
+                .text_system()
+                .shape_line("0".into(), px(13.), &[run], None)
+                .width,
+        );
         // open centered; resizing then anchors this top-left corner
         let w = self.find_w.clamp(420.0, (self.win_width - 80.0).max(420.0));
-        let h = self.find_h.clamp(300.0, (self.win_height - 120.0).max(300.0));
+        let h = self
+            .find_h
+            .clamp(300.0, (self.win_height - 120.0).max(300.0));
         self.find_left = ((self.win_width - w) / 2.0).max(0.);
         self.find_top = ((self.win_height - h) / 2.0).max(40.);
         window.focus(&self.find_focus, cx);
@@ -16964,7 +18464,10 @@ impl Storm {
         let branch = self.branch.clone();
         // diff/range against the upstream when set, else origin/<branch>
         let target = git_upstream(&self.root).unwrap_or_else(|| format!("origin/{branch}"));
-        let base_ref = resolve_base_ref(&self.root, target.strip_prefix("origin/").unwrap_or(&target));
+        let base_ref = resolve_base_ref(
+            &self.root,
+            target.strip_prefix("origin/").unwrap_or(&target),
+        );
         let range = format!("{base_ref}..HEAD");
         self.push_branch = branch;
         self.push_target = target;
@@ -16983,7 +18486,11 @@ impl Storm {
     /// changes (click again, or the branch header, to show the whole range).
     fn push_select_commit(&mut self, sha: Option<String>, cx: &mut Context<Self>) {
         // toggle off if the same commit is clicked again
-        self.push_commit_sel = if self.push_commit_sel == sha { None } else { sha };
+        self.push_commit_sel = if self.push_commit_sel == sha {
+            None
+        } else {
+            sha
+        };
         self.push_files = match &self.push_commit_sel {
             Some(s) => git_commit_files(&self.root, s),
             None => git_range_files(&self.root, &format!("{}..HEAD", self.push_base_ref)),
@@ -17008,7 +18515,16 @@ impl Storm {
             Some(sha) => (Some(format!("{sha}^")), Some(sha.clone())),
             None => (Some(diff_base_rev(&self.root, &self.push_base_ref)), None),
         };
-        self.open_diff_window(files, idx, old, new_rev, false, String::new(), PrViewFilter::All, cx);
+        self.open_diff_window(
+            files,
+            idx,
+            old,
+            new_rev,
+            false,
+            String::new(),
+            PrViewFilter::All,
+            cx,
+        );
     }
 
     fn do_push(&mut self, cx: &mut Context<Self>) {
@@ -17125,7 +18641,9 @@ impl Storm {
                 window.focus(&self.commit_focus, cx);
                 cx.notify();
             }
-            GitItem::Action(GitAction::Push, ..) => self.run_command("git push -u origin HEAD".into(), cx),
+            GitItem::Action(GitAction::Push, ..) => {
+                self.run_command("git push -u origin HEAD".into(), cx)
+            }
             GitItem::Action(GitAction::Pr, ..) => self.run_command("pro".into(), cx),
             GitItem::Action(GitAction::CreatePr, ..) => self.open_pr_create_prompt(window, cx),
             GitItem::Action(GitAction::NewBranch, ..) => self.open_branch_prompt(window, cx),
@@ -17157,7 +18675,9 @@ impl Storm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(branch) = self.gitp_action_branch.take() else { return };
+        let Some(branch) = self.gitp_action_branch.take() else {
+            return;
+        };
         self.gitp_open = false;
         self.focus_active(window, cx);
         match action {
@@ -17173,9 +18693,10 @@ impl Storm {
             }
             BranchAction::Merge => self.run_command(format!("git merge {}", branch), cx),
             // safe delete (-d refuses unmerged branches; git prints why in the console)
-            BranchAction::Delete if branch == self.branch => {
-                self.show_flash("That's the branch you're on — check out another one first", cx)
-            }
+            BranchAction::Delete if branch == self.branch => self.show_flash(
+                "That's the branch you're on — check out another one first",
+                cx,
+            ),
             BranchAction::Delete => self.run_command(format!("git branch -d {}", branch), cx),
         }
     }
@@ -17188,13 +18709,15 @@ impl Storm {
         if self.gitp_action_branch.is_some() {
             match ks.key.as_str() {
                 "enter" => {
-                    if let Some(&(action, ..)) = self.gitp_branch_actions().get(self.gitp_action_sel) {
+                    if let Some(&(action, ..)) =
+                        self.gitp_branch_actions().get(self.gitp_action_sel)
+                    {
                         self.gitp_run_branch_action(action, window, cx);
                     }
                 }
                 "down" => {
-                    self.gitp_action_sel =
-                        (self.gitp_action_sel + 1).min(self.gitp_branch_actions().len().saturating_sub(1));
+                    self.gitp_action_sel = (self.gitp_action_sel + 1)
+                        .min(self.gitp_branch_actions().len().saturating_sub(1));
                 }
                 "up" => self.gitp_action_sel = self.gitp_action_sel.saturating_sub(1),
                 _ => {}
@@ -17231,7 +18754,12 @@ impl Storm {
 
     /// Copy "relative/path.ts:line" of the active file's cursor to the clipboard.
     /// cmd+shift+c: copy the active file's path (no line number).
-    fn act_copy_reference(&mut self, _: &CopyReference, _window: &mut Window, cx: &mut Context<Self>) {
+    fn act_copy_reference(
+        &mut self,
+        _: &CopyReference,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(tab) = self.tabs.get(self.active) {
             let reference = self.rel(&tab.path);
             cx.write_to_clipboard(ClipboardItem::new_string(reference));
@@ -17240,7 +18768,12 @@ impl Storm {
     }
 
     /// cmd+shift+opt+c: copy the active file's path with the cursor line (path:N).
-    fn act_copy_reference_line(&mut self, _: &CopyReferenceLine, _window: &mut Window, cx: &mut Context<Self>) {
+    fn act_copy_reference_line(
+        &mut self,
+        _: &CopyReferenceLine,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(tab) = self.tabs.get(self.active) {
             let line = tab.editor.read(cx).cursor_line();
             let reference = format!("{}:{}", self.rel(&tab.path), line);
@@ -17261,7 +18794,9 @@ impl Storm {
         self.flash_gen += 1;
         let gen = self.flash_gen;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(2000)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(2000))
+                .await;
             this.update(cx, |this, cx| {
                 if this.flash_gen == gen {
                     this.flash = None;
@@ -17280,7 +18815,13 @@ impl Storm {
     /// Open a file from the Changes pane. `close_pane` is for Enter (jump away to
     /// work on it); F4 keeps the pane open so you can keep walking the list, the
     /// same way the PR pane behaves.
-    fn open_commit_file(&mut self, path: PathBuf, close_pane: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_commit_file(
+        &mut self,
+        path: PathBuf,
+        close_pane: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if close_pane {
             self.show_left = false;
         }
@@ -17292,7 +18833,10 @@ impl Storm {
     fn refresh_changes(&mut self, cx: &mut Context<Self>) {
         let root = self.root.clone();
         cx.spawn(async move |this, cx| {
-            let status = cx.background_executor().spawn(async move { compute_git(&root) }).await;
+            let status = cx
+                .background_executor()
+                .spawn(async move { compute_git(&root) })
+                .await;
             this.update(cx, |this, cx| {
                 this.git_status = status;
                 cx.notify();
@@ -17353,9 +18897,20 @@ impl Storm {
 
     /// cmd+shift+h: open the active file (at the cursor line) on GitHub, or the
     /// current branch if no file is open.
-    fn act_open_on_github(&mut self, _: &OpenOnGithub, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(base) = github_base_url(&self.root) else { return };
-        let branch = if self.branch.is_empty() { "main".to_string() } else { self.branch.clone() };
+    fn act_open_on_github(
+        &mut self,
+        _: &OpenOnGithub,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(base) = github_base_url(&self.root) else {
+            return;
+        };
+        let branch = if self.branch.is_empty() {
+            "main".to_string()
+        } else {
+            self.branch.clone()
+        };
         let url = if let Some(tab) = self.tabs.get(self.active) {
             let line = tab.editor.read(cx).cursor_line();
             let rel = self.rel(&tab.path);
@@ -17366,7 +18921,12 @@ impl Storm {
         let _ = Command::new("open").arg(url).spawn();
     }
 
-    fn act_command_palette(&mut self, _: &CommandPalette, window: &mut Window, cx: &mut Context<Self>) {
+    fn act_command_palette(
+        &mut self,
+        _: &CommandPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.save_tab(self.active, cx);
         self.palette_open = true;
         self.palette_query.clear();
@@ -17383,7 +18943,9 @@ impl Storm {
         self.palette_gen += 1;
         let gen = self.palette_gen;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(80)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(80))
+                .await;
             this.update(cx, |this, cx| {
                 if this.palette_gen == gen {
                     this.palette_results = this.palette_items();
@@ -17419,7 +18981,11 @@ impl Storm {
                 label.to_string()
             };
             if let Some(s) = fuzzy_score(&self.palette_query.text, &label) {
-                scored.push((s, palette_rank(&self.palette_recent, c), (c, label, icon, hint)));
+                scored.push((
+                    s,
+                    palette_rank(&self.palette_recent, c),
+                    (c, label, icon, hint),
+                ));
             }
         }
         palette_sort(&mut scored);
@@ -17475,7 +19041,11 @@ impl Storm {
             // copy a ready-to-paste Claude Code slash command that renames the
             // session to "⭐ <branch>" — paste it straight into Claude
             Cmd::CopyRenameSession => {
-                let branch = if self.branch.is_empty() { "session" } else { &self.branch };
+                let branch = if self.branch.is_empty() {
+                    "session"
+                } else {
+                    &self.branch
+                };
                 cx.write_to_clipboard(ClipboardItem::new_string(format!("/rename ⭐ {branch}")));
                 self.show_flash("/rename command copied", cx);
             }
@@ -17497,7 +19067,10 @@ impl Storm {
             Cmd::PhoneLink | Cmd::PhoneLinkIp => {
                 let by_ip = matches!(cmd, Cmd::PhoneLinkIp);
                 let link = match by_ip {
-                    true => self.remote_url_ip.clone().or_else(|| self.remote_url.clone()),
+                    true => self
+                        .remote_url_ip
+                        .clone()
+                        .or_else(|| self.remote_url.clone()),
                     false => self.remote_url.clone(),
                 };
                 match link {
@@ -17579,7 +19152,11 @@ impl Storm {
     fn toggle_pause(&mut self, cx: &mut Context<Self>) {
         self.ws_paused = !self.ws_paused;
         save_ws_paused(&self.root, self.ws_paused);
-        let msg = if self.ws_paused { "Workspace paused — ⌥Tab skips it" } else { "Workspace resumed" };
+        let msg = if self.ws_paused {
+            "Workspace paused — ⌥Tab skips it"
+        } else {
+            "Workspace resumed"
+        };
         self.show_flash(msg, cx);
         cx.notify();
     }
@@ -17625,12 +19202,15 @@ impl Storm {
     /// "every moment the answer to what is this folder for changes". An empty
     /// title is a reset, and closes the folder's stint.
     fn note_history(&self) {
-        wshist::note(&self.root, wshist::Note {
-            title: self.ws_title.as_deref().unwrap_or_default(),
-            subtitle: self.ws_subtitle.as_deref().unwrap_or_default(),
-            client: self.ws_client.as_deref().unwrap_or_default(),
-            branch: &self.branch,
-        });
+        wshist::note(
+            &self.root,
+            wshist::Note {
+                title: self.ws_title.as_deref().unwrap_or_default(),
+                subtitle: self.ws_subtitle.as_deref().unwrap_or_default(),
+                client: self.ws_client.as_deref().unwrap_or_default(),
+                branch: &self.branch,
+            },
+        );
     }
 
     fn reset_workspace(&mut self, cx: &mut Context<Self>) {
@@ -17655,8 +19235,8 @@ impl Storm {
             self.new_agent_session(cx);
         }
         self.agent_resumed = true; // don't auto-resume the old session either
-        // …and don't resume it after a restart, whether or not the adapter was
-        // up when the reset happened
+                                   // …and don't resume it after a restart, whether or not the adapter was
+                                   // up when the reset happened
         self.mark_agent_fresh(true);
         self.review.clear();
         self.save_review();
@@ -17687,7 +19267,6 @@ impl Storm {
         cx.notify();
     }
 
-
     // ── review comments ─────────────────────────────────────────────────────
 
     /// Open the comment prompt for the caret's line (or the selected span) in the
@@ -17716,9 +19295,16 @@ impl Storm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let found = self.review.iter().find(|c| c.path == path && c.line == a && c.end == b);
+        let found = self
+            .review
+            .iter()
+            .find(|c| c.path == path && c.line == a && c.end == b);
         let has_thread = found.is_some_and(ReviewComment::threaded);
-        let text = if has_thread { String::new() } else { found.map(|c| c.text.clone()).unwrap_or_default() };
+        let text = if has_thread {
+            String::new()
+        } else {
+            found.map(|c| c.text.clone()).unwrap_or_default()
+        };
         self.rc_reply_mode = has_thread;
         // an existing comment keeps the snippet it was saved with
         if found.is_some() {
@@ -17729,8 +19315,8 @@ impl Storm {
         self.rc_query.set(text);
         self.rc_open = true;
         self.sync_comment_gutters(cx); // reserve the space the box will sit in
-        // a fresh note wants the caret; an existing thread opens for reading
-        // first (GitHub-style) — click the reply area to start typing
+                                       // a fresh note wants the caret; an existing thread opens for reading
+                                       // first (GitHub-style) — click the reply area to start typing
         if !has_thread {
             window.focus(&self.rc_focus, cx);
         }
@@ -17802,7 +19388,9 @@ impl Storm {
 
     /// Store (or update, or delete when emptied) the comment being written.
     fn save_comment(&mut self, cx: &mut Context<Self>) {
-        let Some((path, a, b)) = self.rc_target.clone() else { return };
+        let Some((path, a, b)) = self.rc_target.clone() else {
+            return;
+        };
         let text = self.rc_query.text.trim().to_string();
         let snippet = if let Some(q) = self.rc_snippet.clone() {
             q // quoted from the agent's answer, not read off a file
@@ -17822,7 +19410,9 @@ impl Storm {
     /// draft instead of dropping it on the floor.
     fn stash_comment_draft(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get(ix) else { return };
-        let Some((path, a, b)) = self.rc_target.clone() else { return };
+        let Some((path, a, b)) = self.rc_target.clone() else {
+            return;
+        };
         if !self.rc_open || path != tab.path {
             return;
         }
@@ -17863,7 +19453,10 @@ impl Storm {
                     .iter_mut()
                     .find(|c| c.path == path && c.line == a && c.end == b)
                 {
-                    c.replies.push(ReviewReply { who: "you".into(), text });
+                    c.replies.push(ReviewReply {
+                        who: "you".into(),
+                        text,
+                    });
                     c.sent = false; // your turn goes out with the next send
                     c.draft = false;
                     c.resolved = false; // replying reopens what you'd filed away
@@ -17897,11 +19490,15 @@ impl Storm {
     /// Done discussing: file the thread away. It leaves the open list and every
     /// count, but stays in the Resolved tab, where it can be reopened.
     fn resolve_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((path, a, b)) = self.rc_target.clone() else { return };
+        let Some((path, a, b)) = self.rc_target.clone() else {
+            return;
+        };
         self.rc_open = false;
         self.rc_reply_mode = false;
-        if let Some(c) =
-            self.review.iter_mut().find(|c| c.path == path && c.line == a && c.end == b)
+        if let Some(c) = self
+            .review
+            .iter_mut()
+            .find(|c| c.path == path && c.line == a && c.end == b)
         {
             c.resolved = true;
         }
@@ -17925,7 +19522,9 @@ impl Storm {
     /// Drop the note the open box is editing (⌫ in the pane does the same thing
     /// from the list side).
     fn delete_open_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((path, a, b)) = self.rc_target.clone() else { return };
+        let Some((path, a, b)) = self.rc_target.clone() else {
+            return;
+        };
         self.rc_open = false;
         self.set_comment(path, a, b, String::new(), String::new(), false, cx);
         self.focus_active(window, cx);
@@ -17949,7 +19548,8 @@ impl Storm {
             .iter()
             .find(|c| c.path == path && c.line == a && c.end == b)
             .map(|c| (c.id.clone(), c.sent, c.replies.clone(), c.text.clone()));
-        self.review.retain(|c| !(c.path == path && c.line == a && c.end == b));
+        self.review
+            .retain(|c| !(c.path == path && c.line == a && c.end == b));
         if text.is_empty() {
             self.sync_comment_gutters(cx);
             self.save_review();
@@ -17977,7 +19577,8 @@ impl Storm {
             replies,
             resolved: false,
         });
-        self.review.sort_by(|x, y| x.path.cmp(&y.path).then(x.line.cmp(&y.line)));
+        self.review
+            .sort_by(|x, y| x.path.cmp(&y.path).then(x.line.cmp(&y.line)));
         self.sync_comment_gutters(cx);
         self.save_review();
         if resend {
@@ -17986,14 +19587,19 @@ impl Storm {
             return;
         }
         let n = self.review.len();
-        self.show_flash(&format!("{n} comment{} pending", if n == 1 { "" } else { "s" }), cx);
+        self.show_flash(
+            &format!("{n} comment{} pending", if n == 1 { "" } else { "s" }),
+            cx,
+        );
         cx.notify();
     }
 
     /// Write the comment list out so an accidental quit doesn't lose it. Called
     /// from every path that mutates `review`.
     fn save_review(&self) {
-        let Some(path) = review_path(&self.root) else { return };
+        let Some(path) = review_path(&self.root) else {
+            return;
+        };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -18007,7 +19613,10 @@ impl Storm {
     /// Review comments pinned to `path` (for the per-file markers in the Changes
     /// and PR panes).
     fn comment_count(&self, path: &Path) -> usize {
-        self.review.iter().filter(|c| c.path == path && !c.resolved).count()
+        self.review
+            .iter()
+            .filter(|c| c.path == path && !c.resolved)
+            .count()
     }
 
     /// Tell each open editor which of its lines carry comments (gutter marker)
@@ -18040,7 +19649,8 @@ impl Storm {
                         .find(|c| &c.path == p && c.line == *a && c.end == *b)
                         .map(|c| c.replies.clone())
                         .unwrap_or_default();
-                    let h = rc_gap_h(&self.rc_query.text, &replies) + self.rc_thread_extra(&replies);
+                    let h =
+                        rc_gap_h(&self.rc_query.text, &replies) + self.rc_thread_extra(&replies);
                     match gaps.iter_mut().find(|(l, _)| l == b) {
                         Some(g) => g.1 += h,
                         None => gaps.push((*b, h)),
@@ -18061,7 +19671,10 @@ impl Storm {
                     .iter()
                     .find(|c| &c.path == p && c.line == *start && c.end == *end)
                     .map(|c| {
-                        let mut v = vec![ReviewReply { who: "you".into(), text: c.text.clone() }];
+                        let mut v = vec![ReviewReply {
+                            who: "you".into(),
+                            text: c.text.clone(),
+                        }];
                         v.extend(c.replies.iter().cloned());
                         v
                     })
@@ -18137,7 +19750,11 @@ impl Storm {
                     reference,
                     snippet: c.snippet.clone(),
                     note: c.text.clone(),
-                    thread: c.replies.iter().map(|r| (r.who.clone(), r.text.clone())).collect(),
+                    thread: c
+                        .replies
+                        .iter()
+                        .map(|r| (r.who.clone(), r.text.clone()))
+                        .collect(),
                 }
             })
             .collect();
@@ -18155,7 +19772,11 @@ impl Storm {
     /// question is about, and the answer is coming back into the box in front
     /// of you.
     fn send_review_to(&mut self, take_focus: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let ready = self.review.iter().filter(|c| !c.draft && !c.sent && !c.resolved).count();
+        let ready = self
+            .review
+            .iter()
+            .filter(|c| !c.draft && !c.sent && !c.resolved)
+            .count();
         let note = self.review_note.text.trim().to_string();
         if ready == 0 && note.is_empty() {
             let msg = if self.review.is_empty() {
@@ -18175,18 +19796,29 @@ impl Storm {
             self.ensure_acp(cx);
         }
         let sent_to_panel = AGENT_PANEL && self.acp.is_some();
-        let pane = if sent_to_panel { None } else { self.agent_pane(cx) };
+        let pane = if sent_to_panel {
+            None
+        } else {
+            self.agent_pane(cx)
+        };
         if sent_to_panel {
             // the transcript gets a receipt; the agent gets the full batch
             let mut label = if ready == 0 {
                 "Posted a review note".to_string()
             } else {
-                format!("Posted {ready} review comment{}", if ready == 1 { "" } else { "s" })
+                format!(
+                    "Posted {ready} review comment{}",
+                    if ready == 1 { "" } else { "s" }
+                )
             };
             if !note.is_empty() && ready > 0 {
                 label.push_str(" + a note");
             }
-            for c in self.review.iter().filter(|c| !c.draft && !c.sent && !c.resolved) {
+            for c in self
+                .review
+                .iter()
+                .filter(|c| !c.draft && !c.sent && !c.resolved)
+            {
                 let where_ = if is_agent_src(&c.path) {
                     "your earlier answer".to_string()
                 } else if c.line == 0 {
@@ -18220,7 +19852,11 @@ impl Storm {
             return;
         }
         let n = ready;
-        let drafts = self.review.iter().filter(|c| c.draft && !c.resolved).count();
+        let drafts = self
+            .review
+            .iter()
+            .filter(|c| c.draft && !c.resolved)
+            .count();
         // the comments stay: each one is a thread now, waiting for its answer
         for c in self.review.iter_mut().filter(|c| !c.draft && !c.resolved) {
             c.sent = true;
@@ -18234,7 +19870,11 @@ impl Storm {
                 None => self.focus_agent(window, cx),
             }
         }
-        let note = if drafts > 0 { format!(" · {drafts} draft(s) kept") } else { String::new() };
+        let note = if drafts > 0 {
+            format!(" · {drafts} draft(s) kept")
+        } else {
+            String::new()
+        };
         let sent = format!("Sent {n} comment{}{note}", if n == 1 { "" } else { "s" });
         // the box is still open and the answer is coming back into it: say so,
         // or it reads as though nothing happened
@@ -18250,7 +19890,9 @@ impl Storm {
 
     /// Flip the active markdown tab between rendered and raw.
     fn toggle_md_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
         if !is_markdown(&tab.path) {
             self.show_flash("Not a markdown file", cx);
             return;
@@ -18305,14 +19947,24 @@ impl Storm {
     fn mc_accept(&mut self, path: PathBuf, theirs: bool, cx: &mut Context<Self>) {
         let root = self.root.clone();
         let side = if theirs { "--theirs" } else { "--ours" };
-        let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().to_string();
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .to_string();
         cx.spawn(async move |this, cx| {
             let (r1, r2) = (root.clone(), root.clone());
             let (rel1, rel2) = (rel.clone(), rel.clone());
             cx.background_executor()
                 .spawn(async move {
-                    let _ = Command::new("git").args(["checkout", side, &rel1]).current_dir(&r1).output();
-                    let _ = Command::new("git").args(["add", "--", &rel2]).current_dir(&r2).output();
+                    let _ = Command::new("git")
+                        .args(["checkout", side, &rel1])
+                        .current_dir(&r1)
+                        .output();
+                    let _ = Command::new("git")
+                        .args(["add", "--", &rel2])
+                        .current_dir(&r2)
+                        .output();
                 })
                 .await;
             this.update(cx, |this, cx| this.mc_reload(cx)).ok();
@@ -18335,11 +19987,16 @@ impl Storm {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(gpui::TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(title.into()),
+                    ..Default::default()
+                }),
                 focus: true,
                 ..Default::default()
             },
-            move |_, cx| cx.new(|cx| MergeWindow::new(root, path, ours, theirs, result, storm, main, cx)),
+            move |_, cx| {
+                cx.new(|cx| MergeWindow::new(root, path, ours, theirs, result, storm, main, cx))
+            },
         )
         .ok();
     }
@@ -18387,7 +20044,11 @@ impl Storm {
     /// Reload the process list + this workspace's terminal shell pids.
     fn reload_processes(&mut self, cx: &mut Context<Self>) {
         self.proc_list = list_processes();
-        self.proc_ws_pids = self.all_terminals().iter().filter_map(|t| t.read(cx).child_pid()).collect();
+        self.proc_ws_pids = self
+            .all_terminals()
+            .iter()
+            .filter_map(|t| t.read(cx).child_pid())
+            .collect();
     }
 
     /// Filtered + sorted process rows. Scope: this workspace's terminals →
@@ -18406,7 +20067,11 @@ impl Storm {
             .iter()
             .filter(|p| p.pid != own) // never list tide itself
             .filter(|p| scope.as_ref().map_or(true, |set| set.contains(&p.pid)))
-            .filter(|p| q.is_empty() || p.comm.to_lowercase().contains(&q) || p.user.to_lowercase().contains(&q))
+            .filter(|p| {
+                q.is_empty()
+                    || p.comm.to_lowercase().contains(&q)
+                    || p.user.to_lowercase().contains(&q)
+            })
             .cloned()
             .collect()
     }
@@ -18620,14 +20285,17 @@ impl Storm {
         if y < top {
             self.find_scroll.set_offset(gpui::point(px(0.), px(-y)));
         } else if y + row_h > top + vh {
-            self.find_scroll.set_offset(gpui::point(px(0.), px(-(y + row_h - vh))));
+            self.find_scroll
+                .set_offset(gpui::point(px(0.), px(-(y + row_h - vh))));
         }
     }
 
     /// File line index of the first row rendered in the preview (matches the
     /// `start` used when rendering: 6 lines of context above the match).
     fn find_preview_start(&self) -> Option<usize> {
-        self.find_results.get(self.find_selected).map(|r| r.line.saturating_sub(6))
+        self.find_results
+            .get(self.find_selected)
+            .map(|r| r.line.saturating_sub(6))
     }
 
     /// Map a mouse position over the preview to a (file-line, char-col) cell.
@@ -18654,11 +20322,20 @@ impl Storm {
     fn find_selected_text(&self) -> Option<String> {
         let (ar, ac, hr, hc) = self.find_psel?;
         let pv = self.find_preview.as_ref()?;
-        let ((sr, sc), (er, ec)) =
-            if (ar, ac) <= (hr, hc) { ((ar, ac), (hr, hc)) } else { ((hr, hc), (ar, ac)) };
+        let ((sr, sc), (er, ec)) = if (ar, ac) <= (hr, hc) {
+            ((ar, ac), (hr, hc))
+        } else {
+            ((hr, hc), (ar, ac))
+        };
         let mut out = Vec::new();
         for r in sr..=er {
-            let ch: Vec<char> = pv.lines.get(r).map(|s| s.as_str()).unwrap_or("").chars().collect();
+            let ch: Vec<char> = pv
+                .lines
+                .get(r)
+                .map(|s| s.as_str())
+                .unwrap_or("")
+                .chars()
+                .collect();
             let n = ch.len();
             let cs = if r == sr { sc } else { 0 }.min(n);
             let ce = if r == er { ec } else { n }.min(n);
@@ -18686,7 +20363,10 @@ impl Storm {
             format!("git add {}", paths.join(" "))
         };
         let cmd = if push {
-            format!("{} && git commit -m \"{}\" && git push -u origin HEAD", add, safe)
+            format!(
+                "{} && git commit -m \"{}\" && git push -u origin HEAD",
+                add, safe
+            )
         } else {
             format!("{} && git commit -m \"{}\"", add, safe)
         };
@@ -18710,11 +20390,13 @@ impl Storm {
         } else if self.resizing_term_h {
             // the terminal sits at the bottom of the centre column: drag up to
             // grow it, and leave room for the editor above
-            self.term_h = (self.win_height - f32::from(ev.position.y)).clamp(80., (self.win_height - 200.).max(120.));
+            self.term_h = (self.win_height - f32::from(ev.position.y))
+                .clamp(80., (self.win_height - 200.).max(120.));
             cx.notify();
         } else if self.resizing_git {
             // bottom dock: divider on its top edge; drag up grows it
-            self.git_height = (self.win_height - f32::from(ev.position.y)).clamp(160., self.win_height - 120.);
+            self.git_height =
+                (self.win_height - f32::from(ev.position.y)).clamp(160., self.win_height - 120.);
             cx.notify();
         } else if let Some(e) = self.find_resize {
             // window-style resize: drag any edge/corner; the opposite edge stays
@@ -18723,10 +20405,12 @@ impl Storm {
             let right = self.find_left + self.find_w;
             let bottom = self.find_top + self.find_h;
             if e.r {
-                self.find_w = (mx - self.find_left).clamp(min_w, (self.win_width - self.find_left).max(min_w));
+                self.find_w = (mx - self.find_left)
+                    .clamp(min_w, (self.win_width - self.find_left).max(min_w));
             }
             if e.b {
-                self.find_h = (my - self.find_top).clamp(min_h, (self.win_height - self.find_top).max(min_h));
+                self.find_h =
+                    (my - self.find_top).clamp(min_h, (self.win_height - self.find_top).max(min_h));
             }
             if e.l {
                 let nl = mx.clamp(0.0, right - min_w);
@@ -18742,13 +20426,17 @@ impl Storm {
         } else if self.find_moving {
             // drag the title bar to reposition (keep the grab offset constant)
             let (mx, my) = (f32::from(ev.position.x), f32::from(ev.position.y));
-            self.find_left = (mx - self.find_move_dx).clamp(0.0, (self.win_width - self.find_w).max(0.0));
-            self.find_top = (my - self.find_move_dy).clamp(40.0, (self.win_height - self.find_h).max(40.0));
+            self.find_left =
+                (mx - self.find_move_dx).clamp(0.0, (self.win_width - self.find_w).max(0.0));
+            self.find_top =
+                (my - self.find_move_dy).clamp(40.0, (self.win_height - self.find_h).max(40.0));
             cx.notify();
         } else if self.find_split_dragging {
             // drag the divider between results (top) and preview (bottom):
             // down → bigger results, up → bigger preview
-            let h = self.find_h.clamp(300.0, (self.win_height - 120.0).max(300.0));
+            let h = self
+                .find_h
+                .clamp(300.0, (self.win_height - 120.0).max(300.0));
             let top = self.find_top.clamp(40.0, (self.win_height - h).max(40.0));
             let content_h = (h - FIND_HEAD_H).max(160.0); // area below header+scope
             let results_h =
@@ -18779,7 +20467,11 @@ impl Storm {
         } else if let Some(d) = self.pane_drag.clone() {
             // move weight between the two panes the divider separates, keeping
             // their combined share (so the rest of the tab doesn't shift)
-            let pos = if d.horizontal { f32::from(ev.position.x) } else { f32::from(ev.position.y) };
+            let pos = if d.horizontal {
+                f32::from(ev.position.x)
+            } else {
+                f32::from(ev.position.y)
+            };
             let frac = (d.start_frac + (pos - d.origin) / d.extent).clamp(0.08, 0.92);
             let tab_ix = self.active_term;
             if let Some(tab) = self.term_tabs.get_mut(tab_ix) {
@@ -18825,12 +20517,18 @@ impl Storm {
                 self.agent_sel = None;
             }
             // a press that never moved is a click, not a selection
-            if self.md_sel_drag && self.md_sel.is_some_and(|(ra, ba, rb, bb)| (ra, ba) == (rb, bb)) {
+            if self.md_sel_drag
+                && self
+                    .md_sel
+                    .is_some_and(|(ra, ba, rb, bb)| (ra, ba) == (rb, bb))
+            {
                 self.md_sel = None;
             }
             self.md_sel_drag = false;
             if self.card_sel_drag
-                && self.card_sel.is_some_and(|(_, ra, ba, rb, bb)| (ra, ba) == (rb, bb))
+                && self
+                    .card_sel
+                    .is_some_and(|(_, ra, ba, rb, bb)| (ra, ba) == (rb, bb))
             {
                 self.card_sel = None;
             }
@@ -18862,11 +20560,21 @@ impl Storm {
 /// the path, which doesn't fit in a 168px box. A tooltip you have to hover for
 /// is no answer to "which file is this one", so the box says it outright.
 fn dia_where(file: &str, line: usize) -> Option<String> {
-    let name = file.trim().trim_end_matches('/').rsplit('/').next().unwrap_or_default().trim();
+    let name = file
+        .trim()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .trim();
     if name.is_empty() {
         return None;
     }
-    Some(if line > 0 { format!("{name}:{line}") } else { name.to_string() })
+    Some(if line > 0 {
+        format!("{name}:{line}")
+    } else {
+        name.to_string()
+    })
 }
 
 fn dia_grid(n: usize, per: usize) -> Vec<std::ops::Range<usize>> {
@@ -18893,7 +20601,12 @@ fn dia_down(label: &str) -> Div {
                 .child(div().text_size(px(9.)).text_color(rgb(MUTED)).child("▼")),
         )
         .when(!label.trim().is_empty(), |d| {
-            d.child(div().text_size(px(9.)).text_color(rgb(MUTED)).child(label.to_string()))
+            d.child(
+                div()
+                    .text_size(px(9.))
+                    .text_color(rgb(MUTED))
+                    .child(label.to_string()),
+            )
         })
 }
 
@@ -18982,8 +20695,7 @@ fn mirror_probe(storm: Entity<Storm>) -> impl IntoElement {
         |_, _, _| (),
         move |bounds, _, _window, cx| {
             storm.update(cx, |s, _| {
-                s.mirror_origin =
-                    (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                s.mirror_origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
                 s.mirror_width = f32::from(bounds.size.width);
             });
         },
@@ -19053,7 +20765,10 @@ impl EntityInputHandler for Storm {
         _cx: &mut Context<Self>,
     ) -> Option<gpui::UTF16Selection> {
         // an empty selection is enough to mark this a live text destination
-        Some(gpui::UTF16Selection { range: 0..0, reversed: false })
+        Some(gpui::UTF16Selection {
+            range: 0..0,
+            reversed: false,
+        })
     }
 
     fn marked_text_range(
@@ -19075,8 +20790,10 @@ impl EntityInputHandler for Storm {
     ) {
         // control characters (⌃C sends U+0003) aren't text; inserting one would
         // also delete the current selection on the way in
-        let new_text: String =
-            new_text.chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').collect();
+        let new_text: String = new_text
+            .chars()
+            .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+            .collect();
         if new_text.is_empty() {
             return;
         }
@@ -19191,8 +20908,10 @@ impl Render for Storm {
         // carrying a grey chip for it.
         let project = self.project_name();
         let mut title = format!("{project}  —  {}", tilde_path(&self.root));
-        if let Some(name) =
-            self.active_path().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string())
+        if let Some(name) = self
+            .active_path()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
         {
             title.push_str(&format!("  -  {name}"));
         }
@@ -19201,7 +20920,11 @@ impl Render for Storm {
         // Build pieces as locals first (each borrows self/cx sequentially).
         let topbar = self.render_topbar(project.clone(), cx);
         let act_left = self.render_activity_left(cx);
-        let run_dock = if self.run_open { Some(self.render_run(cx).into_any_element()) } else { None };
+        let run_dock = if self.run_open {
+            Some(self.render_run(cx).into_any_element())
+        } else {
+            None
+        };
         let git_dock = if self.git_open {
             let panel = self.render_git_log(window, cx);
             let divider = div()
@@ -19217,7 +20940,15 @@ impl Render for Storm {
                         cx.notify();
                     }),
                 );
-            Some(div().flex().flex_col().flex_shrink_0().child(divider).child(panel).into_any_element())
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .child(divider)
+                    .child(panel)
+                    .into_any_element(),
+            )
         } else {
             None
         };
@@ -19233,12 +20964,21 @@ impl Render for Storm {
         } else {
             None
         };
-        let left_divider = if self.show_left { Some(self.render_divider(cx)) } else { None };
+        let left_divider = if self.show_left {
+            Some(self.render_divider(cx))
+        } else {
+            None
+        };
         // center: editor pane (which now also hosts the diff as a tab)
         let center = self.render_editor(cx).into_any_element();
 
         // middle row: [activity-left] [panel] [divider] [center] [term] [activity-right]
-        let mut middle = div().flex().flex_row().flex_grow(1.0).min_h(px(0.)).child(act_left);
+        let mut middle = div()
+            .flex()
+            .flex_row()
+            .flex_grow(1.0)
+            .min_h(px(0.))
+            .child(act_left);
         if let Some(panel) = left_panel {
             // flex_shrink_0 wrapper → the tree keeps its dragged width regardless
             // of how wide the editor tab bar gets
@@ -19252,8 +20992,12 @@ impl Render for Storm {
         // which meant the pane you work in shrank every time you opened a
         // shell; here it takes width it already has and leaves the agent alone.
         let show_panes = show_term && !self.term_folded;
-        let term_parts =
-            show_panes.then(|| (self.render_term_panes(window, cx), self.render_term_tabs(cx)));
+        let term_parts = show_panes.then(|| {
+            (
+                self.render_term_panes(window, cx),
+                self.render_term_tabs(cx),
+            )
+        });
         let zoomed = show_panes && self.term_zoomed; // ⌘⇧↩: the terminal takes the column
         let mut centre = div().flex().flex_col().flex_grow(1.0).min_w(px(0.));
         if !zoomed {
@@ -19279,28 +21023,30 @@ impl Render for Storm {
             centre = centre
                 .when(!zoomed, |d| {
                     d.child(
-                    div()
-                        .h(px(4.))
-                        .w_full()
-                        .flex_shrink_0()
-                        .bg(rgb(if self.resizing_term_h { ACCENT } else { BORDER }))
-                        .cursor(CursorStyle::ResizeUpDown)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _ev, _window, cx| {
-                                this.resizing_term_h = true;
-                                for t in this.all_terminals() {
-                                    t.update(cx, |t, _| t.defer_resize = true);
-                                }
-                                cx.notify();
-                            }),
-                        ),
+                        div()
+                            .h(px(4.))
+                            .w_full()
+                            .flex_shrink_0()
+                            .bg(rgb(if self.resizing_term_h { ACCENT } else { BORDER }))
+                            .cursor(CursorStyle::ResizeUpDown)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.resizing_term_h = true;
+                                    for t in this.all_terminals() {
+                                        t.update(cx, |t, _| t.defer_resize = true);
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
                     )
                 })
                 .child(
                     div()
                         .when(!zoomed, |d| {
-                            d.h(px(self.term_h.clamp(80., (self.win_height - 200.).max(120.))))
+                            d.h(px(self
+                                .term_h
+                                .clamp(80., (self.win_height - 200.).max(120.))))
                                 .flex_shrink_0()
                         })
                         .when(zoomed, |d| d.flex_grow(1.0).min_h(px(0.)))
@@ -19589,7 +21335,11 @@ impl Render for Storm {
 }
 
 impl Storm {
-    fn render_editor_wrap(&self, editor: impl IntoElement, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_editor_wrap(
+        &self,
+        editor: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
             .id("editor-surface")
             .flex_grow(1.0)
@@ -19631,7 +21381,11 @@ impl Storm {
     }
 
     /// A branch tag pill that copies the branch name to the clipboard on click.
-    fn branch_tag(name: &str, id: &'static str, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn branch_tag(
+        name: &str,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let copied = name.to_string();
         branch_name_el(name)
             .id(id)
@@ -19651,8 +21405,14 @@ impl Storm {
         // type's emoji comes off the front of the title so it can be drawn as
         // its own element
         let (ty, rest) = split_title(&project);
-        let icon = ty.and_then(|i| TITLE_TYPES.get(i)).map(|(_, emoji, _)| *emoji);
-        let name = if icon.is_some() { rest } else { project.clone() };
+        let icon = ty
+            .and_then(|i| TITLE_TYPES.get(i))
+            .map(|(_, emoji, _)| *emoji);
+        let name = if icon.is_some() {
+            rest
+        } else {
+            project.clone()
+        };
         // a merge handed to the agent takes the chips that start one out of
         // service until the turn ends: the first click is the whole order, and
         // the six after it were only ever going to queue six more merges
@@ -20178,9 +21938,10 @@ impl Storm {
                 .children(self.render_build_chip(cx))
                 // build state and workspace states are different things: keep a
                 // rule between them
-                .when(self.render_build_chip(cx).is_some() && self.ws_states.len() > 1, |d| {
-                    d.child(div().w(px(1.)).h(px(14.)).bg(rgb(SEPARATOR)))
-                })
+                .when(
+                    self.render_build_chip(cx).is_some() && self.ws_states.len() > 1,
+                    |d| d.child(div().w(px(1.)).h(px(14.)).bg(rgb(SEPARATOR))),
+                )
                 .children(self.render_ws_tally(cx))
                 // last item in the bar, hard against the right edge
                 .child({
@@ -20197,7 +21958,10 @@ impl Storm {
                         .text_color(rgb(if ro { SEL_TEXT } else { BG }))
                         .child(if ro { "🔒 READ-ONLY" } else { "✎ EDIT" })
                         .tooltip(|_w, cx| {
-                            cx.new(|_| TooltipView { text: "Toggle read-only / edit mode".into() }).into()
+                            cx.new(|_| TooltipView {
+                                text: "Toggle read-only / edit mode".into(),
+                            })
+                            .into()
                         })
                         .on_click(cx.listener(|this, _e, _w, cx| this.toggle_read_only(cx)))
                 }),
@@ -20258,7 +22022,12 @@ impl Storm {
                         // green once it's actually serving
                         .text_color(rgb(if up { GIT_NEW } else { MUTED }))
                         .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
-                        .child(div().font_family(ICON_FONT).text_size(px(12.)).child(IC_BROWSER))
+                        .child(
+                            div()
+                                .font_family(ICON_FONT)
+                                .text_size(px(12.))
+                                .child(IC_BROWSER),
+                        )
                         .child(
                             url.trim_start_matches("https://")
                                 .trim_start_matches("http://")
@@ -20326,15 +22095,22 @@ impl Storm {
                             .text_color(rgb(if sel { SEL_TEXT } else { TEXT }))
                             .child(name.clone()),
                     )
-                    .when(!self.ws_branches.get(i).map(|b| b.is_empty()).unwrap_or(true), |d| {
-                        let branch = self.ws_branches[i].clone();
-                        d.child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(rgb(if sel { SEL_TEXT } else { MUTED }))
-                                .child(format!("⎇ {}", branch)),
-                        )
-                    })
+                    .when(
+                        !self
+                            .ws_branches
+                            .get(i)
+                            .map(|b| b.is_empty())
+                            .unwrap_or(true),
+                        |d| {
+                            let branch = self.ws_branches[i].clone();
+                            d.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(rgb(if sel { SEL_TEXT } else { MUTED }))
+                                    .child(format!("⎇ {}", branch)),
+                            )
+                        },
+                    )
                     // close button (hidden when only one project is left)
                     .when(self.ws_names.len() > 1, |d| {
                         d.child(
@@ -20346,7 +22122,9 @@ impl Storm {
                                 .hover(|s| s.text_color(rgb(0xf7768e)))
                                 .cursor_pointer()
                                 .child("✕")
-                                .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                                .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                    cx.stop_propagation()
+                                })
                                 .on_click(cx.listener(move |_this, _e, _w, cx| {
                                     cx.emit(ProjectNav::Remove(idx));
                                     cx.notify();
@@ -20403,79 +22181,151 @@ impl Storm {
             .bg(rgb(PANEL_BG))
             .border_r_1()
             .border_color(rgb(BORDER))
-            .child(activity_icon("act-files", IC_FILES, "Files", files_active, 0, cx.listener(|this, _ev, _w, cx| {
-                if this.show_left && this.left_view == LeftView::Files {
-                    this.show_left = false;
-                } else {
-                    this.left_view = LeftView::Files;
-                    this.show_left = true;
-                }
-                cx.notify();
-            })))
-            .child(activity_icon("act-changes", IC_SCM, "Commit", changes_active, self.git_status.len(), cx.listener(|this, _ev, _w, cx| {
-                if this.show_left && this.left_view == LeftView::Changes {
-                    this.show_left = false;
-                } else {
-                    this.left_view = LeftView::Changes;
-                    this.show_left = true;
-                }
-                cx.notify();
-            })))
-            .child(activity_icon("act-pr", IC_PR, "Pull Request Review", pr_active, 0, cx.listener(|this, _ev, _w, cx| {
-                if this.show_left && this.left_view == LeftView::PullRequest {
-                    this.show_left = false;
-                } else {
-                    this.left_view = LeftView::PullRequest;
-                    this.show_left = true;
-                    this.load_pr(cx);
-                }
-                cx.notify();
-            })))
-            .child(activity_icon("act-review", IC_COMMENT, "Review Comments  (⌥⇧C)", review_active, self.review.iter().filter(|c| !c.resolved).count(), cx.listener(|this, _ev, _w, cx| {
-                if this.show_left && this.left_view == LeftView::Review {
-                    this.show_left = false;
-                } else {
-                    this.left_view = LeftView::Review;
-                    this.show_left = true;
-                }
-                cx.notify();
-            })))
+            .child(activity_icon(
+                "act-files",
+                IC_FILES,
+                "Files",
+                files_active,
+                0,
+                cx.listener(|this, _ev, _w, cx| {
+                    if this.show_left && this.left_view == LeftView::Files {
+                        this.show_left = false;
+                    } else {
+                        this.left_view = LeftView::Files;
+                        this.show_left = true;
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(activity_icon(
+                "act-changes",
+                IC_SCM,
+                "Commit",
+                changes_active,
+                self.git_status.len(),
+                cx.listener(|this, _ev, _w, cx| {
+                    if this.show_left && this.left_view == LeftView::Changes {
+                        this.show_left = false;
+                    } else {
+                        this.left_view = LeftView::Changes;
+                        this.show_left = true;
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(activity_icon(
+                "act-pr",
+                IC_PR,
+                "Pull Request Review",
+                pr_active,
+                0,
+                cx.listener(|this, _ev, _w, cx| {
+                    if this.show_left && this.left_view == LeftView::PullRequest {
+                        this.show_left = false;
+                    } else {
+                        this.left_view = LeftView::PullRequest;
+                        this.show_left = true;
+                        this.load_pr(cx);
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(activity_icon(
+                "act-review",
+                IC_COMMENT,
+                "Review Comments  (⌥⇧C)",
+                review_active,
+                self.review.iter().filter(|c| !c.resolved).count(),
+                cx.listener(|this, _ev, _w, cx| {
+                    if this.show_left && this.left_view == LeftView::Review {
+                        this.show_left = false;
+                    } else {
+                        this.left_view = LeftView::Review;
+                        this.show_left = true;
+                    }
+                    cx.notify();
+                }),
+            ))
             // no badge: the list is a list, not an inbox — a number that only
             // ever grows is noise, not a nudge
-            .child(activity_icon("act-todo", IC_CHECK, "Todo  (⌘⇧L writes one)", todos_active, 0, cx.listener(|this, _ev, _w, cx| {
-                if this.show_left && this.left_view == LeftView::Todos {
-                    this.show_left = false;
-                } else {
-                    this.left_view = LeftView::Todos;
-                    this.show_left = true;
-                }
-                cx.notify();
-            })))
+            .child(activity_icon(
+                "act-todo",
+                IC_CHECK,
+                "Todo  (⌘⇧L writes one)",
+                todos_active,
+                0,
+                cx.listener(|this, _ev, _w, cx| {
+                    if this.show_left && this.left_view == LeftView::Todos {
+                        this.show_left = false;
+                    } else {
+                        this.left_view = LeftView::Todos;
+                        this.show_left = true;
+                    }
+                    cx.notify();
+                }),
+            ))
             // no badge either: a count of everything that has happened today
             // is a number nobody acts on
-            .child(activity_icon("act-steps", IC_HISTORY, "Timeline  (what has happened here)", timeline_active, 0, cx.listener(|this, _ev, window, cx| {
-                if this.show_left && this.left_view == LeftView::Timeline {
-                    this.show_left = false;
-                    cx.notify();
-                } else {
-                    this.open_steps(window, cx);
-                }
-            })))
+            .child(activity_icon(
+                "act-steps",
+                IC_HISTORY,
+                "Timeline  (what has happened here)",
+                timeline_active,
+                0,
+                cx.listener(|this, _ev, window, cx| {
+                    if this.show_left && this.left_view == LeftView::Timeline {
+                        this.show_left = false;
+                        cx.notify();
+                    } else {
+                        this.open_steps(window, cx);
+                    }
+                }),
+            ))
             // push the docks to the bottom-left corner: the terminal used to
             // have a bar of its own on the right, 44px of chrome for one icon
             .child(div().flex_grow(1.0))
-            .child(activity_icon("act-term", IC_TERMINAL, "Terminal  (⌥F12)", self.show_terminal && !(AGENT_PANEL && self.agent_open && self.term_folded), 0, cx.listener(|this, _ev, window, cx| {
-                this.toggle_terminal(window, cx);
-            })))
-            .when(BROWSER_PANEL, |d| d.child(activity_icon("act-browser", IC_BROWSER, "Browser", self.browser_tab().is_some(), 0, cx.listener(|this, _ev, window, cx| {
-                this.toggle_browser(window, cx);
-            }))))
-            .child(activity_icon("act-run", IC_RUN, "Run console", self.run_open, 0, cx.listener(|this, _ev, _w, cx| {
-                this.toggle_run(cx);
-            })))
-            .child(activity_icon("act-git", IC_BRANCH, "Git  (⌘9)", self.git_open, 0, cx.listener(|this, _ev, window, cx| {
-                this.toggle_git_log(window, cx);
-            })))
+            .child(activity_icon(
+                "act-term",
+                IC_TERMINAL,
+                "Terminal  (⌥F12)",
+                self.show_terminal && !(AGENT_PANEL && self.agent_open && self.term_folded),
+                0,
+                cx.listener(|this, _ev, window, cx| {
+                    this.toggle_terminal(window, cx);
+                }),
+            ))
+            .when(BROWSER_PANEL, |d| {
+                d.child(activity_icon(
+                    "act-browser",
+                    IC_BROWSER,
+                    "Browser",
+                    self.browser_tab().is_some(),
+                    0,
+                    cx.listener(|this, _ev, window, cx| {
+                        this.toggle_browser(window, cx);
+                    }),
+                ))
+            })
+            .child(activity_icon(
+                "act-run",
+                IC_RUN,
+                "Run console",
+                self.run_open,
+                0,
+                cx.listener(|this, _ev, _w, cx| {
+                    this.toggle_run(cx);
+                }),
+            ))
+            .child(activity_icon(
+                "act-git",
+                IC_BRANCH,
+                "Git  (⌘9)",
+                self.git_open,
+                0,
+                cx.listener(|this, _ev, window, cx| {
+                    this.toggle_git_log(window, cx);
+                }),
+            ))
     }
 
     /// The active tab's pane tree.
@@ -20505,7 +22355,12 @@ impl Storm {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // this node's share of the parent axis, allowed to shrink below content
-        let share = move |d: Div| d.flex_grow(weight).flex_basis(relative(0.)).min_w(px(0.)).min_h(px(0.));
+        let share = move |d: Div| {
+            d.flex_grow(weight)
+                .flex_basis(relative(0.))
+                .min_w(px(0.))
+                .min_h(px(0.))
+        };
         match pane {
             TermPane::Leaf(t) => {
                 let id = t.entity_id();
@@ -20525,7 +22380,9 @@ impl Storm {
                 share(div())
                     .relative()
                     .overflow_hidden()
-                    .when(split || state.is_some(), |d| d.border_1().border_color(rgb(border)))
+                    .when(split || state.is_some(), |d| {
+                        d.border_1().border_color(rgb(border))
+                    })
                     .child(t.clone())
                     // after the terminal: children paint in order, so the chip has
                     // to come last to sit on top of the grid instead of under it
@@ -20562,15 +22419,23 @@ impl Storm {
                     )
                     .into_any_element()
             }
-            TermPane::Split { horizontal, kids, shares } => {
+            TermPane::Split {
+                horizontal,
+                kids,
+                shares,
+            } => {
                 let horizontal = *horizontal;
                 let mut group = share(div()).flex();
-                group = if horizontal { group.flex_row() } else { group.flex_col() };
+                group = if horizontal {
+                    group.flex_row()
+                } else {
+                    group.flex_col()
+                };
                 for (i, kid) in kids.iter().enumerate() {
                     if i > 0 {
-                        group = group.child(self.render_pane_divider(
-                            kids, shares, &path, i, horizontal, cx,
-                        ));
+                        group = group.child(
+                            self.render_pane_divider(kids, shares, &path, i, horizontal, cx),
+                        );
                     }
                     let mut kid_path = path.clone();
                     kid_path.push(i);
@@ -20584,7 +22449,13 @@ impl Storm {
 
     /// Status chip floating in a pane's top-right corner: what the agent running
     /// there last reported. Click it to acknowledge (clears the state).
-    fn render_agent_chip(&self, pane: u64, state: AgentState, msg: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn render_agent_chip(
+        &self,
+        pane: u64,
+        state: AgentState,
+        msg: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let color = agent_color(state);
         div()
             .id(SharedString::from(format!("agent-chip-{pane}")))
@@ -20603,8 +22474,20 @@ impl Storm {
             .border_1()
             .border_color(rgb(color))
             .cursor_pointer()
-            .tooltip(|_w, cx| cx.new(|_| TooltipView { text: "Click to clear".into() }).into())
-            .child(div().w(px(6.)).h(px(6.)).rounded_full().flex_shrink_0().bg(rgb(color)))
+            .tooltip(|_w, cx| {
+                cx.new(|_| TooltipView {
+                    text: "Click to clear".into(),
+                })
+                .into()
+            })
+            .child(
+                div()
+                    .w(px(6.))
+                    .h(px(6.))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .bg(rgb(color)),
+            )
             .child(
                 div()
                     .text_size(px(9.))
@@ -20613,7 +22496,13 @@ impl Storm {
                     .child(agent_label(state)),
             )
             .when(!msg.is_empty(), |d| {
-                d.child(div().text_size(px(9.)).text_color(rgb(MUTED)).truncate().child(msg.to_string()))
+                d.child(
+                    div()
+                        .text_size(px(9.))
+                        .text_color(rgb(MUTED))
+                        .truncate()
+                        .child(msg.to_string()),
+                )
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -20646,7 +22535,11 @@ impl Storm {
             _ => 0.,
         };
         let total = shares[i - 1] + shares[i];
-        let start_frac = if total > 0. { shares[i - 1] / total } else { 0.5 };
+        let start_frac = if total > 0. {
+            shares[i - 1] / total
+        } else {
+            0.5
+        };
         let drag = PaneDrag {
             path: path.to_vec(),
             ix: i - 1,
@@ -20656,22 +22549,36 @@ impl Storm {
             total,
             start_frac,
         };
-        let active = self.pane_drag.as_ref().is_some_and(|d| d.path == drag.path && d.ix == drag.ix);
+        let active = self
+            .pane_drag
+            .as_ref()
+            .is_some_and(|d| d.path == drag.path && d.ix == drag.ix);
         let id = SharedString::from(format!("term-div-{path:?}-{i}"));
         let d = div()
             .id(id)
             .flex_shrink_0()
             .bg(rgb(if active { ACCENT } else { BORDER }))
             .hover(|s| s.bg(rgb(ACCENT)))
-            .cursor(if horizontal { CursorStyle::ResizeLeftRight } else { CursorStyle::ResizeUpDown })
+            .cursor(if horizontal {
+                CursorStyle::ResizeLeftRight
+            } else {
+                CursorStyle::ResizeUpDown
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
                     if drag.extent <= 0. {
                         return;
                     }
-                    let origin = if drag.horizontal { ev.position.x } else { ev.position.y };
-                    this.pane_drag = Some(PaneDrag { origin: f32::from(origin), ..drag.clone() });
+                    let origin = if drag.horizontal {
+                        ev.position.x
+                    } else {
+                        ev.position.y
+                    };
+                    this.pane_drag = Some(PaneDrag {
+                        origin: f32::from(origin),
+                        ..drag.clone()
+                    });
                     // live PTY resizes while dragging make full-screen apps flood
                     // output — resize once on release instead
                     for t in this.all_terminals() {
@@ -20680,7 +22587,11 @@ impl Storm {
                     cx.notify();
                 }),
             );
-        if horizontal { d.w(px(4.)).h_full().into_any_element() } else { d.h(px(4.)).w_full().into_any_element() }
+        if horizontal {
+            d.w(px(4.)).h_full().into_any_element()
+        } else {
+            d.h(px(4.)).w_full().into_any_element()
+        }
     }
 
     fn render_term_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -20791,7 +22702,11 @@ impl Storm {
         if p.total == 0 && !p.done {
             return None;
         }
-        let color = if p.failed.is_empty() { color } else { GIT_DELETED };
+        let color = if p.failed.is_empty() {
+            color
+        } else {
+            GIT_DELETED
+        };
         Some(
             div()
                 .flex()
@@ -20799,7 +22714,11 @@ impl Storm {
                 .gap_1()
                 .child(
                     div().h(px(4.)).w_full().rounded_md().bg(rgb(BORDER)).child(
-                        div().h_full().w(relative(p.fraction())).rounded_md().bg(rgb(color)),
+                        div()
+                            .h_full()
+                            .w(relative(p.fraction()))
+                            .rounded_md()
+                            .bg(rgb(color)),
                     ),
                 )
                 .child(
@@ -20809,7 +22728,13 @@ impl Storm {
                         .gap_2()
                         .text_size(px(10.))
                         .text_color(rgb(MUTED))
-                        .child(div().flex_grow(1.0).min_w(px(0.)).truncate().child(p.summary()))
+                        .child(
+                            div()
+                                .flex_grow(1.0)
+                                .min_w(px(0.))
+                                .truncate()
+                                .child(p.summary()),
+                        )
                         .when(p.from_cache > 0, |d| {
                             d.child(
                                 div()
@@ -20825,13 +22750,27 @@ impl Storm {
     fn render_run_toast(&self, cx: &mut Context<Self>) -> impl IntoElement {
         const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
         let (glyph, color, msg) = if self.run_running {
-            (SPIN[self.run_spin % SPIN.len()].to_string(), ACCENT, format!("Running  {}", self.run_cmd))
+            (
+                SPIN[self.run_spin % SPIN.len()].to_string(),
+                ACCENT,
+                format!("Running  {}", self.run_cmd),
+            )
         } else if self.run_failed {
-            ("✕".to_string(), GIT_DELETED, format!("{} failed", self.run_cmd))
+            (
+                "✕".to_string(),
+                GIT_DELETED,
+                format!("{} failed", self.run_cmd),
+            )
         } else {
             ("✓".to_string(), GIT_NEW, format!("{} done", self.run_cmd))
         };
-        let label = if self.run_running { "RUNNING" } else if self.run_failed { "FAILED" } else { "DONE" };
+        let label = if self.run_running {
+            "RUNNING"
+        } else if self.run_failed {
+            "FAILED"
+        } else {
+            "DONE"
+        };
         div()
             .id("run-toast")
             .min_w(px(340.))
@@ -20852,7 +22791,13 @@ impl Storm {
             .overflow_hidden()
             .cursor_pointer()
             // big state glyph
-            .child(div().flex_shrink_0().text_size(px(20.)).text_color(rgb(color)).child(glyph))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(20.))
+                    .text_color(rgb(color))
+                    .child(glyph),
+            )
             .child(
                 div()
                     .flex()
@@ -20861,7 +22806,13 @@ impl Storm {
                     .min_w(px(0.))
                     .gap_1()
                     .child(div().text_size(px(11.)).text_color(rgb(color)).child(label))
-                    .child(div().text_size(px(14.)).text_color(rgb(TEXT)).truncate().child(msg))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(rgb(TEXT))
+                            .truncate()
+                            .child(msg),
+                    )
                     .children(self.render_build_bar(color)),
             )
             // the console is the other place to stop a run; while the toast is
@@ -20907,7 +22858,10 @@ impl Storm {
         // webiny's own checkouts are the ones this is expected on; anywhere
         // else, an index is a thing you chose to make and its absence is not
         // news
-        let expected = self.repo_web.as_deref().is_some_and(|u| u.contains("/webiny/"));
+        let expected = self
+            .repo_web
+            .as_deref()
+            .is_some_and(|u| u.contains("/webiny/"));
         if !self.codegraph && !expected {
             return None;
         }
@@ -20916,10 +22870,14 @@ impl Storm {
             false => ("no codegraph", GIT_DELETED),
         };
         let hint = match self.codegraph {
-            true => "This checkout is indexed, so the agent answers code questions from the \
-                     graph instead of grepping for them",
-            false => "This checkout has no .codegraph index, so every code question here is \
-                     read out of the files one at a time. Run `codegraph index` in it",
+            true => {
+                "This checkout is indexed, so the agent answers code questions from the \
+                     graph instead of grepping for them"
+            }
+            false => {
+                "This checkout has no .codegraph index, so every code question here is \
+                     read out of the files one at a time. Run `codegraph index` in it"
+            }
         };
         Some(
             div()
@@ -20932,7 +22890,14 @@ impl Storm {
                 .rounded_md()
                 .text_size(px(11.))
                 .text_color(rgb(color))
-                .child(div().w(px(6.)).h(px(6.)).rounded_full().flex_shrink_0().bg(rgb(color)))
+                .child(
+                    div()
+                        .w(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .flex_shrink_0()
+                        .bg(rgb(color)),
+                )
                 .child(label)
                 .tooltip(tip(hint)),
         )
@@ -20991,8 +22956,19 @@ impl Storm {
                 .text_color(rgb(color))
                 .hover(|s| s.bg(rgb(HOVER)))
                 // a dot in the state's colour, like the workspace tally uses
-                .child(div().w(px(6.)).h(px(6.)).rounded_full().flex_shrink_0().bg(rgb(color)))
-                .child(if checking { "checking…".to_string() } else { label })
+                .child(
+                    div()
+                        .w(px(6.))
+                        .h(px(6.))
+                        .rounded_full()
+                        .flex_shrink_0()
+                        .bg(rgb(color)),
+                )
+                .child(if checking {
+                    "checking…".to_string()
+                } else {
+                    label
+                })
                 .tooltip(move |_w, cx| {
                     let text = tip_text.clone();
                     cx.new(|_| TooltipView { text: text.into() }).into()
@@ -21137,7 +23113,12 @@ impl Storm {
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .child(div().text_size(px(9.)).text_color(rgb(LINE_NUMBER)).child(label))
+                .child(
+                    div()
+                        .text_size(px(9.))
+                        .text_color(rgb(LINE_NUMBER))
+                        .child(label),
+                )
                 .child(div().text_size(px(15.)).text_color(rgb(color)).child(value))
         };
         let tab = |label: &'static str, want: TokenSpan| {
@@ -21171,16 +23152,31 @@ impl Storm {
                 let d = (h + off).div_euclid(86_400);
                 if d != day {
                     day = d;
-                    out.push((tokens::day_label(h, off).split(' ').next().unwrap_or("").to_string(), u));
+                    out.push((
+                        tokens::day_label(h, off)
+                            .split(' ')
+                            .next()
+                            .unwrap_or("")
+                            .to_string(),
+                        u,
+                    ));
                 } else if let Some(last) = out.last_mut() {
                     last.1.add(&u);
                 }
             }
             out
         } else {
-            hours.into_iter().map(|(h, u)| (tokens::hour_label(h, off), u)).collect()
+            hours
+                .into_iter()
+                .map(|(h, u)| (tokens::hour_label(h, off), u))
+                .collect()
         };
-        let peak = bars.iter().map(|(_, u)| u.weighted()).max().unwrap_or(0).max(1);
+        let peak = bars
+            .iter()
+            .map(|(_, u)| u.weighted())
+            .max()
+            .unwrap_or(0)
+            .max(1);
         let mut chart = div().flex().flex_row().items_end().gap(px(3.)).h(px(104.));
         for (i, (label, u)) in bars.iter().enumerate() {
             let w = u.weighted();
@@ -21189,7 +23185,12 @@ impl Storm {
             // every bar carries its own reading; the label row under them would
             // not fit 24 of them, so it names one in four
             let named = week || i % 4 == 0;
-            let tip_text = format!("{}  ·  {} weighted  ·  {} calls", label, usage::short(w), u.calls);
+            let tip_text = format!(
+                "{}  ·  {} weighted  ·  {} calls",
+                label,
+                usage::short(w),
+                u.calls
+            );
             chart = chart.child(
                 div()
                     .id(("token-bar", i))
@@ -21199,13 +23200,13 @@ impl Storm {
                     .items_center()
                     .gap(px(3.))
                     .child(div().flex_grow(1.0))
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(tall))
-                            .rounded_sm()
-                            .bg(rgb(if top { GIT_MODIFIED } else if w > 0 { ACCENT } else { BORDER })),
-                    )
+                    .child(div().w_full().h(px(tall)).rounded_sm().bg(rgb(if top {
+                        GIT_MODIFIED
+                    } else if w > 0 {
+                        ACCENT
+                    } else {
+                        BORDER
+                    })))
                     .child(
                         div()
                             .h(px(12.))
@@ -21214,7 +23215,10 @@ impl Storm {
                             .child(if named { label.clone() } else { String::new() }),
                     )
                     .tooltip(move |_w, cx| {
-                        cx.new(|_| TooltipView { text: tip_text.clone().into() }).into()
+                        cx.new(|_| TooltipView {
+                            text: tip_text.clone().into(),
+                        })
+                        .into()
                     }),
             );
         }
@@ -21228,7 +23232,10 @@ impl Storm {
         let top_root = roots.first().map(|(_, u)| u.weighted()).unwrap_or(0).max(1);
         let mut ws_rows = div().flex().flex_col().gap(px(5.));
         for (i, (root, u)) in roots.iter().take(10).enumerate() {
-            let name = Path::new(root).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| root.clone());
+            let name = Path::new(root)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| root.clone());
             let go = PathBuf::from(root);
             let mine: u64 = sessions
                 .iter()
@@ -21257,11 +23264,27 @@ impl Storm {
                         cx.emit(ProjectNav::OpenPath(go.clone()));
                         cx.notify();
                     }))
-                    .child(div().w(px(150.)).flex_shrink_0().truncate().text_color(rgb(TEXT)).child(name))
                     .child(
-                        div().flex_grow(1.0).h(px(8.)).rounded_sm().bg(rgb(BORDER)).child(
-                            div().h_full().w(relative(share)).rounded_sm().bg(rgb(ACCENT)),
-                        ),
+                        div()
+                            .w(px(150.))
+                            .flex_shrink_0()
+                            .truncate()
+                            .text_color(rgb(TEXT))
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .flex_grow(1.0)
+                            .h(px(8.))
+                            .rounded_sm()
+                            .bg(rgb(BORDER))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(share))
+                                    .rounded_sm()
+                                    .bg(rgb(ACCENT)),
+                            ),
                     )
                     .child(
                         div()
@@ -21293,7 +23316,10 @@ impl Storm {
         let mut sess_rows = div().flex().flex_col().gap(px(4.));
         for (i, (s, u)) in sessions.iter().take(12).enumerate() {
             let why = self.tokens_why.get(&s.id).cloned().unwrap_or_default();
-            let name = Path::new(&s.root).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let name = Path::new(&s.root)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
             let go = PathBuf::from(&s.root);
             // the window's average, and what the last hour of it carried: a
             // session climbs as it runs, so the recent number is the one that
@@ -21321,7 +23347,10 @@ impl Storm {
                     .text_size(px(11.))
                     .hover(|s| s.bg(rgb(HOVER)))
                     .tooltip(move |_w, cx| {
-                        cx.new(|_| TooltipView { text: tip_text.clone().into() }).into()
+                        cx.new(|_| TooltipView {
+                            text: tip_text.clone().into(),
+                        })
+                        .into()
                     })
                     .on_click(cx.listener(move |this, _e, _w, cx| {
                         this.tokens_open = false;
@@ -21335,7 +23364,14 @@ impl Storm {
                             .text_color(rgb(LINE_NUMBER))
                             .child(tokens::day_label(s.first_in(from, to), off)),
                     )
-                    .child(div().w(px(120.)).flex_shrink_0().truncate().text_color(rgb(MUTED)).child(name))
+                    .child(
+                        div()
+                            .w(px(120.))
+                            .flex_shrink_0()
+                            .truncate()
+                            .text_color(rgb(MUTED))
+                            .child(name),
+                    )
                     .child(
                         div()
                             .flex_grow(1.0)
@@ -21430,7 +23466,12 @@ impl Storm {
                             .child(tab("Today", TokenSpan::Today))
                             .child(tab("24 hours", TokenSpan::Day))
                             .child(tab("7 days", TokenSpan::Week))
-                            .child(div().text_size(px(10.)).text_color(rgb(LINE_NUMBER)).child("esc")),
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(LINE_NUMBER))
+                                    .child("esc"),
+                            ),
                     )
                     .child(
                         div()
@@ -21439,8 +23480,16 @@ impl Storm {
                             .gap_6()
                             .child(head_num("WEIGHTED", usage::short(total.weighted()), ACCENT))
                             .child(head_num("FRESH IN", usage::short(total.input), TEXT))
-                            .child(head_num("CACHE WRITTEN", usage::short(total.cache_write), TEXT))
-                            .child(head_num("CACHE READ", usage::short(total.cache_read), MUTED))
+                            .child(head_num(
+                                "CACHE WRITTEN",
+                                usage::short(total.cache_write),
+                                TEXT,
+                            ))
+                            .child(head_num(
+                                "CACHE READ",
+                                usage::short(total.cache_read),
+                                MUTED,
+                            ))
                             .child(head_num("OUT", usage::short(total.output), TEXT))
                             .child(head_num("REQUESTS", total.calls.to_string(), MUTED))
                             // the number behind the rest of them: every request
@@ -21460,17 +23509,22 @@ impl Storm {
                             ),
                     )
                     .child(chart)
-                    .child(div().text_size(px(9.)).text_color(rgb(LINE_NUMBER)).child(
-                        match span {
-                            TokenSpan::Window =>
-                                "weighted at the published ratios: cache reads count a tenth, \
+                    .child(
+                        div()
+                            .text_size(px(9.))
+                            .text_color(rgb(LINE_NUMBER))
+                            .child(match span {
+                                TokenSpan::Window => {
+                                    "weighted at the published ratios: cache reads count a tenth, \
                                  cache writes a quarter over input, output five times it  \u{b7}  \
-                                 counted by the hour, so it starts at the nearest one",
-                            _ =>
-                                "weighted at the published ratios: cache reads count a tenth, \
-                                 cache writes a quarter over input, output five times it",
-                        },
-                    ))
+                                 counted by the hour, so it starts at the nearest one"
+                                }
+                                _ => {
+                                    "weighted at the published ratios: cache reads count a tenth, \
+                                 cache writes a quarter over input, output five times it"
+                                }
+                            }),
+                    )
                     .child(
                         div()
                             .id("tokens-body")
@@ -21529,14 +23583,31 @@ impl Storm {
                 div()
                     .font_family(ICON_FONT)
                     .text_size(px(12.))
-                    .text_color(rgb(if running { ACCENT } else if failed { GIT_DELETED } else { MUTED }))
+                    .text_color(rgb(if running {
+                        ACCENT
+                    } else if failed {
+                        GIT_DELETED
+                    } else {
+                        MUTED
+                    }))
                     .child(IC_RUN),
             )
-            .child(div().text_size(px(12.)).text_color(rgb(TEXT)).child(self.run_cmd.clone()))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(TEXT))
+                    .child(self.run_cmd.clone()),
+            )
             .child(
                 div()
                     .text_size(px(11.))
-                    .text_color(rgb(if running { ACCENT } else if failed { GIT_DELETED } else { MUTED }))
+                    .text_color(rgb(if running {
+                        ACCENT
+                    } else if failed {
+                        GIT_DELETED
+                    } else {
+                        MUTED
+                    }))
                     .child(if running {
                         "running…"
                     } else if stopped {
@@ -21548,9 +23619,16 @@ impl Storm {
                     }),
             )
             // the build's own progress, inline in the header
-            .children(self.render_build_bar(if running { ACCENT } else { GIT_NEW }).map(|bar| {
-                div().flex_grow(1.0).min_w(px(120.)).max_w(px(420.)).child(bar)
-            }))
+            .children(
+                self.render_build_bar(if running { ACCENT } else { GIT_NEW })
+                    .map(|bar| {
+                        div()
+                            .flex_grow(1.0)
+                            .min_w(px(120.))
+                            .max_w(px(420.))
+                            .child(bar)
+                    }),
+            )
             .child(div().flex_1())
             // Stop is only here while something is running; it is the one
             // control in the header that changes what the machine is doing
@@ -21572,20 +23650,32 @@ impl Storm {
                         .on_click(cx.listener(|this, _e, _w, cx| this.stop_run(cx))),
                 )
             })
-            .child(btn("run-rerun", "↻").tooltip(tip("Re-run")).on_click(cx.listener(|this, _e, _w, cx| {
-                let c = this.run_cmd.clone();
-                if !c.is_empty() {
-                    this.run_command(c, cx);
-                }
-            })))
-            .child(btn("run-clear", "⌫").tooltip(tip("Clear")).on_click(cx.listener(|this, _e, _w, cx| {
-                this.run_lines.clear();
-                cx.notify();
-            })))
-            .child(btn("run-close", "✕").tooltip(tip("Close")).on_click(cx.listener(|this, _e, _w, cx| {
-                this.run_open = false;
-                cx.notify();
-            })));
+            .child(
+                btn("run-rerun", "↻")
+                    .tooltip(tip("Re-run"))
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        let c = this.run_cmd.clone();
+                        if !c.is_empty() {
+                            this.run_command(c, cx);
+                        }
+                    })),
+            )
+            .child(
+                btn("run-clear", "⌫")
+                    .tooltip(tip("Clear"))
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.run_lines.clear();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                btn("run-close", "✕")
+                    .tooltip(tip("Close"))
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.run_open = false;
+                        cx.notify();
+                    })),
+            );
 
         // read-only Editor as the log view → text is selectable + copyable
         div()
@@ -21597,7 +23687,12 @@ impl Storm {
             .border_t_1()
             .border_color(rgb(if failed { GIT_DELETED } else { BORDER }))
             .child(header)
-            .child(div().flex_grow(1.0).min_h(px(0.)).child(self.run_editor.clone()))
+            .child(
+                div()
+                    .flex_grow(1.0)
+                    .min_h(px(0.))
+                    .child(self.run_editor.clone()),
+            )
     }
 
     fn render_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -21606,13 +23701,23 @@ impl Storm {
             self.commit_filter_focus.is_focused(window) || self.changes_focus.is_focused(window);
         let msg_focused = self.commit_focus.is_focused(window);
         let active_path = self.active_path().cloned();
-        let mut changed: Vec<(PathBuf, GitState)> =
-            self.git_status.iter().map(|(p, s)| (p.clone(), *s)).collect();
+        let mut changed: Vec<(PathBuf, GitState)> = self
+            .git_status
+            .iter()
+            .map(|(p, s)| (p.clone(), *s))
+            .collect();
         changed.sort_by(|a, b| a.0.cmp(&b.0));
         // progress reflects the whole change set, before any filtering
         let total = changed.len();
-        let checked_count = changed.iter().filter(|(p, _)| self.commit_checked.contains(p)).count();
-        let pct = if total > 0 { checked_count * 100 / total } else { 0 };
+        let checked_count = changed
+            .iter()
+            .filter(|(p, _)| self.commit_checked.contains(p))
+            .count();
+        let pct = if total > 0 {
+            checked_count * 100 / total
+        } else {
+            0
+        };
         // case-insensitive substring filter
         let filter = self.commit_filter.text.to_lowercase();
         if !filter.is_empty() {
@@ -21637,7 +23742,13 @@ impl Storm {
         let root_collapsed = self.commit_collapsed.contains(Path::new(""));
         let mut rows = Vec::new();
         if !root_collapsed {
-            flatten_changes(&root_node, Path::new(""), 1, &self.commit_collapsed, &mut rows);
+            flatten_changes(
+                &root_node,
+                Path::new(""),
+                1,
+                &self.commit_collapsed,
+                &mut rows,
+            );
         }
 
         // a small square checkbox glyph
@@ -21669,8 +23780,8 @@ impl Storm {
 
         // root "Changes" group row
         {
-            let group_checked =
-                !all_changed.is_empty() && all_changed.iter().all(|p| self.commit_checked.contains(p));
+            let group_checked = !all_changed.is_empty()
+                && all_changed.iter().all(|p| self.commit_checked.contains(p));
             let group_files = all_changed.clone();
             list = list.child(
                 div()
@@ -21721,7 +23832,12 @@ impl Storm {
 
         for (i, row) in rows.into_iter().enumerate() {
             match row {
-                CommitRow::Dir { depth, key, label, files } => {
+                CommitRow::Dir {
+                    depth,
+                    key,
+                    label,
+                    files,
+                } => {
                     let collapsed = self.commit_collapsed.contains(&key);
                     let dir_checked =
                         !files.is_empty() && files.iter().all(|p| self.commit_checked.contains(p));
@@ -21748,7 +23864,8 @@ impl Storm {
                             .on_mouse_down(
                                 MouseButton::Right,
                                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                                    this.tree_ctx = Some((f32::from(ev.position.x), f32::from(ev.position.y)));
+                                    this.tree_ctx =
+                                        Some((f32::from(ev.position.x), f32::from(ev.position.y)));
                                     this.tree_ctx_path = Some(dir_ctx.clone());
                                     this.tree_ctx_kind = CtxKind::PrTree;
                                     this.commit_selected = Some(dir_ctx.clone());
@@ -21809,7 +23926,12 @@ impl Storm {
                             ),
                     );
                 }
-                CommitRow::File { depth, path, name, state } => {
+                CommitRow::File {
+                    depth,
+                    path,
+                    name,
+                    state,
+                } => {
                     // highlight the open tab or the currently-selected row
                     let is_open = active_path.as_ref() == Some(&path)
                         || self.commit_selected.as_ref() == Some(&path);
@@ -21839,7 +23961,8 @@ impl Storm {
                             .on_mouse_down(
                                 MouseButton::Right,
                                 cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                                    this.tree_ctx = Some((f32::from(ev.position.x), f32::from(ev.position.y)));
+                                    this.tree_ctx =
+                                        Some((f32::from(ev.position.x), f32::from(ev.position.y)));
                                     this.tree_ctx_path = Some(path_ctx.clone());
                                     this.tree_ctx_kind = CtxKind::PrTree;
                                     this.commit_selected = Some(path_ctx.clone());
@@ -21880,15 +24003,22 @@ impl Storm {
                                     .text_color(rgb(if is_open { SEL_TEXT } else { color }))
                                     .child(name)
                                     // single-click selects; double-click opens + closes the pane
-                                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
-                                        this.commit_selected = Some(path_open.clone());
-                                        if ev.click_count() >= 2 {
-                                            this.open_commit_file(path_open.clone(), true, window, cx);
-                                        } else {
-                                            window.focus(&this.changes_focus, cx);
-                                        }
-                                        cx.notify();
-                                    })),
+                                    .on_click(cx.listener(
+                                        move |this, ev: &gpui::ClickEvent, window, cx| {
+                                            this.commit_selected = Some(path_open.clone());
+                                            if ev.click_count() >= 2 {
+                                                this.open_commit_file(
+                                                    path_open.clone(),
+                                                    true,
+                                                    window,
+                                                    cx,
+                                                );
+                                            } else {
+                                                window.focus(&this.changes_focus, cx);
+                                            }
+                                            cx.notify();
+                                        },
+                                    )),
                             )
                             // what the change costs, the way the merge dialog
                             // and GitHub both put it
@@ -21960,11 +24090,28 @@ impl Storm {
                             cx.notify();
                         }),
                     )
-                    .child(div().font_family(ICON_FONT).text_size(px(12.)).text_color(rgb(MUTED)).child(IC_SEARCH))
+                    .child(
+                        div()
+                            .font_family(ICON_FONT)
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child(IC_SEARCH),
+                    )
                     .child(if self.commit_filter.is_empty() {
-                        div().flex_grow(1.0).text_size(px(12.)).text_color(rgb(MUTED)).child(format!("Filter files…{}", self.caret_if(filter_focused)))
+                        div()
+                            .flex_grow(1.0)
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child(format!("Filter files…{}", self.caret_if(filter_focused)))
                     } else {
-                        div().flex_grow(1.0).text_size(px(12.)).text_color(rgb(TEXT)).child(self.commit_filter.render(self.caret_if(filter_focused), SELECTION))
+                        div()
+                            .flex_grow(1.0)
+                            .text_size(px(12.))
+                            .text_color(rgb(TEXT))
+                            .child(
+                                self.commit_filter
+                                    .render(self.caret_if(filter_focused), SELECTION),
+                            )
                     })
                     .child(self.tree_fold_btns(
                         "changes-collapse",
@@ -21985,8 +24132,18 @@ impl Storm {
                     .border_b_1()
                     .border_color(rgb(BORDER))
                     .child(self.commit_filter_chip("c-vf-all", "All", CommitFilter::All, cx))
-                    .child(self.commit_filter_chip("c-vf-unchecked", "Unchecked", CommitFilter::Unchecked, cx))
-                    .child(self.commit_filter_chip("c-vf-checked", "Checked", CommitFilter::Checked, cx)),
+                    .child(self.commit_filter_chip(
+                        "c-vf-unchecked",
+                        "Unchecked",
+                        CommitFilter::Unchecked,
+                        cx,
+                    ))
+                    .child(self.commit_filter_chip(
+                        "c-vf-checked",
+                        "Checked",
+                        CommitFilter::Checked,
+                        cx,
+                    )),
             )
             // changed files (top, grows)
             .child(if changed.is_empty() {
@@ -22028,7 +24185,13 @@ impl Storm {
                             .h(px(6.))
                             .rounded_sm()
                             .bg(rgb(HOVER))
-                            .child(div().w(px(filled)).h_full().rounded_sm().bg(rgb(progress_color(pct)))),
+                            .child(
+                                div()
+                                    .w(px(filled))
+                                    .h_full()
+                                    .rounded_sm()
+                                    .bg(rgb(progress_color(pct))),
+                            ),
                     )
             })
             // commit box (bottom)
@@ -22062,9 +24225,16 @@ impl Storm {
                             )
                             .child(if self.commit_msg.is_empty() {
                                 // placeholder doubles as the quick-commit message
-                                div().text_color(rgb(MUTED)).child(format!("{}wip: {}", self.caret_if(msg_focused), self.wip_id))
+                                div().text_color(rgb(MUTED)).child(format!(
+                                    "{}wip: {}",
+                                    self.caret_if(msg_focused),
+                                    self.wip_id
+                                ))
                             } else {
-                                div().text_color(rgb(TEXT)).child(self.commit_msg.render(self.caret_if(msg_focused), SELECTION))
+                                div().text_color(rgb(TEXT)).child(
+                                    self.commit_msg
+                                        .render(self.caret_if(msg_focused), SELECTION),
+                                )
                             }),
                     )
                     .child(
@@ -22202,15 +24372,27 @@ impl Storm {
                         .child(check_box(group_viewed)),
                 )
                 .child(div().text_color(rgb(TEXT)).child("Changes"))
-                .child(div().text_color(rgb(MUTED)).text_size(px(11.)).child(format!("{}", n)))
+                .child(
+                    div()
+                        .text_color(rgb(MUTED))
+                        .text_size(px(11.))
+                        .child(format!("{}", n)),
+                )
                 .into_any_element();
         }
 
         match &self.pr_rows[ix - 1] {
-            CommitRow::Dir { depth, key, label, files } => {
-                let (depth, key, label, files) = (*depth, key.clone(), label.clone(), files.clone());
+            CommitRow::Dir {
+                depth,
+                key,
+                label,
+                files,
+            } => {
+                let (depth, key, label, files) =
+                    (*depth, key.clone(), label.clone(), files.clone());
                 let collapsed = self.pr_collapsed.contains(&key);
-                let dir_viewed = !files.is_empty() && files.iter().all(|p| self.pr_viewed.contains(p));
+                let dir_viewed =
+                    !files.is_empty() && files.iter().all(|p| self.pr_viewed.contains(p));
                 let n = files.len();
                 let key_toggle = key.clone();
                 let files_toggle = files.clone();
@@ -22272,10 +24454,20 @@ impl Storm {
                                 cx.notify();
                             })),
                     )
-                    .child(div().text_color(rgb(MUTED)).text_size(px(11.)).child(format!("{}", n)))
+                    .child(
+                        div()
+                            .text_color(rgb(MUTED))
+                            .text_size(px(11.))
+                            .child(format!("{}", n)),
+                    )
                     .into_any_element()
             }
-            CommitRow::File { depth, path, name, state } => {
+            CommitRow::File {
+                depth,
+                path,
+                name,
+                state,
+            } => {
                 let (depth, path, name, state) = (*depth, path.clone(), name.clone(), *state);
                 let is_sel = self.pr_selected.as_ref() == Some(&path);
                 let is_viewed = self.pr_viewed.contains(&path);
@@ -22407,7 +24599,11 @@ impl Storm {
         let shown = all_files.len();
         // progress reflects the whole PR, not the filtered view
         let total = self.pr_files.len();
-        let viewed = self.pr_files.iter().filter(|(p, _)| self.pr_viewed.contains(p)).count();
+        let viewed = self
+            .pr_files
+            .iter()
+            .filter(|(p, _)| self.pr_viewed.contains(p))
+            .count();
         let pct = if total > 0 { viewed * 100 / total } else { 0 };
         let root_collapsed = self.pr_collapsed.contains(Path::new(""));
         let mut rows = Vec::new();
@@ -22477,7 +24673,12 @@ impl Storm {
                         format!("PULL REQUEST  ·  vs {}", self.pr_base)
                     })
                     .child(div().flex_grow(1.0))
-                    .child(self.tree_fold_btns("pr-collapse", "pr-expand", |this, c, cx| this.pr_collapse_all(c, cx), cx))
+                    .child(self.tree_fold_btns(
+                        "pr-collapse",
+                        "pr-expand",
+                        |this, c, cx| this.pr_collapse_all(c, cx),
+                        cx,
+                    ))
                     // re-diff against the base: ⌘R refreshes the PR chip and the
                     // admin dot, but the file list is loaded separately
                     .child(
@@ -22495,7 +24696,10 @@ impl Storm {
                             .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
                             .child("↻") // same glyph as the status screen's Refresh
                             .tooltip(|_w, cx| {
-                                cx.new(|_| TooltipView { text: "Reload changed files  (⌘R)".into() }).into()
+                                cx.new(|_| TooltipView {
+                                    text: "Reload changed files  (⌘R)".into(),
+                                })
+                                .into()
                             })
                             .on_click(cx.listener(|this, _e, _w, cx| {
                                 this.refresh_pr_link(cx);
@@ -22557,11 +24761,28 @@ impl Storm {
                             cx.notify();
                         }),
                     )
-                    .child(div().font_family(ICON_FONT).text_size(px(12.)).text_color(rgb(MUTED)).child(IC_SEARCH))
+                    .child(
+                        div()
+                            .font_family(ICON_FONT)
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child(IC_SEARCH),
+                    )
                     .child(if self.pr_filter.is_empty() {
-                        div().flex_grow(1.0).text_size(px(12.)).text_color(rgb(MUTED)).child(format!("Filter files…{}", self.caret_if(filter_focused)))
+                        div()
+                            .flex_grow(1.0)
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child(format!("Filter files…{}", self.caret_if(filter_focused)))
                     } else {
-                        div().flex_grow(1.0).text_size(px(12.)).text_color(rgb(TEXT)).child(self.pr_filter.render(self.caret_if(filter_focused), SELECTION))
+                        div()
+                            .flex_grow(1.0)
+                            .text_size(px(12.))
+                            .text_color(rgb(TEXT))
+                            .child(
+                                self.pr_filter
+                                    .render(self.caret_if(filter_focused), SELECTION),
+                            )
                     })
                     .child(self.ask_changed_btn("ask-pr", self.pr_shown_files.clone(), cx))
                     .child(self.copy_paths_btn("copy-pr", self.pr_shown_files.clone(), cx)),
@@ -22570,7 +24791,11 @@ impl Storm {
             // commits (the file list flattens them, which is where a stray
             // commit hides)
             .child({
-                let tab = |id: &'static str, label: String, on: bool, commits: bool, cx: &mut Context<Self>| {
+                let tab = |id: &'static str,
+                           label: String,
+                           on: bool,
+                           commits: bool,
+                           cx: &mut Context<Self>| {
                     div()
                         .id(id)
                         .px_2()
@@ -22617,8 +24842,20 @@ impl Storm {
                             ))
                     })
                     .child(div().flex_grow(1.0))
-                    .child(tab("pr-tab-files", format!("Files  {total}"), !self.pr_commits_tab, false, cx))
-                    .child(tab("pr-tab-commits", format!("Commits  {n}"), self.pr_commits_tab, true, cx))
+                    .child(tab(
+                        "pr-tab-files",
+                        format!("Files  {total}"),
+                        !self.pr_commits_tab,
+                        false,
+                        cx,
+                    ))
+                    .child(tab(
+                        "pr-tab-commits",
+                        format!("Commits  {n}"),
+                        self.pr_commits_tab,
+                        true,
+                        cx,
+                    ))
             })
             .child(if self.pr_commits_tab {
                 self.render_pr_commits(cx).into_any_element()
@@ -22628,7 +24865,11 @@ impl Storm {
                     .px_3()
                     .text_color(rgb(MUTED))
                     .text_size(px(12.))
-                    .child(if total == 0 { "No changes vs base" } else { "No matching files" })
+                    .child(if total == 0 {
+                        "No changes vs base"
+                    } else {
+                        "No matching files"
+                    })
                     .into_any_element()
             } else {
                 list.into_any_element()
@@ -22729,12 +24970,23 @@ impl Storm {
                 node.insert(&comps, p.clone(), *st);
             }
             let mut rows = Vec::new();
-            flatten_changes(&node, Path::new(""), 0, &self.pr_commit_collapsed, &mut rows);
+            flatten_changes(
+                &node,
+                Path::new(""),
+                0,
+                &self.pr_commit_collapsed,
+                &mut rows,
+            );
             let order: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
             for (ri, row) in rows.into_iter().enumerate() {
                 let key = (i * 1000 + ri) as usize;
                 match row {
-                    CommitRow::Dir { depth, key: dir_key, label, files: in_dir } => {
+                    CommitRow::Dir {
+                        depth,
+                        key: dir_key,
+                        label,
+                        files: in_dir,
+                    } => {
                         let collapsed = self.pr_commit_collapsed.contains(&dir_key);
                         list = list.child(
                             div()
@@ -22787,7 +25039,12 @@ impl Storm {
                                 })),
                         );
                     }
-                    CommitRow::File { depth, path, name, state } => {
+                    CommitRow::File {
+                        depth,
+                        path,
+                        name,
+                        state,
+                    } => {
                         let fi = order.iter().position(|p| *p == path).unwrap_or(0);
                         let files_for_diff = order.clone();
                         let sha = c.sha.clone();
@@ -22846,7 +25103,6 @@ impl Storm {
         list.into_any_element()
     }
 
-
     /// The "write a comment" prompt. Parked directly under the line it belongs to
     /// when that line is on screen (so you keep your place in the code), centred
     /// only as a fallback — a different file's tab, or a scrolled-out line.
@@ -22864,8 +25120,16 @@ impl Storm {
             // there's no file to name here; say what's being commented on and
             // which rows of the answer it covers
             Some((p, a, b)) if is_agent_src(p) => {
-                let where_ = if b > a { format!("lines {a}-{b}") } else { format!("line {a}") };
-                let what = if self.rc_reply_mode { "Thread on the answer" } else { "Comment on the answer" };
+                let where_ = if b > a {
+                    format!("lines {a}-{b}")
+                } else {
+                    format!("line {a}")
+                };
+                let what = if self.rc_reply_mode {
+                    "Thread on the answer"
+                } else {
+                    "Comment on the answer"
+                };
                 format!("{what}  ·  {where_}")
             }
             Some((p, 0, _)) => format!("{}  ·  whole file", self.rel(p)),
@@ -22874,13 +25138,17 @@ impl Storm {
             None => String::new(),
         };
         // the line's own rect, if the comment belongs to the file on screen
-        let anchor = self.rc_target.as_ref().filter(|(_, a, _)| *a > 0).and_then(|(path, _, b)| {
-            let tab = self.tabs.get(self.active)?;
-            if &tab.path != path {
-                return None;
-            }
-            tab.editor.read(cx).line_screen_rect(*b)
-        });
+        let anchor = self
+            .rc_target
+            .as_ref()
+            .filter(|(_, a, _)| *a > 0)
+            .and_then(|(path, _, b)| {
+                let tab = self.tabs.get(self.active)?;
+                if &tab.path != path {
+                    return None;
+                }
+                tab.editor.read(cx).line_screen_rect(*b)
+            });
         let notes_above = 0.0;
         // a comment on the agent's answer belongs beside that answer, so it opens
         // at the point the selection was made
@@ -22907,7 +25175,9 @@ impl Storm {
         // reply mode the note belongs up here as the first message, not in the
         // input — the input is for what you're about to say.
         let comment = self.rc_target.as_ref().and_then(|(p, a, b)| {
-            self.review.iter().find(|c| &c.path == p && c.line == *a && c.end == *b)
+            self.review
+                .iter()
+                .find(|c| &c.path == p && c.line == *a && c.end == *b)
         });
         let has_thread = comment.is_some_and(ReviewComment::threaded);
         let waiting = comment.is_some_and(ReviewComment::waiting);
@@ -22921,7 +25191,10 @@ impl Storm {
         if has_thread {
             if let Some(c) = comment {
                 if self.rc_reply_mode {
-                    replies.push(ReviewReply { who: "you".into(), text: c.text.clone() });
+                    replies.push(ReviewReply {
+                        who: "you".into(),
+                        text: c.text.clone(),
+                    });
                 }
                 replies.extend(c.replies.iter().cloned());
             }
@@ -22933,20 +25206,27 @@ impl Storm {
                 .iter()
                 .flat_map(|r| r.text.lines().flat_map(file_refs).map(|f| f.path))
                 .collect();
-            paths.into_iter().filter(|p| self.file_ref_target(p, cx).is_some()).collect()
+            paths
+                .into_iter()
+                .filter(|p| self.file_ref_target(p, cx).is_some())
+                .collect()
         };
-        let thread_h = self.rc_thread_h.unwrap_or(rc_thread_rows(&replies) as f32 * RC_LINE_H);
+        let thread_h = self
+            .rc_thread_h
+            .unwrap_or(rc_thread_rows(&replies) as f32 * RC_LINE_H);
         let box_h = rc_box_h(&self.rc_query.text, &replies) + self.rc_thread_extra(&replies);
         let body_h = rc_lines(&self.rc_query.text) as f32 * RC_LINE_H;
         // is this box editing a note that already exists?
-        let existing_note = self
-            .rc_target
-            .as_ref()
-            .is_some_and(|(p, a, b)| {
-                self.review.iter().any(|c| &c.path == p && c.line == *a && c.end == *b)
-            });
+        let existing_note = self.rc_target.as_ref().is_some_and(|(p, a, b)| {
+            self.review
+                .iter()
+                .any(|c| &c.path == p && c.line == *a && c.end == *b)
+        });
         // a corner drag pins the width; otherwise it follows the pane
-        let box_w = self.rc_width.unwrap_or(w).clamp(280.0, (self.win_width - 40.0).max(280.0));
+        let box_w = self
+            .rc_width
+            .unwrap_or(w)
+            .clamp(280.0, (self.win_width - 40.0).max(280.0));
         div()
             .when(!inline, |d| d.absolute().top(px(top)).left(px(left)).w(px(box_w)))
             .when(inline && self.rc_width.is_some(), |d| d.w(px(box_w)))
@@ -23241,7 +25521,9 @@ impl Storm {
     /// never spills past the code it belongs to.
     fn render_inline_notes(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut layer = div().absolute().top(px(0.)).left(px(0.));
-        let Some(tab) = self.tabs.get(self.active) else { return layer };
+        let Some(tab) = self.tabs.get(self.active) else {
+            return layer;
+        };
         let path = tab.path.clone();
         // several notes can share a first line; that one shows with a count
         let mut by_line: Vec<(usize, usize, String, usize, usize)> = Vec::new();
@@ -23261,7 +25543,9 @@ impl Storm {
         // start the column just past the longest line on screen
         let anchor = editor.read(cx).notes_anchor_x();
         for (i, (line, end, text, extra, answers)) in by_line.into_iter().enumerate() {
-            let Some((x, y, avail, h)) = editor.read(cx).line_screen_rect(line) else { continue };
+            let Some((x, y, avail, h)) = editor.read(cx).line_screen_rect(line) else {
+                continue;
+            };
             let start = anchor.unwrap_or(x + avail * 0.55).max(x);
             let w = (x + avail - start).max(140.0);
             // as many rows as the span is tall, capped by the note's own length
@@ -23272,7 +25556,11 @@ impl Storm {
             let mut body = div().flex().flex_col().flex_grow(1.0).min_w(px(0.));
             for (li, l) in all.iter().take(shown).enumerate() {
                 let last_shown = li + 1 == shown;
-                let text = if clipped && last_shown { format!("{l} …") } else { (*l).to_string() };
+                let text = if clipped && last_shown {
+                    format!("{l} …")
+                } else {
+                    (*l).to_string()
+                };
                 body = body.child(div().h(px(h)).truncate().child(text));
             }
             layer = layer.child(
@@ -23321,7 +25609,14 @@ impl Storm {
                         )
                     })
                     .when(extra > 0, |d| {
-                        d.child(div().h(px(h)).flex().items_center().flex_shrink_0().child(format!("+{extra}")))
+                        d.child(
+                            div()
+                                .h(px(h))
+                                .flex()
+                                .items_center()
+                                .flex_shrink_0()
+                                .child(format!("+{extra}")),
+                        )
                     })
                     .on_click(cx.listener(move |this, _e, window, cx| {
                         // open this thread: reply if it has answers, else edit
@@ -23340,11 +25635,25 @@ impl Storm {
     fn render_review_pane(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = px(self.tree_width);
         let open = |c: &&ReviewComment| !c.resolved;
-        let n = self.review.iter().filter(open).filter(|c| !c.draft && !c.sent).count();
+        let n = self
+            .review
+            .iter()
+            .filter(open)
+            .filter(|c| !c.draft && !c.sent)
+            .count();
         let drafts = self.review.iter().filter(open).filter(|c| c.draft).count();
-        let answered = self.review.iter().filter(open).filter(|c| !c.replies.is_empty()).count();
-        let waiting =
-            self.review.iter().filter(open).filter(|c| c.sent && c.replies.is_empty()).count();
+        let answered = self
+            .review
+            .iter()
+            .filter(open)
+            .filter(|c| !c.replies.is_empty())
+            .count();
+        let waiting = self
+            .review
+            .iter()
+            .filter(open)
+            .filter(|c| c.sent && c.replies.is_empty())
+            .count();
         let resolved_n = self.review.iter().filter(|c| c.resolved).count();
         // reopening the last one takes the tab away with it: don't strand the
         // pane on a tab that no longer exists
@@ -23352,10 +25661,20 @@ impl Storm {
             self.review_resolved_tab = false;
         }
         let resolved_tab = self.review_resolved_tab;
-        let mut list = div().flex().flex_col().min_h(px(0.)).id("review-list").overflow_y_scroll();
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .min_h(px(0.))
+            .id("review-list")
+            .overflow_y_scroll();
         // `i` stays the index into `self.review`: the row's handlers look the
         // comment back up by it
-        for (i, c) in self.review.iter().enumerate().filter(|(_, c)| c.resolved == resolved_tab) {
+        for (i, c) in self
+            .review
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.resolved == resolved_tab)
+        {
             let head = if is_agent_src(&c.path) {
                 if c.end > c.line {
                     format!("the agent's answer  ·  lines {}-{}", c.line, c.end)
@@ -23375,7 +25694,11 @@ impl Storm {
             let (path, line, end) = (c.path.clone(), c.line, c.end);
             // long threads collapse to the last two turns; the row stays scannable
             let expanded = self.review_expanded.contains(&c.id);
-            let hidden = if expanded { 0 } else { replies.len().saturating_sub(2) };
+            let hidden = if expanded {
+                0
+            } else {
+                replies.len().saturating_sub(2)
+            };
             // anything cut short is reason enough to offer the switch: a thread
             // with one long answer has nothing folded away, and used to leave
             // the answer unreadable with no way to open it
@@ -23446,7 +25769,9 @@ impl Storm {
                                         .text_color(rgb(GIT_NEW))
                                         .hover(|s| s.bg(rgb(HOVER)))
                                         .child(if resolved_tab { "reopen" } else { "resolve" })
-                                        .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                                        .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                            cx.stop_propagation()
+                                        })
                                         .on_click(cx.listener(move |this, _e, _w, cx| {
                                             if let Some(c) = this.review.iter_mut().find(|c| {
                                                 c.path == p2 && c.line == l2 && c.end == e2
@@ -23474,7 +25799,9 @@ impl Storm {
                                     .text_color(rgb(MUTED))
                                     .hover(|s| s.text_color(rgb(GIT_DELETED)))
                                     .child("✕")
-                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(cx.listener(move |this, _e, _w, cx| {
                                         this.review.retain(|c| {
                                             !(c.path == path && c.line == line && c.end == end)
@@ -23485,39 +25812,52 @@ impl Storm {
                                     })),
                             ),
                     )
-                    .child(div().text_size(px(12.)).text_color(rgb(TEXT)).child(if expanded {
-                        c.text.clone()
-                    } else {
-                        Self::clip_turn(&c.text)
-                    }))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(TEXT))
+                            .child(if expanded {
+                                c.text.clone()
+                            } else {
+                                Self::clip_turn(&c.text)
+                            }),
+                    )
                     // how many turns are folded away, and the switch to unfold them
-                    .when(hidden > 0 || clipped || (expanded && (clipped || replies.len() > 2)), |d| {
-                        let cid = cid.clone();
-                        d.child(
-                            div()
-                                .id(("review-thread-toggle", i))
-                                .px_1()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .text_size(px(9.))
-                                .text_color(rgb(MUTED))
-                                .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
-                                .child(if hidden > 0 {
-                                    format!("▸ {hidden} earlier turn{}", if hidden == 1 { "" } else { "s" })
-                                } else if expanded {
-                                    "▾ show less".to_string()
-                                } else {
-                                    "▸ show more".to_string()
-                                })
-                                .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |this, _e, _w, cx| {
-                                    if !this.review_expanded.remove(&cid) {
-                                        this.review_expanded.insert(cid.clone());
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                    })
+                    .when(
+                        hidden > 0 || clipped || (expanded && (clipped || replies.len() > 2)),
+                        |d| {
+                            let cid = cid.clone();
+                            d.child(
+                                div()
+                                    .id(("review-thread-toggle", i))
+                                    .px_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .text_size(px(9.))
+                                    .text_color(rgb(MUTED))
+                                    .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                                    .child(if hidden > 0 {
+                                        format!(
+                                            "▸ {hidden} earlier turn{}",
+                                            if hidden == 1 { "" } else { "s" }
+                                        )
+                                    } else if expanded {
+                                        "▾ show less".to_string()
+                                    } else {
+                                        "▸ show more".to_string()
+                                    })
+                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                                        if !this.review_expanded.remove(&cid) {
+                                            this.review_expanded.insert(cid.clone());
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                        },
+                    )
                     // the thread: answers the agent posted back to this comment
                     .children(replies.iter().skip(hidden).map(|r| {
                         div()
@@ -23526,18 +25866,30 @@ impl Storm {
                             .gap_1()
                             .pl_2()
                             .border_l_2()
-                            .border_color(rgb(if r.who == "agent" { GIT_NEW } else { COMMENT_MARK }))
+                            .border_color(rgb(if r.who == "agent" {
+                                GIT_NEW
+                            } else {
+                                COMMENT_MARK
+                            }))
                             .text_size(px(11.))
                             .text_color(rgb(MUTED))
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_color(rgb(if r.who == "agent" { GIT_NEW } else { COMMENT_MARK }))
+                                    .text_color(rgb(if r.who == "agent" {
+                                        GIT_NEW
+                                    } else {
+                                        COMMENT_MARK
+                                    }))
                                     .child(if r.who == "agent" { "agent" } else { "you" }),
                             )
                             .child(
                                 md_text(
-                                    &if expanded { r.text.clone() } else { Self::clip_turn(&r.text) },
+                                    &if expanded {
+                                        r.text.clone()
+                                    } else {
+                                        Self::clip_turn(&r.text)
+                                    },
                                     11.0,
                                     MUTED,
                                 )
@@ -23612,7 +25964,11 @@ impl Storm {
             .when(resolved_n > 0, |d| {
                 let tab = |label: String, on: bool, to: bool| {
                     div()
-                        .id(if to { "review-tab-done" } else { "review-tab-open" })
+                        .id(if to {
+                            "review-tab-done"
+                        } else {
+                            "review-tab-open"
+                        })
                         .flex_grow(1.0)
                         .py(px(3.))
                         .flex()
@@ -23657,7 +26013,9 @@ impl Storm {
                     .border_color(rgb(if n > 0 { COMMENT_MARK } else { BORDER }))
                     .text_size(px(11.))
                     .text_color(rgb(if n > 0 { COMMENT_MARK } else { MUTED }))
-                    .when(n > 0, |d| d.cursor_pointer().hover(|s| s.bg(rgba(COMMENT_TINT))))
+                    .when(n > 0, |d| {
+                        d.cursor_pointer().hover(|s| s.bg(rgba(COMMENT_TINT)))
+                    })
                     .child(if n == 0 && !self.review_note.is_empty() {
                         "Send note to agent  ·  ⌥↩".to_string()
                     } else {
@@ -23739,9 +26097,10 @@ impl Storm {
                                     .child("⌘↩ send  ·  ↩ newline"),
                             )
                             .child(
-                                rc_button("review-note-send", "Send to agent", true, false).on_click(
-                                    cx.listener(|this, _e, window, cx| this.send_review(window, cx)),
-                                ),
+                                rc_button("review-note-send", "Send to agent", true, false)
+                                    .on_click(cx.listener(|this, _e, window, cx| {
+                                        this.send_review(window, cx)
+                                    })),
                             ),
                     )
             })
@@ -23783,7 +26142,9 @@ impl Storm {
         // positioned at its stored top-left (centered on open); resizing the
         // bottom-right grip keeps this corner fixed, like a macOS window
         let w = self.find_w.clamp(420.0, (self.win_width - 80.0).max(420.0));
-        let h = self.find_h.clamp(300.0, (self.win_height - 120.0).max(300.0));
+        let h = self
+            .find_h
+            .clamp(300.0, (self.win_height - 120.0).max(300.0));
         let left = self.find_left.clamp(0.0, (self.win_width - w).max(0.0));
         let top = self.find_top.clamp(40.0, (self.win_height - h).max(40.0));
         let scope_label = match (&self.find_scope_label, self.find_scope.as_slice()) {
@@ -23793,7 +26154,9 @@ impl Storm {
             (None, many) => format!("{} locations", many.len()),
         };
         let count = self.find_results.len();
-        let SearchQuery { excludes, globs, .. } = parse_search_query(&self.find_query.text);
+        let SearchQuery {
+            excludes, globs, ..
+        } = parse_search_query(&self.find_query.text);
 
         // ── search input row ──
         let header = div()
@@ -23805,17 +26168,22 @@ impl Storm {
             .gap_2()
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(div().font_family(ICON_FONT).text_color(rgb(MUTED)).child(IC_SEARCH))
             .child(
                 div()
-                    .flex_grow(1.0)
-                    .text_color(rgb(TEXT))
-                    .child(if self.find_query.is_empty() {
-                        div().text_color(rgb(MUTED)).child(format!("Search in files…  (add *.ts to filter by file){}", self.caret()))
-                    } else {
-                        div().child(self.find_query.render(self.caret(), SELECTION))
-                    }),
+                    .font_family(ICON_FONT)
+                    .text_color(rgb(MUTED))
+                    .child(IC_SEARCH),
             )
+            .child(div().flex_grow(1.0).text_color(rgb(TEXT)).child(
+                if self.find_query.is_empty() {
+                    div().text_color(rgb(MUTED)).child(format!(
+                        "Search in files…  (add *.ts to filter by file){}",
+                        self.caret()
+                    ))
+                } else {
+                    div().child(self.find_query.render(self.caret(), SELECTION))
+                },
+            ))
             // case-sensitivity toggle (highlighted when on)
             .child({
                 let on = self.find_case_sensitive;
@@ -23826,10 +26194,15 @@ impl Storm {
                     .text_size(px(12.))
                     .cursor_pointer()
                     .when(on, |d| d.bg(rgb(ACCENT)).text_color(rgb(SEL_TEXT)))
-                    .when(!on, |d| d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(HOVER))))
+                    .when(!on, |d| {
+                        d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(HOVER)))
+                    })
                     .child("Aa")
                     .tooltip(|_w, cx| {
-                        cx.new(|_| TooltipView { text: "Match case".into() }).into()
+                        cx.new(|_| TooltipView {
+                            text: "Match case".into(),
+                        })
+                        .into()
                     })
                     .on_click(cx.listener(|this, _e, _w, cx| {
                         this.find_case_sensitive = !this.find_case_sensitive;
@@ -23855,8 +26228,18 @@ impl Storm {
             .border_b_1()
             .border_color(rgb(BORDER))
             .text_size(px(11.))
-            .child(div().font_family(ICON_FONT).text_color(rgb(FOLDER_ICON)).child(IC_FOLDER))
-            .child(div().text_color(rgb(MUTED)).truncate().child(format!("in {}", scope_label)))
+            .child(
+                div()
+                    .font_family(ICON_FONT)
+                    .text_color(rgb(FOLDER_ICON))
+                    .child(IC_FOLDER),
+            )
+            .child(
+                div()
+                    .text_color(rgb(MUTED))
+                    .truncate()
+                    .child(format!("in {}", scope_label)),
+            )
             // positives and negatives read very differently — showing them in one
             // joined list hid whether an exclusion was actually picked up
             .when(globs.iter().any(|g| !g.starts_with('!')), |d| {
@@ -23867,7 +26250,8 @@ impl Storm {
                     .filter(|g| !g.starts_with('!'))
                     .map(|g| g.as_str())
                     .filter(|g| {
-                        !g.strip_suffix("/**").is_some_and(|base| globs.iter().any(|o| o == base))
+                        !g.strip_suffix("/**")
+                            .is_some_and(|base| globs.iter().any(|o| o == base))
                     })
                     .collect();
                 d.child(
@@ -23883,7 +26267,10 @@ impl Storm {
                 for g in globs.iter().filter_map(|g| g.strip_prefix('!')) {
                     // show `**/dist/**` as `dist` — the form you typed — and only
                     // once, since a folder pattern is passed in both forms
-                    let shown = g.trim_start_matches("**/").trim_end_matches("/**").to_string();
+                    let shown = g
+                        .trim_start_matches("**/")
+                        .trim_end_matches("/**")
+                        .to_string();
                     if !neg.contains(&shown) {
                         neg.push(shown);
                     }
@@ -23898,7 +26285,9 @@ impl Storm {
             // text exclusions (matching lines dropped) — only tokens that aren't
             // already covered by the path list, so nothing is listed twice
             .when(
-                excludes.iter().any(|e| !globs.contains(&format!("!**/{e}/**"))),
+                excludes
+                    .iter()
+                    .any(|e| !globs.contains(&format!("!**/{e}/**"))),
                 |d| {
                     let text: Vec<&str> = excludes
                         .iter()
@@ -23923,7 +26312,12 @@ impl Storm {
                 .items_center()
                 .gap_1()
                 .flex_shrink_0()
-                .child(div().font_family("Menlo").text_color(rgb(color)).child(example.to_string()))
+                .child(
+                    div()
+                        .font_family("Menlo")
+                        .text_color(rgb(color))
+                        .child(example.to_string()),
+                )
                 .child(div().text_color(rgb(LINE_NUMBER)).child(what.to_string()))
         };
         let hints = div()
@@ -24005,7 +26399,11 @@ impl Storm {
         // ── preview of the selected result (syntax-highlighted, cached) ──
         let sel = self.find_results.get(self.find_selected).cloned();
         if let Some(r) = &sel {
-            let stale = self.find_preview.as_ref().map(|p| p.path != r.path).unwrap_or(true);
+            let stale = self
+                .find_preview
+                .as_ref()
+                .map(|p| p.path != r.path)
+                .unwrap_or(true);
             if stale {
                 let content = std::fs::read_to_string(&r.path).unwrap_or_default();
                 // Guard against minified bundles / huge files: highlighting the
@@ -24015,7 +26413,11 @@ impl Storm {
                 const MAX_LINE: usize = 2000;
                 let big = content.len() > 512 * 1024
                     || content.split('\n').take(4000).any(|l| l.len() > MAX_LINE);
-                let styles = if big { Vec::new() } else { highlighter().highlight(&content, &r.path) };
+                let styles = if big {
+                    Vec::new()
+                } else {
+                    highlighter().highlight(&content, &r.path)
+                };
                 let lines = content
                     .split('\n')
                     .map(|s| {
@@ -24028,20 +26430,36 @@ impl Storm {
                         }
                     })
                     .collect();
-                self.find_preview = Some(FindPreview { path: r.path.clone(), lines, styles });
+                self.find_preview = Some(FindPreview {
+                    path: r.path.clone(),
+                    lines,
+                    styles,
+                });
             }
         }
         // breadcrumb of the selected file (name + its directory), shown above
         // the preview like WebStorm's Find in Files
         let sel_loc = sel.as_ref().map(|r| {
-            let name = r.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let dir = r.path.parent().map(|d| self.rel(&d.to_path_buf())).unwrap_or_default();
+            let name = r
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let dir = r
+                .path
+                .parent()
+                .map(|d| self.rel(&d.to_path_buf()))
+                .unwrap_or_default();
             (name, dir)
         });
 
         // normalized selection (start, end) in file-line/char coords
         let psel = self.find_psel.map(|(ar, ac, hr, hc)| {
-            if (ar, ac) <= (hr, hc) { ((ar, ac), (hr, hc)) } else { ((hr, hc), (ar, ac)) }
+            if (ar, ac) <= (hr, hc) {
+                ((ar, ac), (hr, hc))
+            } else {
+                ((hr, hc), (ar, ac))
+            }
         });
         // blinking caret sits at the selection head (where the cursor is)
         let caret_head = self.find_psel.map(|(_, _, hr, hc)| (hr, hc));
@@ -24090,7 +26508,10 @@ impl Storm {
                     }
                 }
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _e, _w, _cx| this.find_pdragging = false));
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _e, _w, _cx| this.find_pdragging = false),
+            );
 
         if let (Some(r), Some(pv)) = (&sel, &self.find_preview) {
             let start = r.line.saturating_sub(6);
@@ -24120,7 +26541,9 @@ impl Storm {
                         .flex()
                         .flex_row()
                         .h(px(18.))
-                        .when(is_match && span.is_empty(), |d| d.bg(rgb(SEARCH_CURRENT_BG)))
+                        .when(is_match && span.is_empty(), |d| {
+                            d.bg(rgb(SEARCH_CURRENT_BG))
+                        })
                         // blinking text caret at the cursor position
                         .when_some(caret_col.filter(|_| caret_on), |d, c| {
                             d.child(
@@ -24204,7 +26627,11 @@ impl Storm {
                     .id("find-split")
                     .h(px(4.))
                     .flex_shrink_0()
-                    .bg(rgb(if self.find_split_dragging { ACCENT } else { BORDER }))
+                    .bg(rgb(if self.find_split_dragging {
+                        ACCENT
+                    } else {
+                        BORDER
+                    }))
                     .cursor(CursorStyle::ResizeUpDown)
                     .on_mouse_down(
                         MouseButton::Left,
@@ -24252,39 +26679,120 @@ impl Storm {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _e, _w, cx| {
-                            this.find_resize = Some(ResizeEdges { r: true, b: true, ..Default::default() });
+                            this.find_resize = Some(ResizeEdges {
+                                r: true,
+                                b: true,
+                                ..Default::default()
+                            });
                             cx.notify();
                         }),
                     ),
             )
             // window-style resize handles on every edge + the other corners
             .child(
-                self.find_resize_handle("find-rs-l", ResizeEdges { l: true, ..Default::default() }, CursorStyle::ResizeLeftRight, cx)
-                    .top(px(8.)).bottom(px(8.)).left(px(0.)).w(px(5.)),
+                self.find_resize_handle(
+                    "find-rs-l",
+                    ResizeEdges {
+                        l: true,
+                        ..Default::default()
+                    },
+                    CursorStyle::ResizeLeftRight,
+                    cx,
+                )
+                .top(px(8.))
+                .bottom(px(8.))
+                .left(px(0.))
+                .w(px(5.)),
             )
             .child(
-                self.find_resize_handle("find-rs-r", ResizeEdges { r: true, ..Default::default() }, CursorStyle::ResizeLeftRight, cx)
-                    .top(px(8.)).bottom(px(8.)).right(px(0.)).w(px(5.)),
+                self.find_resize_handle(
+                    "find-rs-r",
+                    ResizeEdges {
+                        r: true,
+                        ..Default::default()
+                    },
+                    CursorStyle::ResizeLeftRight,
+                    cx,
+                )
+                .top(px(8.))
+                .bottom(px(8.))
+                .right(px(0.))
+                .w(px(5.)),
             )
             .child(
-                self.find_resize_handle("find-rs-t", ResizeEdges { t: true, ..Default::default() }, CursorStyle::ResizeUpDown, cx)
-                    .left(px(8.)).right(px(8.)).top(px(0.)).h(px(5.)),
+                self.find_resize_handle(
+                    "find-rs-t",
+                    ResizeEdges {
+                        t: true,
+                        ..Default::default()
+                    },
+                    CursorStyle::ResizeUpDown,
+                    cx,
+                )
+                .left(px(8.))
+                .right(px(8.))
+                .top(px(0.))
+                .h(px(5.)),
             )
             .child(
-                self.find_resize_handle("find-rs-b", ResizeEdges { b: true, ..Default::default() }, CursorStyle::ResizeUpDown, cx)
-                    .left(px(8.)).right(px(8.)).bottom(px(0.)).h(px(5.)),
+                self.find_resize_handle(
+                    "find-rs-b",
+                    ResizeEdges {
+                        b: true,
+                        ..Default::default()
+                    },
+                    CursorStyle::ResizeUpDown,
+                    cx,
+                )
+                .left(px(8.))
+                .right(px(8.))
+                .bottom(px(0.))
+                .h(px(5.)),
             )
             .child(
-                self.find_resize_handle("find-rs-tl", ResizeEdges { t: true, l: true, ..Default::default() }, CursorStyle::ResizeUpLeftDownRight, cx)
-                    .top(px(0.)).left(px(0.)).size(px(10.)),
+                self.find_resize_handle(
+                    "find-rs-tl",
+                    ResizeEdges {
+                        t: true,
+                        l: true,
+                        ..Default::default()
+                    },
+                    CursorStyle::ResizeUpLeftDownRight,
+                    cx,
+                )
+                .top(px(0.))
+                .left(px(0.))
+                .size(px(10.)),
             )
             .child(
-                self.find_resize_handle("find-rs-tr", ResizeEdges { t: true, r: true, ..Default::default() }, CursorStyle::ResizeUpRightDownLeft, cx)
-                    .top(px(0.)).right(px(0.)).size(px(10.)),
+                self.find_resize_handle(
+                    "find-rs-tr",
+                    ResizeEdges {
+                        t: true,
+                        r: true,
+                        ..Default::default()
+                    },
+                    CursorStyle::ResizeUpRightDownLeft,
+                    cx,
+                )
+                .top(px(0.))
+                .right(px(0.))
+                .size(px(10.)),
             )
             .child(
-                self.find_resize_handle("find-rs-bl", ResizeEdges { b: true, l: true, ..Default::default() }, CursorStyle::ResizeUpRightDownLeft, cx)
-                    .bottom(px(0.)).left(px(0.)).size(px(10.)),
+                self.find_resize_handle(
+                    "find-rs-bl",
+                    ResizeEdges {
+                        b: true,
+                        l: true,
+                        ..Default::default()
+                    },
+                    CursorStyle::ResizeUpRightDownLeft,
+                    cx,
+                )
+                .bottom(px(0.))
+                .left(px(0.))
+                .size(px(10.)),
             )
     }
 
@@ -24321,7 +26829,11 @@ impl Storm {
                             .w(px(12.))
                             .text_size(px(11.))
                             .text_color(rgb(if sel { SEL_TEXT } else { MUTED }))
-                            .child(if i < 9 { format!("{}", i + 1) } else { String::new() }),
+                            .child(if i < 9 {
+                                format!("{}", i + 1)
+                            } else {
+                                String::new()
+                            }),
                     )
                     .child(
                         div()
@@ -24367,11 +26879,21 @@ impl Storm {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .child(div().font_family(ICON_FONT).text_size(px(16.)).text_color(rgb(MUTED)).child(IC_SEARCH))
+                    .child(
+                        div()
+                            .font_family(ICON_FONT)
+                            .text_size(px(16.))
+                            .text_color(rgb(MUTED))
+                            .child(IC_SEARCH),
+                    )
                     .child(if self.palette_query.is_empty() {
-                        div().text_color(rgb(MUTED)).child(format!("Type a command…{}", self.caret()))
+                        div()
+                            .text_color(rgb(MUTED))
+                            .child(format!("Type a command…{}", self.caret()))
                     } else {
-                        div().text_color(rgb(TEXT)).child(self.palette_query.render(self.caret(), SELECTION))
+                        div()
+                            .text_color(rgb(TEXT))
+                            .child(self.palette_query.render(self.caret(), SELECTION))
                     }),
             )
             .child(list)
@@ -24451,11 +26973,20 @@ impl Storm {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .child(div().font_family(ICON_FONT).text_color(rgb(MUTED)).child(IC_SEARCH))
+                    .child(
+                        div()
+                            .font_family(ICON_FONT)
+                            .text_color(rgb(MUTED))
+                            .child(IC_SEARCH),
+                    )
                     .child(if self.gitp_query.is_empty() {
-                        div().text_color(rgb(MUTED)).child(format!("Branches & actions{}", self.caret()))
+                        div()
+                            .text_color(rgb(MUTED))
+                            .child(format!("Branches & actions{}", self.caret()))
                     } else {
-                        div().text_color(rgb(TEXT)).child(self.gitp_query.render(self.caret(), SELECTION))
+                        div()
+                            .text_color(rgb(TEXT))
+                            .child(self.gitp_query.render(self.caret(), SELECTION))
                     }),
             )
             .child(list)
@@ -24497,8 +27028,18 @@ impl Storm {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .child(div().font_family(ICON_FONT).text_color(rgb(MUTED)).child(IC_BRANCH))
-                    .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(branch.clone())),
+                    .child(
+                        div()
+                            .font_family(ICON_FONT)
+                            .text_color(rgb(MUTED))
+                            .child(IC_BRANCH),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child(branch.clone()),
+                    ),
             );
 
         for (i, (action, label, icon)) in self.gitp_branch_actions().into_iter().enumerate() {
@@ -24528,7 +27069,13 @@ impl Storm {
                             .text_color(rgb(if sel { SEL_TEXT } else { MUTED }))
                             .child(icon),
                     )
-                    .child(div().min_w(px(0.)).truncate().text_color(rgb(if sel { SEL_TEXT } else { TEXT })).child(display))
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_color(rgb(if sel { SEL_TEXT } else { TEXT }))
+                            .child(display),
+                    )
                     .on_click(cx.listener(move |this, _ev, window, cx| {
                         this.gitp_run_branch_action(action, window, cx);
                     })),
@@ -24552,7 +27099,9 @@ impl Storm {
                 .border_1()
                 .border_color(rgb(if primary { ACCENT } else { BORDER }))
                 .when(primary, |d| d.bg(rgb(ACCENT)).text_color(rgb(SEL_TEXT)))
-                .when(!primary, |d| d.text_color(rgb(TEXT)).hover(|s| s.bg(rgb(HOVER))))
+                .when(!primary, |d| {
+                    d.text_color(rgb(TEXT)).hover(|s| s.bg(rgb(HOVER)))
+                })
                 .child(label)
         };
         div()
@@ -24562,12 +27111,15 @@ impl Storm {
             .items_start()
             .justify_center()
             .child(
-                div().absolute().inset_0().bg(rgba(0x00000088)).id("pa-backdrop").on_click(
-                    cx.listener(|this, _e, _w, cx| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba(0x00000088))
+                    .id("pa-backdrop")
+                    .on_click(cx.listener(|this, _e, _w, cx| {
                         this.push_ahead = false;
                         cx.notify();
-                    }),
-                ),
+                    })),
             )
             .child(
                 div()
@@ -24614,16 +27166,24 @@ impl Storm {
                                     cx.notify();
                                 },
                             )))
-                            .child(btn("pa-rebase", "Rebase & Push", false).on_click(cx.listener(
-                                |this, _e, _w, cx| {
-                                    this.push_ahead = false;
-                                    this.run_command("git pull --rebase && git push -u origin HEAD".into(), cx);
-                                },
-                            )))
+                            .child(
+                                btn("pa-rebase", "Rebase & Push", false).on_click(cx.listener(
+                                    |this, _e, _w, cx| {
+                                        this.push_ahead = false;
+                                        this.run_command(
+                                            "git pull --rebase && git push -u origin HEAD".into(),
+                                            cx,
+                                        );
+                                    },
+                                )),
+                            )
                             .child(btn("pa-merge", "Merge & Push", true).on_click(cx.listener(
                                 |this, _e, _w, cx| {
                                     this.push_ahead = false;
-                                    this.run_command("git pull --no-rebase && git push -u origin HEAD".into(), cx);
+                                    this.run_command(
+                                        "git pull --no-rebase && git push -u origin HEAD".into(),
+                                        cx,
+                                    );
                                 },
                             ))),
                     ),
@@ -24638,8 +27198,15 @@ impl Storm {
         let mut list = div().flex().flex_col().px_2().pb_2().gap_1();
         for (i, path) in self.mc_files.clone().into_iter().enumerate() {
             let rel = self.rel(&path);
-            let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| rel.clone());
-            let dir = rel.strip_suffix(&name).unwrap_or("").trim_end_matches('/').to_string();
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| rel.clone());
+            let dir = rel
+                .strip_suffix(&name)
+                .unwrap_or("")
+                .trim_end_matches('/')
+                .to_string();
             let btn = |id: (&'static str, usize), label: &str, accent: bool| {
                 div()
                     .id(id)
@@ -24666,15 +27233,33 @@ impl Storm {
                     .py_1()
                     .rounded_md()
                     .bg(rgb(BG))
-                    .child(div().font_family(ICON_FONT).text_size(px(12.)).text_color(rgb(GIT_DELETED)).child(IC_BRANCH))
+                    .child(
+                        div()
+                            .font_family(ICON_FONT)
+                            .text_size(px(12.))
+                            .text_color(rgb(GIT_DELETED))
+                            .child(IC_BRANCH),
+                    )
                     .child(
                         div()
                             .flex_grow(1.0)
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(13.)).text_color(rgb(TEXT)).truncate().child(name))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(TEXT))
+                                    .truncate()
+                                    .child(name),
+                            )
                             .when(!dir.is_empty(), |d| {
-                                d.child(div().text_size(px(10.)).text_color(rgb(MUTED)).truncate().child(dir))
+                                d.child(
+                                    div()
+                                        .text_size(px(10.))
+                                        .text_color(rgb(MUTED))
+                                        .truncate()
+                                        .child(dir),
+                                )
                             }),
                     )
                     .child(btn(("mc-ours", i), "Accept Yours", false).on_click(
@@ -24683,9 +27268,9 @@ impl Storm {
                     .child(btn(("mc-theirs", i), "Accept Theirs", false).on_click(
                         cx.listener(move |this, _e, _w, cx| this.mc_accept(pt.clone(), true, cx)),
                     ))
-                    .child(btn(("mc-edit", i), "Merge…", true).on_click(
-                        cx.listener(move |this, _e, window, cx| this.mc_edit(pe.clone(), window, cx)),
-                    )),
+                    .child(btn(("mc-edit", i), "Merge…", true).on_click(cx.listener(
+                        move |this, _e, window, cx| this.mc_edit(pe.clone(), window, cx),
+                    ))),
             );
         }
         div()
@@ -24742,15 +27327,24 @@ impl Storm {
             .flex_shrink_0()
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(div().font_family(ICON_FONT).text_color(rgb(MUTED)).child(IC_SEARCH))
             .child(
-                div().flex_grow(1.0).text_size(px(13.)).text_color(rgb(TEXT)).child(
-                    if self.proc_filter.is_empty() {
-                        div().text_color(rgb(MUTED)).child(format!("Filter processes…{}", self.caret()))
+                div()
+                    .font_family(ICON_FONT)
+                    .text_color(rgb(MUTED))
+                    .child(IC_SEARCH),
+            )
+            .child(
+                div()
+                    .flex_grow(1.0)
+                    .text_size(px(13.))
+                    .text_color(rgb(TEXT))
+                    .child(if self.proc_filter.is_empty() {
+                        div()
+                            .text_color(rgb(MUTED))
+                            .child(format!("Filter processes…{}", self.caret()))
                     } else {
                         div().child(self.proc_filter.render(self.caret(), SELECTION))
-                    },
-                ),
+                    }),
             )
             // scope toggles: this workspace ⊂ all TIDE ⊂ all system
             .child({
@@ -24763,7 +27357,9 @@ impl Storm {
                     .text_size(px(11.))
                     .cursor_pointer()
                     .when(on, |d| d.bg(rgb(ACCENT)).text_color(rgb(SEL_TEXT)))
-                    .when(!on, |d| d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(HOVER))))
+                    .when(!on, |d| {
+                        d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(HOVER)))
+                    })
                     .child("This workspace")
                     .on_click(cx.listener(|this, _e, _w, cx| {
                         this.proc_workspace_only = !this.proc_workspace_only;
@@ -24782,8 +27378,12 @@ impl Storm {
                     .rounded_md()
                     .text_size(px(11.))
                     .cursor_pointer()
-                    .when(on && !dimmed, |d| d.bg(rgb(ACCENT)).text_color(rgb(SEL_TEXT)))
-                    .when(!(on && !dimmed), |d| d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(HOVER))))
+                    .when(on && !dimmed, |d| {
+                        d.bg(rgb(ACCENT)).text_color(rgb(SEL_TEXT))
+                    })
+                    .when(!(on && !dimmed), |d| {
+                        d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(HOVER)))
+                    })
                     .child("TIDE only")
                     .on_click(cx.listener(|this, _e, _w, cx| {
                         this.proc_only_tide = !this.proc_only_tide;
@@ -24791,11 +27391,16 @@ impl Storm {
                         cx.notify();
                     }))
             })
-            .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(if sel_count > 0 {
-                format!("{} selected · {} processes", sel_count, total)
-            } else {
-                format!("{} processes", total)
-            }));
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTED))
+                    .child(if sel_count > 0 {
+                        format!("{} selected · {} processes", sel_count, total)
+                    } else {
+                        format!("{} processes", total)
+                    }),
+            );
 
         // column header
         let col_head = div()
@@ -24815,7 +27420,13 @@ impl Storm {
             .child(div().w(px(64.)).flex().justify_end().child("PID"))
             .child(div().w(px(90.)).child("User"));
 
-        let mut list = div().id("proc-list").flex().flex_col().flex_grow(1.0).min_h(px(0.)).overflow_y_scroll();
+        let mut list = div()
+            .id("proc-list")
+            .flex()
+            .flex_col()
+            .flex_grow(1.0)
+            .min_h(px(0.))
+            .overflow_y_scroll();
         for (i, p) in rows.iter().enumerate().take(800) {
             let selected = self.proc_selected.contains(&p.pid);
             let text = if selected { SEL_TEXT } else { TEXT };
@@ -24833,10 +27444,36 @@ impl Storm {
                     .when(!selected, |d| d.hover(|s| s.bg(rgb(HOVER))))
                     .cursor_pointer()
                     .text_size(px(12.))
-                    .child(div().flex_grow(1.0).truncate().text_color(rgb(text)).child(p.name.clone()))
-                    .child(div().w(px(90.)).flex().justify_end().text_color(rgb(if selected { SEL_TEXT } else { MUTED })).child(mem))
-                    .child(div().w(px(64.)).flex().justify_end().text_color(rgb(if selected { SEL_TEXT } else { MUTED })).child(p.pid.to_string()))
-                    .child(div().w(px(90.)).truncate().text_color(rgb(if selected { SEL_TEXT } else { MUTED })).child(p.user.clone()))
+                    .child(
+                        div()
+                            .flex_grow(1.0)
+                            .truncate()
+                            .text_color(rgb(text))
+                            .child(p.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .w(px(90.))
+                            .flex()
+                            .justify_end()
+                            .text_color(rgb(if selected { SEL_TEXT } else { MUTED }))
+                            .child(mem),
+                    )
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .flex()
+                            .justify_end()
+                            .text_color(rgb(if selected { SEL_TEXT } else { MUTED }))
+                            .child(p.pid.to_string()),
+                    )
+                    .child(
+                        div()
+                            .w(px(90.))
+                            .truncate()
+                            .text_color(rgb(if selected { SEL_TEXT } else { MUTED }))
+                            .child(p.user.clone()),
+                    )
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _w, cx| {
                         let m = ev.modifiers();
                         this.proc_select(i, m.shift, m.platform, cx);
@@ -24855,7 +27492,13 @@ impl Storm {
             .flex_shrink_0()
             .border_t_1()
             .border_color(rgb(BORDER))
-            .child(div().flex_grow(1.0).text_size(px(11.)).text_color(rgb(MUTED)).child("⌘/⇧-click multi-select  ·  ⌘R refresh  ·  ⌘⌫ kill"))
+            .child(
+                div()
+                    .flex_grow(1.0)
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTED))
+                    .child("⌘/⇧-click multi-select  ·  ⌘R refresh  ·  ⌘⌫ kill"),
+            )
             // Kill All: kills every process currently shown (after the filters)
             .child({
                 let mut b = div()
@@ -24869,14 +27512,19 @@ impl Storm {
                     .text_color(rgb(if total > 0 { GIT_DELETED } else { MUTED }))
                     .child(format!("Kill All ({total})"));
                 if total > 0 {
-                    b = b.cursor_pointer().hover(|s| s.bg(rgb(HOVER))).on_click(
-                        cx.listener(|this, _e, _w, cx| this.proc_kill_all(cx)),
-                    );
+                    b = b
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(HOVER)))
+                        .on_click(cx.listener(|this, _e, _w, cx| this.proc_kill_all(cx)));
                 }
                 b
             })
             .child({
-                let kill_label = if sel_count > 0 { format!("Kill ({})", sel_count) } else { "Kill".to_string() };
+                let kill_label = if sel_count > 0 {
+                    format!("Kill ({})", sel_count)
+                } else {
+                    "Kill".to_string()
+                };
                 let mut b = div()
                     .id("proc-kill")
                     .px_4()
@@ -24888,9 +27536,10 @@ impl Storm {
                     .text_color(rgb(if sel_count > 0 { SEL_TEXT } else { MUTED }))
                     .child(kill_label);
                 if sel_count > 0 {
-                    b = b.bg(rgb(GIT_DELETED)).cursor_pointer().on_click(
-                        cx.listener(|this, _e, _w, cx| this.proc_kill_selected(cx)),
-                    );
+                    b = b
+                        .bg(rgb(GIT_DELETED))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _e, _w, cx| this.proc_kill_selected(cx)));
                 }
                 b
             });
@@ -24903,12 +27552,15 @@ impl Storm {
             .items_start()
             .justify_center()
             .child(
-                div().absolute().inset_0().bg(rgba(0x00000088)).id("proc-backdrop").on_click(
-                    cx.listener(|this, _e, _w, cx| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba(0x00000088))
+                    .id("proc-backdrop")
+                    .on_click(cx.listener(|this, _e, _w, cx| {
                         this.proc_open = false;
                         cx.notify();
-                    }),
-                ),
+                    })),
             )
             .child(
                 div()
@@ -24942,7 +27594,11 @@ impl Storm {
         let h = 600.0_f32;
         let left = ((self.win_width - w) / 2.0).max(0.);
         let top = ((self.win_height - h) / 2.0).max(40.);
-        let target = self.push_target.strip_prefix("origin/").unwrap_or(&self.push_target).to_string();
+        let target = self
+            .push_target
+            .strip_prefix("origin/")
+            .unwrap_or(&self.push_target)
+            .to_string();
 
         // build the changed-file tree
         let mut root_node = ChangeDir::default();
@@ -24952,54 +27608,156 @@ impl Storm {
             root_node.insert(&comps, p.clone(), *s);
         }
         let mut rows = Vec::new();
-        flatten_changes(&root_node, Path::new(""), 0, &self.push_collapsed, &mut rows);
+        flatten_changes(
+            &root_node,
+            Path::new(""),
+            0,
+            &self.push_collapsed,
+            &mut rows,
+        );
         let file_count = self.push_files.len();
 
         // ── left: branch + commits ───────────────────────────────────────
         let all_sel = self.push_commit_sel.is_none();
-        let mut commits = div().id("push-commits").flex().flex_col().w(px(280.)).flex_shrink_0().min_h(px(0.)).overflow_y_scroll()
-            .border_r_1().border_color(rgb(BORDER))
+        let mut commits = div()
+            .id("push-commits")
+            .flex()
+            .flex_col()
+            .w(px(280.))
+            .flex_shrink_0()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .border_r_1()
+            .border_color(rgb(BORDER))
             .child(
                 // branch header doubles as "show all commits" (clears the filter)
-                div().id("push-branch").flex().flex_row().items_center().gap_2().h(px(26.)).px_3().cursor_pointer()
+                div()
+                    .id("push-branch")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .h(px(26.))
+                    .px_3()
+                    .cursor_pointer()
                     .when(all_sel, |d| d.bg(rgb(SELECTED_BG)))
                     .when(!all_sel, |d| d.hover(|s| s.bg(rgb(HOVER))))
                     .on_click(cx.listener(|this, _e, _w, cx| this.push_select_commit(None, cx)))
-                    .child(div().font_family(ICON_FONT).text_size(px(12.)).text_color(rgb(ACCENT)).child(IC_BRANCH))
-                    .child(div().text_size(px(12.)).text_color(rgb(if all_sel { SEL_TEXT } else { TEXT })).truncate().child(self.push_branch.clone())),
+                    .child(
+                        div()
+                            .font_family(ICON_FONT)
+                            .text_size(px(12.))
+                            .text_color(rgb(ACCENT))
+                            .child(IC_BRANCH),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(if all_sel { SEL_TEXT } else { TEXT }))
+                            .truncate()
+                            .child(self.push_branch.clone()),
+                    ),
             );
         for (i, (hash, subject)) in self.push_commits.iter().enumerate() {
             let sel = self.push_commit_sel.as_deref() == Some(hash.as_str());
             let sha = hash.clone();
             commits = commits.child(
-                div().id(("push-commit", i)).flex().flex_row().items_center().gap_2().h(px(22.)).pl(px(28.)).pr_3().cursor_pointer()
+                div()
+                    .id(("push-commit", i))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .h(px(22.))
+                    .pl(px(28.))
+                    .pr_3()
+                    .cursor_pointer()
                     .when(sel, |d| d.bg(rgb(SELECTED_BG)))
                     .when(!sel, |d| d.hover(|s| s.bg(rgb(HOVER))))
-                    .on_click(cx.listener(move |this, _e, _w, cx| this.push_select_commit(Some(sha.clone()), cx)))
-                    .child(div().flex_grow(1.0).text_size(px(12.)).text_color(rgb(if sel { SEL_TEXT } else { TEXT })).truncate().child(subject.clone()))
-                    .child(div().text_size(px(11.)).text_color(rgb(if sel { SEL_TEXT } else { MUTED })).child(hash.clone())),
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.push_select_commit(Some(sha.clone()), cx)
+                    }))
+                    .child(
+                        div()
+                            .flex_grow(1.0)
+                            .text_size(px(12.))
+                            .text_color(rgb(if sel { SEL_TEXT } else { TEXT }))
+                            .truncate()
+                            .child(subject.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(if sel { SEL_TEXT } else { MUTED }))
+                            .child(hash.clone()),
+                    ),
             );
         }
         if self.push_commits.is_empty() {
-            commits = commits.child(div().px_3().py_2().text_size(px(12.)).text_color(rgb(MUTED)).child("No commits ahead"));
+            commits = commits.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .child("No commits ahead"),
+            );
         }
 
         // ── right: changed-files tree ────────────────────────────────────
-        let mut tree = div().id("push-tree").flex().flex_col().flex_grow(1.0).min_h(px(0.)).overflow_y_scroll()
+        let mut tree = div()
+            .id("push-tree")
+            .flex()
+            .flex_col()
+            .flex_grow(1.0)
+            .min_h(px(0.))
+            .overflow_y_scroll()
             .child(
-                div().flex().flex_row().items_center().gap_2().h(px(26.)).px_3()
-                    .child(div().font_family(ICON_FONT).text_size(px(12.)).text_color(rgb(FOLDER_ICON)).child(IC_FOLDER))
-                    .child(div().text_size(px(12.)).text_color(rgb(TEXT)).child(target.clone()))
-                    .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(format!("{} files", file_count))),
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .h(px(26.))
+                    .px_3()
+                    .child(
+                        div()
+                            .font_family(ICON_FONT)
+                            .text_size(px(12.))
+                            .text_color(rgb(FOLDER_ICON))
+                            .child(IC_FOLDER),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(TEXT))
+                            .child(target.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .child(format!("{} files", file_count)),
+                    ),
             );
         for (i, row) in rows.into_iter().enumerate() {
             match row {
-                CommitRow::Dir { depth, key, label, .. } => {
+                CommitRow::Dir {
+                    depth, key, label, ..
+                } => {
                     let collapsed = self.push_collapsed.contains(&key);
                     let key_toggle = key.clone();
                     tree = tree.child(
-                        div().id(("push-dir", i)).flex().flex_row().items_center().gap_1().h(px(22.))
-                            .pl(px(20. + depth as f32 * 14.)).pr_2().cursor_pointer()
+                        div()
+                            .id(("push-dir", i))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .h(px(22.))
+                            .pl(px(20. + depth as f32 * 14.))
+                            .pr_2()
+                            .cursor_pointer()
                             .hover(|s| s.bg(rgb(HOVER)))
                             .on_click(cx.listener(move |this, _e, _w, cx| {
                                 if !this.push_collapsed.remove(&key_toggle) {
@@ -25007,12 +27765,31 @@ impl Storm {
                                 }
                                 cx.notify();
                             }))
-                            .child(div().w(px(14.)).flex().justify_center().text_size(px(12.)).text_color(rgb(DIR)).child(if collapsed { "▸" } else { "▾" }))
-                            .child(div().font_family(ICON_FONT).text_size(px(12.)).text_color(rgb(FOLDER_ICON)).child(IC_FOLDER))
+                            .child(
+                                div()
+                                    .w(px(14.))
+                                    .flex()
+                                    .justify_center()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(DIR))
+                                    .child(if collapsed { "▸" } else { "▾" }),
+                            )
+                            .child(
+                                div()
+                                    .font_family(ICON_FONT)
+                                    .text_size(px(12.))
+                                    .text_color(rgb(FOLDER_ICON))
+                                    .child(IC_FOLDER),
+                            )
                             .child(div().text_size(px(12.)).text_color(rgb(DIR)).child(label)),
                     );
                 }
-                CommitRow::File { depth, path, name, state } => {
+                CommitRow::File {
+                    depth,
+                    path,
+                    name,
+                    state,
+                } => {
                     let is_sel = self.push_selected.as_ref() == Some(&path);
                     let color = match state {
                         GitState::New => GIT_NEW,
@@ -25022,8 +27799,16 @@ impl Storm {
                     let (badge, badge_color) = ext_badge(&path);
                     let path_click = path.clone();
                     tree = tree.child(
-                        div().id(("push-file", i)).flex().flex_row().items_center().gap_1().h(px(22.))
-                            .pl(px(20. + depth as f32 * 14.)).pr_2().cursor_pointer()
+                        div()
+                            .id(("push-file", i))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .h(px(22.))
+                            .pl(px(20. + depth as f32 * 14.))
+                            .pr_2()
+                            .cursor_pointer()
                             .when(is_sel, |d| d.bg(rgb(SELECTED_BG)))
                             .when(!is_sel, |d| d.hover(|s| s.bg(rgb(HOVER))))
                             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _w, cx| {
@@ -25034,8 +27819,21 @@ impl Storm {
                                 cx.notify();
                             }))
                             .child(div().w(px(14.)))
-                            .child(div().w(px(16.)).flex().justify_center().text_size(px(9.)).text_color(rgb(if is_sel { SEL_TEXT } else { badge_color })).child(badge))
-                            .child(div().text_size(px(12.)).text_color(rgb(if is_sel { SEL_TEXT } else { color })).child(name)),
+                            .child(
+                                div()
+                                    .w(px(16.))
+                                    .flex()
+                                    .justify_center()
+                                    .text_size(px(9.))
+                                    .text_color(rgb(if is_sel { SEL_TEXT } else { badge_color }))
+                                    .child(badge),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(if is_sel { SEL_TEXT } else { color }))
+                                    .child(name),
+                            ),
                     );
                 }
             }
@@ -25043,55 +27841,139 @@ impl Storm {
 
         // ── footer ───────────────────────────────────────────────────────
         let push_tags = self.push_tags;
-        let footer = div().flex().flex_row().items_center().gap_3().h(px(48.)).px_4()
-            .border_t_1().border_color(rgb(BORDER))
+        let footer = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .h(px(48.))
+            .px_4()
+            .border_t_1()
+            .border_color(rgb(BORDER))
             .child(
-                div().id("push-tags").flex().flex_row().items_center().gap_2().cursor_pointer()
-                    .on_click(cx.listener(|this, _e, _w, cx| { this.push_tags = !this.push_tags; cx.notify(); }))
+                div()
+                    .id("push-tags")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.push_tags = !this.push_tags;
+                        cx.notify();
+                    }))
                     .child(
-                        div().size(px(14.)).flex().items_center().justify_center().rounded_sm().border_1()
+                        div()
+                            .size(px(14.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_sm()
+                            .border_1()
                             .border_color(rgb(if push_tags { ACCENT } else { MUTED }))
                             .when(push_tags, |d| d.bg(rgb(ACCENT)))
-                            .text_size(px(10.)).text_color(rgb(SEL_TEXT))
+                            .text_size(px(10.))
+                            .text_color(rgb(SEL_TEXT))
                             .child(if push_tags { "✓" } else { "" }),
                     )
-                    .child(div().text_size(px(12.)).text_color(rgb(TEXT)).child("Push tags")),
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(TEXT))
+                            .child("Push tags"),
+                    ),
             )
             .child(div().flex_1())
             .child(
-                div().id("push-cancel").px_4().py_1().rounded_md().border_1().border_color(rgb(BORDER))
-                    .text_color(rgb(TEXT)).cursor_pointer().hover(|s| s.bg(rgb(HOVER)))
+                div()
+                    .id("push-cancel")
+                    .px_4()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .text_color(rgb(TEXT))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(HOVER)))
                     .child("Cancel")
-                    .on_click(cx.listener(|this, _e, _w, cx| { this.push_open = false; cx.notify(); })),
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.push_open = false;
+                        cx.notify();
+                    })),
             )
             .child(
-                div().id("push-go").px_5().py_1().rounded_md().bg(rgb(ACCENT)).text_color(rgb(SEL_TEXT)).cursor_pointer()
+                div()
+                    .id("push-go")
+                    .px_5()
+                    .py_1()
+                    .rounded_md()
+                    .bg(rgb(ACCENT))
+                    .text_color(rgb(SEL_TEXT))
+                    .cursor_pointer()
                     .child("Push")
-                    .on_click(cx.listener(|this, _e, _w, cx| { this.do_push(cx); })),
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.do_push(cx);
+                    })),
             );
 
         // backdrop + centered panel
-        div().absolute().inset_0().flex().items_start().justify_center()
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_start()
+            .justify_center()
             .child(
-                div().absolute().inset_0().bg(rgba(0x00000088))
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba(0x00000088))
                     .id("push-backdrop")
-                    .on_click(cx.listener(|this, _e, _w, cx| { this.push_open = false; cx.notify(); })),
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.push_open = false;
+                        cx.notify();
+                    })),
             )
             .child(
-                div().absolute().left(px(left)).top(px(top)).w(px(w)).h(px(h))
-                    .bg(rgb(PANEL_BG)).border_1().border_color(rgb(BORDER)).rounded_lg().shadow_lg()
-                    .flex().flex_col()
+                div()
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(w))
+                    .h(px(h))
+                    .bg(rgb(PANEL_BG))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .rounded_lg()
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
                     .track_focus(&self.push_focus)
                     .on_key_down(cx.listener(Self::push_key))
                     // clicking inside the panel must not reach the dismiss backdrop
                     .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
                     .child(
-                        div().flex().items_center().justify_center().h(px(38.)).flex_shrink_0()
-                            .border_b_1().border_color(rgb(BORDER))
-                            .text_size(px(13.)).text_color(rgb(TEXT))
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(38.))
+                            .flex_shrink_0()
+                            .border_b_1()
+                            .border_color(rgb(BORDER))
+                            .text_size(px(13.))
+                            .text_color(rgb(TEXT))
                             .child(format!("Push Commits to {target}")),
                     )
-                    .child(div().flex().flex_row().flex_grow(1.0).min_h(px(0.)).child(commits).child(tree))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_grow(1.0)
+                            .min_h(px(0.))
+                            .child(commits)
+                            .child(tree),
+                    )
                     .child(footer),
             )
     }
@@ -25102,9 +27984,15 @@ impl Storm {
     /// renderer and the keyboard handler so the numbers always line up.
     fn editor_ctx_actions() -> [(&'static str, fn(&mut Self, &mut Window, &mut Context<Self>)); 9] {
         [
-            ("Reveal in Dir Tree", |this, window, cx| this.reveal_active_in_tree(window, cx)),
-            ("Reveal in Changes", |this, window, cx| this.reveal_active_in_changes(window, cx)),
-            ("Reveal in PR Review", |this, window, cx| this.reveal_active_in_pr(window, cx)),
+            ("Reveal in Dir Tree", |this, window, cx| {
+                this.reveal_active_in_tree(window, cx)
+            }),
+            ("Reveal in Changes", |this, window, cx| {
+                this.reveal_active_in_changes(window, cx)
+            }),
+            ("Reveal in PR Review", |this, window, cx| {
+                this.reveal_active_in_pr(window, cx)
+            }),
             ("Reveal in Finder", |this, _w, _cx| {
                 if let Some(p) = this.active_path().cloned() {
                     let _ = Command::new("open").arg("-R").arg(&p).spawn();
@@ -25112,7 +28000,9 @@ impl Storm {
             }),
             ("Copy Full Path", |this, _w, cx| {
                 if let Some(p) = this.active_path().cloned() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(p.to_string_lossy().to_string()));
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        p.to_string_lossy().to_string(),
+                    ));
                     this.show_flash("Full path copied", cx);
                 }
             }),
@@ -25127,8 +28017,12 @@ impl Storm {
                     window.focus(&this.confirm_focus, cx);
                 }
             }),
-            ("Comment on This Line", |this, window, cx| this.open_comment_prompt(window, cx)),
-            ("Close Tab", |this, window, cx| this.close_tab(this.active, window, cx)),
+            ("Comment on This Line", |this, window, cx| {
+                this.open_comment_prompt(window, cx)
+            }),
+            ("Close Tab", |this, window, cx| {
+                this.close_tab(this.active, window, cx)
+            }),
         ]
     }
 
@@ -25198,7 +28092,12 @@ impl Storm {
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(HOVER)))
                     // the number you can press to invoke the action
-                    .child(div().w(px(12.)).text_color(rgb(MUTED)).child(format!("{}", i + 1)))
+                    .child(
+                        div()
+                            .w(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child(format!("{}", i + 1)),
+                    )
                     .child(label)
                     .on_click(cx.listener(move |this, _e, window, cx| {
                         this.editor_ctx_run(i, window, cx);
@@ -25233,7 +28132,9 @@ impl Storm {
     }
 
     /// Right-click actions for the open menu. Operate on `tree_ctx_path`.
-    fn tree_ctx_actions(kind: CtxKind) -> Vec<(&'static str, fn(&mut Self, &mut Window, &mut Context<Self>))> {
+    fn tree_ctx_actions(
+        kind: CtxKind,
+    ) -> Vec<(&'static str, fn(&mut Self, &mut Window, &mut Context<Self>))> {
         if kind == CtxKind::AgentSel {
             return vec![
                 ("Comment on Selection", |this, window, cx| {
@@ -25252,18 +28153,20 @@ impl Storm {
             ];
         }
         if kind == CtxKind::ThreadReply {
-            return vec![
-                ("Copy", |this, _w, cx| {
-                    let Some(t) = this.ctx_reply.clone() else { return };
-                    cx.write_to_clipboard(ClipboardItem::new_string(t));
-                    this.show_flash("Copied", cx);
-                }),
-            ];
+            return vec![("Copy", |this, _w, cx| {
+                let Some(t) = this.ctx_reply.clone() else {
+                    return;
+                };
+                cx.write_to_clipboard(ClipboardItem::new_string(t));
+                this.show_flash("Copied", cx);
+            })];
         }
         if kind == CtxKind::Shot {
             return vec![
                 ("Copy Image", |this, _w, cx| {
-                    let Some(img) = this.ctx_shot.clone() else { return };
+                    let Some(img) = this.ctx_shot.clone() else {
+                        return;
+                    };
                     cx.write_to_clipboard(ClipboardItem::new_image(&img));
                     this.show_flash("Screenshot copied", cx);
                 }),
@@ -25306,7 +28209,9 @@ impl Storm {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                     this.show_flash(&format!("Copied {lines} lines"), cx);
                 }),
-                ("Show Raw (⌘⇧V)", |this, window, cx| this.toggle_md_preview(window, cx)),
+                ("Show Raw (⌘⇧V)", |this, window, cx| {
+                    this.toggle_md_preview(window, cx)
+                }),
             ];
         }
         if kind == CtxKind::PrTree {
@@ -25314,7 +28219,9 @@ impl Storm {
                 // the toolbar's copy, scoped: right-clicking a folder asks about
                 // that folder, which is the point of right-clicking it
                 ("Copy Changed Paths", |this, _w, cx| {
-                    let Some(under) = this.tree_ctx_path.clone() else { return };
+                    let Some(under) = this.tree_ctx_path.clone() else {
+                        return;
+                    };
                     let paths = this.changed_paths_under(&under);
                     if paths.is_empty() {
                         this.show_flash("No changed paths there", cx);
@@ -25322,13 +28229,20 @@ impl Storm {
                     }
                     let n = paths.len();
                     cx.write_to_clipboard(ClipboardItem::new_string(paths.join("\n")));
-                    this.show_flash(&format!("Copied {n} path{}", if n == 1 { "" } else { "s" }), cx);
+                    this.show_flash(
+                        &format!("Copied {n} path{}", if n == 1 { "" } else { "s" }),
+                        cx,
+                    );
                 }),
                 ("Copy All Changed Paths", |this, _w, cx| {
-                    let paths: Vec<String> = this.pr_shown_files.iter().map(|p| this.rel(p)).collect();
+                    let paths: Vec<String> =
+                        this.pr_shown_files.iter().map(|p| this.rel(p)).collect();
                     let n = paths.len();
                     cx.write_to_clipboard(ClipboardItem::new_string(paths.join("\n")));
-                    this.show_flash(&format!("Copied {n} path{}", if n == 1 { "" } else { "s" }), cx);
+                    this.show_flash(
+                        &format!("Copied {n} path{}", if n == 1 { "" } else { "s" }),
+                        cx,
+                    );
                 }),
                 ("Reveal in Finder", |this, _w, _cx| {
                     if let Some(p) = this.tree_ctx_path.clone() {
@@ -25359,7 +28273,9 @@ impl Storm {
             ];
         }
         vec![
-            ("New File", |this, window, cx| this.open_new_file_prompt(window, cx)),
+            ("New File", |this, window, cx| {
+                this.open_new_file_prompt(window, cx)
+            }),
             // copy and paste against the system pasteboard, so Finder is on the
             // other end of both
             ("Copy", |this, _w, cx| {
@@ -25389,7 +28305,9 @@ impl Storm {
             }),
             ("Copy Full Path", |this, _w, cx| {
                 if let Some(p) = this.tree_ctx_path.clone() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(p.to_string_lossy().to_string()));
+                    cx.write_to_clipboard(ClipboardItem::new_string(
+                        p.to_string_lossy().to_string(),
+                    ));
                     this.show_flash("Full path copied", cx);
                 }
             }),
@@ -25424,7 +28342,13 @@ impl Storm {
     }
 
     /// Open the file-level context menu for `path` at the click position.
-    fn open_review_ctx(&mut self, path: PathBuf, pos: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+    fn open_review_ctx(
+        &mut self,
+        path: PathBuf,
+        pos: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.tree_ctx = Some(pos);
         self.tree_ctx_path = Some(path);
         self.tree_ctx_kind = CtxKind::ReviewFile;
@@ -25502,7 +28426,12 @@ impl Storm {
                     .text_color(rgb(TEXT))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(HOVER)))
-                    .child(div().w(px(12.)).text_color(rgb(MUTED)).child(format!("{}", i + 1)))
+                    .child(
+                        div()
+                            .w(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child(format!("{}", i + 1)),
+                    )
                     .child(label)
                     .on_click(cx.listener(move |this, _e, window, cx| {
                         this.tree_ctx_run(i, window, cx);
@@ -25546,7 +28475,10 @@ impl Storm {
         let is_dir = path.is_dir();
         let kind = if is_dir { "folder" } else { "file" };
         let body = if is_dir {
-            format!("“{}” and all its contents will be permanently deleted.", name)
+            format!(
+                "“{}” and all its contents will be permanently deleted.",
+                name
+            )
         } else {
             format!("“{}” will be permanently deleted.", name)
         };
@@ -25628,7 +28560,10 @@ impl Storm {
 
     fn render_confirm_revert(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let path = self.confirm_revert.clone().unwrap_or_default();
-        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
         let w = 400.0_f32;
         let left = ((self.win_width - w) / 2.0).max(0.);
         div()
@@ -25645,14 +28580,25 @@ impl Storm {
             .flex_col()
             .track_focus(&self.confirm_focus)
             .on_key_down(cx.listener(Self::revert_key))
-            .child(div().px_4().pt_3().pb_1().text_size(px(13.)).text_color(rgb(TEXT)).child("Revert file?"))
+            .child(
+                div()
+                    .px_4()
+                    .pt_3()
+                    .pb_1()
+                    .text_size(px(13.))
+                    .text_color(rgb(TEXT))
+                    .child("Revert file?"),
+            )
             .child(
                 div()
                     .px_4()
                     .pb_3()
                     .text_size(px(12.))
                     .text_color(rgb(MUTED))
-                    .child(format!("“{}” will be restored to HEAD. Uncommitted changes will be lost.", name)),
+                    .child(format!(
+                        "“{}” will be restored to HEAD. Uncommitted changes will be lost.",
+                        name
+                    )),
             )
             .child(
                 div()
@@ -25690,7 +28636,9 @@ impl Storm {
                             .text_color(rgb(SEL_TEXT))
                             .cursor_pointer()
                             .child("Revert")
-                            .on_click(cx.listener(|this, _ev, window, cx| this.do_revert(window, cx))),
+                            .on_click(
+                                cx.listener(|this, _ev, window, cx| this.do_revert(window, cx)),
+                            ),
                     ),
             )
     }
@@ -25761,7 +28709,13 @@ impl Storm {
                             .justify_center()
                             .when(on, |d| d.bg(rgb(ACCENT)))
                             .when(on, |d| {
-                                d.child(div().font_family(ICON_FONT).text_size(px(10.)).text_color(rgb(SEL_TEXT)).child(IC_CHECK))
+                                d.child(
+                                    div()
+                                        .font_family(ICON_FONT)
+                                        .text_size(px(10.))
+                                        .text_color(rgb(SEL_TEXT))
+                                        .child(IC_CHECK),
+                                )
                             }),
                     )
                     .child(
@@ -25832,7 +28786,14 @@ impl Storm {
                 // autocomplete list of matching open milestones
                 let sugg = self.prc_suggestions();
                 (!sugg.is_empty()).then(|| {
-                    let mut list = div().id("prc-ms").mx_3().mb_1().flex().flex_col().max_h(px(160.)).overflow_y_scroll();
+                    let mut list = div()
+                        .id("prc-ms")
+                        .mx_3()
+                        .mb_1()
+                        .flex()
+                        .flex_col()
+                        .max_h(px(160.))
+                        .overflow_y_scroll();
                     for (i, m) in sugg.iter().enumerate().take(50) {
                         let selected = i == self.prc_sel;
                         let title = m.clone();
@@ -25844,8 +28805,12 @@ impl Storm {
                                 .rounded_md()
                                 .text_size(px(12.))
                                 .cursor_pointer()
-                                .when(selected, |d| d.bg(rgb(SELECTED_BG)).text_color(rgb(SEL_TEXT)))
-                                .when(!selected, |d| d.text_color(rgb(TEXT)).hover(|s| s.bg(rgb(HOVER))))
+                                .when(selected, |d| {
+                                    d.bg(rgb(SELECTED_BG)).text_color(rgb(SEL_TEXT))
+                                })
+                                .when(!selected, |d| {
+                                    d.text_color(rgb(TEXT)).hover(|s| s.bg(rgb(HOVER)))
+                                })
                                 .child(title.clone())
                                 .on_click(cx.listener(move |this, _e, _w, cx| {
                                     this.prc_open = false;
@@ -25910,7 +28875,9 @@ impl Storm {
                     .text_size(px(12.))
                     .text_color(rgb(TEXT))
                     .child(if self.runc_query.is_empty() {
-                        div().text_color(rgb(MUTED)).child(format!("{}e.g. wippp --ms 6.5.4", self.caret()))
+                        div()
+                            .text_color(rgb(MUTED))
+                            .child(format!("{}e.g. wippp --ms 6.5.4", self.caret()))
                     } else {
                         div().child(self.runc_query.render(self.caret(), SELECTION))
                     }),
@@ -25988,10 +28955,15 @@ impl Storm {
         }
         if total == 0 {
             list = list.child(
-                div().px_3().py_3().text_size(px(12.)).text_color(rgb(MUTED)).child(
-                    "Nothing yet. A commit, a push, a merge, a message to the agent, what \
+                div()
+                    .px_3()
+                    .py_3()
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .child(
+                        "Nothing yet. A commit, a push, a merge, a message to the agent, what \
                      the agent said back and a review all write a line here as they happen.",
-                ),
+                    ),
             );
         }
 
@@ -26040,7 +29012,10 @@ impl Storm {
                                     let n = this.steps.len();
                                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                                     this.show_flash(
-                                        &format!("Copied {n} step{}", if n == 1 { "" } else { "s" }),
+                                        &format!(
+                                            "Copied {n} step{}",
+                                            if n == 1 { "" } else { "s" }
+                                        ),
                                         cx,
                                     );
                                 })),
@@ -26072,8 +29047,10 @@ impl Storm {
         for (i, st) in filtered.iter().enumerate() {
             let sel = i == self.hist_sel;
             let path = PathBuf::from(&st.root);
-            let folder =
-                path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let folder = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
             let here = open_now.iter().any(|r| *r == canon(&path));
             let gone = !path.is_dir();
             // three states worth telling apart: loaded right now, still the
@@ -26105,7 +29082,13 @@ impl Storm {
                             .flex_shrink_0()
                             .font_family(ICON_FONT)
                             .text_size(px(12.))
-                            .text_color(rgb(if sel { SEL_TEXT } else if st.is_open() { FOLDER_ICON } else { MUTED }))
+                            .text_color(rgb(if sel {
+                                SEL_TEXT
+                            } else if st.is_open() {
+                                FOLDER_ICON
+                            } else {
+                                MUTED
+                            }))
                             .child(if st.is_open() { IC_FOLDER } else { IC_HISTORY }),
                     )
                     .child(
@@ -26130,7 +29113,9 @@ impl Storm {
                                 .child(st.subtitle.clone()),
                         )
                     })
-                    .when(st.subtitle.is_empty(), |d| d.child(div().flex_grow(1.0).min_w(px(0.))))
+                    .when(st.subtitle.is_empty(), |d| {
+                        d.child(div().flex_grow(1.0).min_w(px(0.)))
+                    })
                     .when(!st.branch.is_empty(), |d| {
                         d.child(
                             div()
@@ -26269,7 +29254,9 @@ impl Storm {
         let raw = self.newproj_path.text.trim();
         let valid = !raw.is_empty()
             && PathBuf::from(if let Some(r) = raw.strip_prefix("~/") {
-                std::env::var("HOME").map(|h| format!("{h}/{r}")).unwrap_or_else(|_| raw.to_string())
+                std::env::var("HOME")
+                    .map(|h| format!("{h}/{r}"))
+                    .unwrap_or_else(|_| raw.to_string())
             } else {
                 raw.to_string()
             })
@@ -26331,16 +29318,23 @@ impl Storm {
             .border_color(rgb(if valid { ACCENT } else { BORDER }))
             .text_color(rgb(if valid { SEL_TEXT } else { MUTED }))
             .when(valid, |d| {
-                d.bg(rgb(ACCENT)).cursor_pointer().hover(|s| s.bg(rgb(ACCENT))).on_click(
-                    cx.listener(|this, _e, _w, cx| this.newproj_submit(cx)),
-                )
+                d.bg(rgb(ACCENT))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(ACCENT)))
+                    .on_click(cx.listener(|this, _e, _w, cx| this.newproj_submit(cx)))
             })
             .child("Open");
 
         // recent projects (most recent first, filtered by the typed text) — click
         // or arrow+enter to open; capped at 20
         let filtered = self.newproj_filtered();
-        let mut recents = div().id("newproj-recents").flex().flex_col().max_h(px(480.)).overflow_y_scroll().pb_2();
+        let mut recents = div()
+            .id("newproj-recents")
+            .flex()
+            .flex_col()
+            .max_h(px(480.))
+            .overflow_y_scroll()
+            .pb_2();
         if !self.newproj_recents.is_empty() {
             recents = recents.child(
                 div()
@@ -26357,8 +29351,14 @@ impl Storm {
                     }),
             );
             for (i, p) in filtered.iter().enumerate() {
-                let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                let dir = p.parent().map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
+                let name = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let dir = p
+                    .parent()
+                    .map(|d| d.to_string_lossy().to_string())
+                    .unwrap_or_default();
                 let path = p.clone();
                 let sel = i == self.newproj_sel;
                 // compare canonicalised, so ~/dev/x and a symlinked path match
@@ -26397,8 +29397,20 @@ impl Storm {
                         .when(free && !sel, |d| d.bg(rgba(FREE_TINT)))
                         .when(sel, |d| d.bg(rgb(SELECTED_BG)))
                         .when(!sel, |d| d.hover(|s| s.bg(rgb(HOVER))))
-                        .child(div().font_family(ICON_FONT).text_size(px(12.)).text_color(rgb(FOLDER_ICON)).child(IC_FOLDER))
-                        .child(div().flex_shrink_0().text_size(px(12.)).text_color(rgb(if sel { SEL_TEXT } else { TEXT })).child(name))
+                        .child(
+                            div()
+                                .font_family(ICON_FONT)
+                                .text_size(px(12.))
+                                .text_color(rgb(FOLDER_ICON))
+                                .child(IC_FOLDER),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(12.))
+                                .text_color(rgb(if sel { SEL_TEXT } else { TEXT }))
+                                .child(name),
+                        )
                         // the workspace title tells you which piece of work lives
                         // in this folder — the whole point of picking one
                         .when_some(title, |d, (t, live)| {
@@ -26417,7 +29429,14 @@ impl Storm {
                                     .child(t),
                             )
                         })
-                        .child(div().flex_grow(1.0).text_size(px(11.)).text_color(rgb(MUTED)).truncate().child(dir))
+                        .child(
+                            div()
+                                .flex_grow(1.0)
+                                .text_size(px(11.))
+                                .text_color(rgb(MUTED))
+                                .truncate()
+                                .child(dir),
+                        )
                         // nobody is working in it: the same badge, and the same
                         // word, the switcher uses
                         .when(free, |d| d.child(idle_badge(9.)))
@@ -26603,12 +29622,11 @@ impl Storm {
                     .cursor_pointer()
                     .when(on, |d| d.bg(rgb(SELECTED_BG)))
                     .hover(|s| s.bg(rgb(if on { SELECTED_BG } else { HOVER })))
-                    .child(
-                        div()
-                            .size(px(6.))
-                            .rounded_full()
-                            .bg(rgb(if busy { GIT_NEW } else { BORDER })),
-                    )
+                    .child(div().size(px(6.)).rounded_full().bg(rgb(if busy {
+                        GIT_NEW
+                    } else {
+                        BORDER
+                    })))
                     .child(
                         div()
                             .flex_grow(1.0)
@@ -26680,13 +29698,23 @@ impl Storm {
     /// The tour drawn as what it is: files, in the order the work moves through
     /// them, joined by the arrows the tour takes. The file you are standing in
     /// is lit, and so is the stop inside it.
-    fn render_tour_map(&self, w: &Walk, accent: u32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn render_tour_map(
+        &self,
+        w: &Walk,
+        accent: u32,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         fn map_arrow(lit: bool, accent: u32) -> Div {
             div()
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(div().w(px(2.)).h(px(10.)).bg(rgb(if lit { accent } else { BORDER })))
+                .child(
+                    div()
+                        .w(px(2.))
+                        .h(px(10.))
+                        .bg(rgb(if lit { accent } else { BORDER })),
+                )
                 .child(
                     div()
                         .text_size(px(9.))
@@ -26747,7 +29775,11 @@ impl Storm {
                 group = n.group.trim().to_string();
                 prev_shown = false;
                 open = group.is_empty()
-                    || self.tour_group_open.get(&group).copied().unwrap_or(group == cur_group);
+                    || self
+                        .tour_group_open
+                        .get(&group)
+                        .copied()
+                        .unwrap_or(group == cur_group);
                 if !group.is_empty() {
                     let standing_in = group == cur_group;
                     let files = nodes.iter().filter(|m| m.group.trim() == group).count();
@@ -26816,8 +29848,7 @@ impl Storm {
                                 "Open this part"
                             }))
                             .on_click(cx.listener(move |this, _e, _w, cx| {
-                                let now =
-                                    this.tour_group_open.get(&g).copied().unwrap_or(g == cur);
+                                let now = this.tour_group_open.get(&g).copied().unwrap_or(g == cur);
                                 this.tour_group_open.insert(g.clone(), !now);
                                 cx.notify();
                             })),
@@ -26831,7 +29862,10 @@ impl Storm {
             // before the box so a folded part leaves no arrow pointing at
             // nothing
             if prev_shown {
-                col = col.child(map_arrow(here.is_some_and(|h| h == ni || h + 1 == ni), accent));
+                col = col.child(map_arrow(
+                    here.is_some_and(|h| h == ni || h + 1 == ni),
+                    accent,
+                ));
             }
             let mut box_ = div()
                 .id(("tour-map-node", ni))
@@ -26893,8 +29927,7 @@ impl Storm {
                         // marked one at a time is why nobody marks them
                         .child({
                             let steps = n.steps.clone();
-                            let all = !steps.is_empty()
-                                && steps.iter().all(|i| w.seen.contains(i));
+                            let all = !steps.is_empty() && steps.iter().all(|i| w.seen.contains(i));
                             div()
                                 .id(("tour-seen", ni))
                                 .occlude()
@@ -26951,57 +29984,60 @@ impl Storm {
                             )
                         }),
                 )
-                .when(!n.dir.is_empty() || stat.is_some() || !pkg.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_1p5()
-                            // the package first: in a monorepo it is the part
-                            // that says where you are, and the tail below it
-                            // only says which of a dozen index.ts this is
-                            .when(!pkg.is_empty(), |d| {
-                                d.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .bg(rgb(HOVER))
-                                        .text_size(px(11.))
-                                        .text_color(rgb(DIR))
-                                        .child(pkg.clone()),
-                                )
-                            })
-                            .child(
-                                div()
-                                    .flex_grow(1.0)
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .font_family("Menlo")
-                                    .text_size(px(9.))
-                                    .text_color(rgb(MUTED))
-                                    .child(dir_tail(&n.dir, 2)),
-                            )
-                            // what this file costs, the way the PR tree puts it
-                            .when_some(stat, |d, (add, del)| {
-                                d.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_size(px(9.))
-                                        .text_color(rgb(GIT_NEW))
-                                        .child(format!("+{add}")),
-                                )
+                .when(
+                    !n.dir.is_empty() || stat.is_some() || !pkg.is_empty(),
+                    |d| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1p5()
+                                // the package first: in a monorepo it is the part
+                                // that says where you are, and the tail below it
+                                // only says which of a dozen index.ts this is
+                                .when(!pkg.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .px_1()
+                                            .rounded_sm()
+                                            .bg(rgb(HOVER))
+                                            .text_size(px(11.))
+                                            .text_color(rgb(DIR))
+                                            .child(pkg.clone()),
+                                    )
+                                })
                                 .child(
                                     div()
-                                        .flex_shrink_0()
+                                        .flex_grow(1.0)
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .font_family("Menlo")
                                         .text_size(px(9.))
-                                        .text_color(rgb(GIT_DELETED))
-                                        .child(format!("−{del}")),
+                                        .text_color(rgb(MUTED))
+                                        .child(dir_tail(&n.dir, 2)),
                                 )
-                            }),
-                    )
-                });
+                                // what this file costs, the way the PR tree puts it
+                                .when_some(stat, |d, (add, del)| {
+                                    d.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(px(9.))
+                                            .text_color(rgb(GIT_NEW))
+                                            .child(format!("+{add}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(px(9.))
+                                            .text_color(rgb(GIT_DELETED))
+                                            .child(format!("−{del}")),
+                                    )
+                                }),
+                        )
+                    },
+                );
             // the stops this file holds, as chips: the route through the file
             let mut chips = div().flex().flex_row().flex_wrap().gap(px(3.));
             for &si in &n.steps {
@@ -27011,7 +30047,11 @@ impl Storm {
                     .stops
                     .get(si)
                     .map(|s| {
-                        if s.title.trim().is_empty() { s.said.clone() } else { s.title.clone() }
+                        if s.title.trim().is_empty() {
+                            s.said.clone()
+                        } else {
+                            s.title.clone()
+                        }
                     })
                     .unwrap_or_default();
                 chips = chips.child(
@@ -27038,12 +30078,19 @@ impl Storm {
                         } else {
                             MUTED
                         }))
-                        .hover(|s| s.bg(rgb(if cur { SELECTED_BG } else { HOVER })).text_color(rgb(TEXT)))
+                        .hover(|s| {
+                            s.bg(rgb(if cur { SELECTED_BG } else { HOVER }))
+                                .text_color(rgb(TEXT))
+                        })
                         .child(format!("{}", si + 1))
                         .tooltip(tip_owned(format!(
                             "{}. {title}{}",
                             si + 1,
-                            if read { "  ·  read  ·  ⌥click to put it back" } else { "  ·  ⌥click to mark it read" }
+                            if read {
+                                "  ·  read  ·  ⌥click to put it back"
+                            } else {
+                                "  ·  ⌥click to mark it read"
+                            }
                         )))
                         .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                             // ⌥click marks it without going there: the stop you
@@ -27108,7 +30155,10 @@ impl Storm {
         let here = match extra {
             true => format!(
                 "{} {pos}/{total}",
-                w.stops.get(w.at).map(|s| s.group.trim()).unwrap_or_default()
+                w.stops
+                    .get(w.at)
+                    .map(|s| s.group.trim())
+                    .unwrap_or_default()
             ),
             false => format!("{pos}/{total}"),
         };
@@ -27116,7 +30166,11 @@ impl Storm {
             0 => here,
             r => format!("{here} · {r} read"),
         };
-        let accent = if w.tour.is_some() { TOUR_MARK } else { COMMENT_MARK };
+        let accent = if w.tour.is_some() {
+            TOUR_MARK
+        } else {
+            COMMENT_MARK
+        };
         let mut list = div()
             .id("tour-steps")
             .flex()
@@ -27127,7 +30181,11 @@ impl Storm {
         for (i, s) in w.stops.iter().enumerate() {
             let on = i == w.at;
             let read = w.seen.contains(&i);
-            let label = if s.title.trim().is_empty() { s.said.clone() } else { s.title.clone() };
+            let label = if s.title.trim().is_empty() {
+                s.said.clone()
+            } else {
+                s.title.clone()
+            };
             list = list.child(
                 div()
                     .id(("tour-step", i))
@@ -27189,9 +30247,9 @@ impl Storm {
                                 this.mark_stops_seen(vec![i], !read, cx)
                             })),
                     )
-                    .on_click(cx.listener(move |this, _e, window, cx| {
-                        this.goto_walk_stop(i, window, cx)
-                    })),
+                    .on_click(
+                        cx.listener(move |this, _e, window, cx| this.goto_walk_stop(i, window, cx)),
+                    ),
             );
         }
         Some(
@@ -27339,7 +30397,11 @@ impl Storm {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let w = self.walk.as_ref()?;
-        let accent = if w.tour.is_some() { TOUR_MARK } else { COMMENT_MARK };
+        let accent = if w.tour.is_some() {
+            TOUR_MARK
+        } else {
+            COMMENT_MARK
+        };
         let name = w.tour.clone().unwrap_or_else(|| "This answer".to_string());
         let (n, files) = (w.stops.len(), tour_nodes(&w.stops).len());
         let notes = self.tour_notes(w);
@@ -27374,9 +30436,8 @@ impl Storm {
                 .when(start, |d| {
                     // the whole card is the button: reading it is deciding to
                     // walk it, and aiming for a 70px target to say so is friction
-                    d.cursor_pointer().on_click(cx.listener(|this, _e, window, cx| {
-                        this.step_walk(1, window, cx)
-                    }))
+                    d.cursor_pointer()
+                        .on_click(cx.listener(|this, _e, window, cx| this.step_walk(1, window, cx)))
                 })
                 .px_3()
                 .py_2p5()
@@ -27393,11 +30454,11 @@ impl Storm {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .text_color(rgb(accent))
-                                .child(if start { "The tour" } else { "End of the tour" }),
-                        )
+                        .child(div().text_color(rgb(accent)).child(if start {
+                            "The tour"
+                        } else {
+                            "End of the tour"
+                        }))
                         .child(
                             div()
                                 .flex_grow(1.0)
@@ -27437,12 +30498,12 @@ impl Storm {
                                 .gap_1()
                                 .flex_grow(1.0)
                                 .min_w(px(0.))
-                                .child(
-                                    div().text_size(px(12.)).text_color(rgb(TEXT)).child(format!(
+                                .child(div().text_size(px(12.)).text_color(rgb(TEXT)).child(
+                                    format!(
                                         "{n} stops across {files} visit{}",
                                         if files == 1 { "" } else { "s" }
-                                    )),
-                                )
+                                    ),
+                                ))
                                 .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(
                                     if start {
                                         format!("Starts in {first}")
@@ -27451,7 +30512,9 @@ impl Storm {
                                             0 => "Nothing written down along the way.".to_string(),
                                             1 => "One note is waiting to go to the agent."
                                                 .to_string(),
-                                            k => format!("{k} notes are waiting to go to the agent."),
+                                            k => {
+                                                format!("{k} notes are waiting to go to the agent.")
+                                            }
                                         }
                                     },
                                 )),
@@ -27469,17 +30532,19 @@ impl Storm {
                             ))
                         })
                         .when(!start, |d| {
-                            d.child(btn("bookend-again", "⟲ Walk it again".into(), false).on_click(
-                                cx.listener(|this, _e, window, cx| {
-                                    if let Some(w) = this.walk.as_mut() {
-                                        w.intro = true;
-                                        w.done = false;
-                                        w.at = 0;
-                                    }
-                                    let _ = window;
-                                    cx.notify();
-                                }),
-                            ))
+                            d.child(
+                                btn("bookend-again", "⟲ Walk it again".into(), false).on_click(
+                                    cx.listener(|this, _e, window, cx| {
+                                        if let Some(w) = this.walk.as_mut() {
+                                            w.intro = true;
+                                            w.done = false;
+                                            w.at = 0;
+                                        }
+                                        let _ = window;
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
                         })
                         .when(!start && notes > 0, |d| {
                             d.child(
@@ -27492,13 +30557,19 @@ impl Storm {
                                     true,
                                 )
                                 .on_click(
-                                    cx.listener(|this, _e, window, cx| this.send_review(window, cx)),
+                                    cx.listener(|this, _e, window, cx| {
+                                        this.send_review(window, cx)
+                                    }),
                                 ),
                             )
                         })
                         .child(div().flex_grow(1.0))
                         .child(div().text_size(px(10.)).text_color(rgb(LINE_NUMBER)).child(
-                            if start { "⌥] to step through it" } else { "‹ back to the last stop" },
+                            if start {
+                                "⌥] to step through it"
+                            } else {
+                                "‹ back to the last stop"
+                            },
                         ))
                         .when(!start && has_id, |d| {
                             d.child(
@@ -27522,11 +30593,9 @@ impl Storm {
                 .into_any_element(),
         )
     }
-
 }
 
 impl Storm {
-
     /// Where the tour card sits: `(left, top, width)` in window space, directly
     /// under the stop's last line. `None` when the stop's file isn't the one on
     /// screen, or its lines are scrolled out of view — the strip then carries
@@ -27543,7 +30612,11 @@ impl Storm {
         // carrying a before/after takes the whole pane: that block is two
         // columns of code side by side, and 760px leaves each of them a
         // keyhole. A card that is only words keeps the reading width.
-        let full = if self.stop_diff.is_empty() { TOUR_CARD_W } else { avail };
+        let full = if self.stop_diff.is_empty() {
+            TOUR_CARD_W
+        } else {
+            avail
+        };
         let want = self.card_width.unwrap_or(full);
         let width = (avail - RC_BOX_PAD * 2.0).clamp(280.0, want.max(280.0));
         Some((x + RC_BOX_PAD, y + h + TOUR_CARD_VPAD, width))
@@ -27553,7 +30626,11 @@ impl Storm {
     /// about, in the space the editor carved out under the stop. The strip at
     /// the bottom of the window is for where you are in the tour; this is for
     /// what you're meant to see here.
-    fn render_tour_card(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn render_tour_card(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
         // before `tour_card_at`, which sizes the card by whether there is a
         // before/after to put in it
         self.ensure_stop_diff();
@@ -27601,7 +30678,11 @@ impl Storm {
         // own numbering would collide with
         let step = w.at + 1;
         let tour = w.tour.clone();
-        let accent = if tour.is_some() { TOUR_MARK } else { COMMENT_MARK };
+        let accent = if tour.is_some() {
+            TOUR_MARK
+        } else {
+            COMMENT_MARK
+        };
         // the lines this card is about, so a measurement is only ever used for
         // the stop it was taken on
         let key = w.here.clone()?;
@@ -27616,12 +30697,15 @@ impl Storm {
         // the stop a part begins on, so the cue is still there once the flash
         // has gone
         let group_starts = !group.is_empty()
-            && (w.at == 0
-                || w.stops.get(w.at - 1).map(|p| p.group.trim()) != Some(group.as_str()));
+            && (w.at == 0 || w.stops.get(w.at - 1).map(|p| p.group.trim()) != Some(group.as_str()));
         // which part this is, for the band the card opens a part with
         let part_of = group_starts.then(|| {
             let parts = tour_groups(&w.stops);
-            let at = parts.iter().position(|g| *g == group).map(|i| i + 1).unwrap_or(0);
+            let at = parts
+                .iter()
+                .position(|g| *g == group)
+                .map(|i| i + 1)
+                .unwrap_or(0);
             (at, parts.len())
         });
         // where this stop is, in the colour the file's name carries everywhere
@@ -27654,13 +30738,20 @@ impl Storm {
             .stop_thread(stop)
             .map(|c| {
                 let mut t = vec![(true, c.text.clone(), false)];
-                t.extend(c.replies.iter().map(|r| (r.who == "you", r.text.clone(), false)));
+                t.extend(
+                    c.replies
+                        .iter()
+                        .map(|r| (r.who == "you", r.text.clone(), false)),
+                );
                 t
             })
             .unwrap_or_default();
         // a note left at this line is one thread; what you typed in the card's
         // own box is the other, and on the card they read as one conversation
-        if let Some(asked) = self.stop_asks.get(&(w.id.clone().unwrap_or_default(), w.at)) {
+        if let Some(asked) = self
+            .stop_asks
+            .get(&(w.id.clone().unwrap_or_default(), w.at))
+        {
             for turn in &asked.turns {
                 thread.push((true, turn.q.clone(), false));
                 let answer = turn.answer.trim().to_string();
@@ -27687,9 +30778,17 @@ impl Storm {
         // what the questions asked at this stop have cost between them
         let thread_cost = cost_chip(
             "stop-ask-cost",
-            self.spent_on(&format!("stop:{}:{}", w.id.clone().unwrap_or_default(), w.at)),
+            self.spent_on(&format!(
+                "stop:{}:{}",
+                w.id.clone().unwrap_or_default(),
+                w.at
+            )),
         );
-        let arrow = |id: &'static str, glyph: &'static str, hint: &'static str, dir: i32, cx: &mut Context<Self>| {
+        let arrow = |id: &'static str,
+                     glyph: &'static str,
+                     hint: &'static str,
+                     dir: i32,
+                     cx: &mut Context<Self>| {
             div()
                 .id(id)
                 .size(px(22.))
@@ -27981,43 +31080,38 @@ impl Storm {
                     )
                 })
                 .when(!points_at.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap_1p5()
-                            .children(points_at.iter().map(|(i, base, behind)| {
-                                let (i, behind) = (*i, *behind);
-                                div()
-                                    .id(("card-points", i))
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_1()
-                                    .px_1p5()
-                                    .rounded_md()
-                                    .cursor_pointer()
-                                    .bg(rgb(BG))
-                                    .text_size(px(10.))
-                                    .text_color(rgb(MUTED))
-                                    .hover(|s| s.text_color(rgb(TEXT)))
-                                    .child(
-                                        div()
-                                            .text_color(rgb(if behind { MUTED } else { accent }))
-                                            .child(if behind { "←" } else { "→" }),
-                                    )
-                                    .child(format!("{} {base}", i + 1))
-                                    .tooltip(tip(if behind {
-                                        "Walked already — click to go back to it"
-                                    } else {
-                                        "Still ahead — click to jump to it"
-                                    }))
-                                    .on_click(cx.listener(move |this, _e, window, cx| {
-                                        this.goto_walk_stop(i, window, cx)
-                                    }))
-                            })),
-                    )
+                    d.child(div().flex().flex_row().flex_wrap().gap_1p5().children(
+                        points_at.iter().map(|(i, base, behind)| {
+                            let (i, behind) = (*i, *behind);
+                            div()
+                                .id(("card-points", i))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .px_1p5()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .bg(rgb(BG))
+                                .text_size(px(10.))
+                                .text_color(rgb(MUTED))
+                                .hover(|s| s.text_color(rgb(TEXT)))
+                                .child(
+                                    div()
+                                        .text_color(rgb(if behind { MUTED } else { accent }))
+                                        .child(if behind { "←" } else { "→" }),
+                                )
+                                .child(format!("{} {base}", i + 1))
+                                .tooltip(tip(if behind {
+                                    "Walked already — click to go back to it"
+                                } else {
+                                    "Still ahead — click to jump to it"
+                                }))
+                                .on_click(cx.listener(move |this, _e, window, cx| {
+                                    this.goto_walk_stop(i, window, cx)
+                                }))
+                        }),
+                    ))
                 })
                 .when(!title.is_empty(), |d| {
                     d.child(
@@ -28093,7 +31187,12 @@ impl Storm {
                     let widest = |pick: fn(&StopRow) -> &Option<StopSide>| {
                         changed
                             .iter()
-                            .map(|r| pick(r).as_ref().map(|s| s.text.chars().count()).unwrap_or(0))
+                            .map(|r| {
+                                pick(r)
+                                    .as_ref()
+                                    .map(|s| s.text.chars().count())
+                                    .unwrap_or(0)
+                            })
                             .max()
                             .unwrap_or(0)
                     };
@@ -28143,9 +31242,7 @@ impl Storm {
                                 ))
                             })
                             .when(!one_side, |d| {
-                                d.child(
-                                    div().w(px(1.)).h_full().flex_shrink_0().bg(rgb(SEPARATOR)),
-                                )
+                                d.child(div().w(px(1.)).h_full().flex_shrink_0().bg(rgb(SEPARATOR)))
                             })
                             .when(!only_left, |d| {
                                 d.child(stop_diff_side(
@@ -28190,7 +31287,11 @@ impl Storm {
                                     .child(
                                         div()
                                             .text_size(px(11.))
-                                            .text_color(rgb(if mine { COMMENT_MARK } else { accent }))
+                                            .text_color(rgb(if mine {
+                                                COMMENT_MARK
+                                            } else {
+                                                accent
+                                            }))
                                             .child(if mine { "You" } else { "Agent" }),
                                     )
                                     // the same 13 the stop's own prose is set
@@ -28262,9 +31363,11 @@ impl Storm {
                                     .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(GIT_NEW)))
                                     .child("resolve")
                                     .tooltip(tip("Done with this thread"))
-                                    .on_click(cx.listener(|this, _e, _w, cx| {
-                                        this.resolve_stop_thread(cx)
-                                    })),
+                                    .on_click(
+                                        cx.listener(|this, _e, _w, cx| {
+                                            this.resolve_stop_thread(cx)
+                                        }),
+                                    ),
                             )
                         })
                         .child(
@@ -28330,7 +31433,11 @@ impl Storm {
                                 .h_full()
                                 .flex_shrink_0()
                                 .cursor(CursorStyle::ResizeUpLeftDownRight)
-                                .bg(rgb(if grabbed.is_some_and(|r| r.4) { ACCENT } else { BORDER }))
+                                .bg(rgb(if grabbed.is_some_and(|r| r.4) {
+                                    ACCENT
+                                } else {
+                                    BORDER
+                                }))
                                 .tooltip(tip("Drag to resize"))
                                 .on_mouse_down(
                                     MouseButton::Left,
@@ -28353,7 +31460,13 @@ impl Storm {
     /// "Is the description still true?" — otherwise typed by hand after every
     /// round of changes. Alt-click lets the agent rewrite it rather than only
     /// report on it.
-    fn ask_pr_body_check(&mut self, number: u64, base: String, update: bool, cx: &mut Context<Self>) {
+    fn ask_pr_body_check(
+        &mut self,
+        number: u64,
+        base: String,
+        update: bool,
+        cx: &mut Context<Self>,
+    ) {
         let label = if update {
             format!("Asked whether #{number}'s description is current, and to bring it up to date")
         } else {
@@ -28399,7 +31512,12 @@ impl Storm {
             false => tour,
         });
         self.agent_open = true;
-        self.ask_fresh_by(pr_tour_request(number, &base, &read), Some(label), Sender::Tide, cx);
+        self.ask_fresh_by(
+            pr_tour_request(number, &base, &read),
+            Some(label),
+            Sender::Tide,
+            cx,
+        );
         self.agent_list.scroll_to_end();
         cx.notify();
     }
@@ -28409,7 +31527,9 @@ impl Storm {
     /// tour is of a pull request, so a rebuild is the same request again —
     /// `ask_pr_tour` carries the stops you have already read along with it.
     fn regen_tour(&mut self, cx: &mut Context<Self>) {
-        let Some(number) = self.open_tour_rec().and_then(|t| t.pr) else { return };
+        let Some(number) = self.open_tour_rec().and_then(|t| t.pr) else {
+            return;
+        };
         let base = self.pr_base.clone();
         self.ask_pr_tour(number, base, false, cx);
     }
@@ -28441,7 +31561,11 @@ impl Storm {
             let got = cx
                 .background_executor()
                 .spawn(async move {
-                    let base = if base.trim().is_empty() { git_pr_base(&root) } else { base };
+                    let base = if base.trim().is_empty() {
+                        git_pr_base(&root)
+                    } else {
+                        base
+                    };
                     let files = git_pr_files(&root, &base);
                     // the counts too, so a tour can say what each file costs
                     // without the PR pane having been opened
@@ -28494,8 +31618,8 @@ impl Storm {
             .filter(|d| !d.is_empty() && !self.pkg_names.contains_key(d))
             .collect();
         for dir in dirs {
-            let name = pkg_json_name(&self.root, &dir)
-                .unwrap_or_else(|| pkg_name(&dir).to_string());
+            let name =
+                pkg_json_name(&self.root, &dir).unwrap_or_else(|| pkg_name(&dir).to_string());
             self.pkg_names.insert(dir, name);
         }
     }
@@ -28507,7 +31631,10 @@ impl Storm {
         if dir.is_empty() {
             return String::new();
         }
-        self.pkg_names.get(dir).cloned().unwrap_or_else(|| pkg_name(path).to_string())
+        self.pkg_names
+            .get(dir)
+            .cloned()
+            .unwrap_or_else(|| pkg_name(path).to_string())
     }
 
     /// What the before/after block adds to the card, so the editor parts the
@@ -28576,15 +31703,25 @@ impl Storm {
             return;
         }
         self.stop_diff_key = Some(key);
-        let rel = abs.strip_prefix(&self.root).unwrap_or(&abs).to_string_lossy().to_string();
+        let rel = abs
+            .strip_prefix(&self.root)
+            .unwrap_or(&abs)
+            .to_string_lossy()
+            .to_string();
         // a file in the pull request is read against what the PR merges into,
         // which is the change a tour of a PR is about; anything else is the
         // working-tree diff ⌘D would have shown
         let (old, new) = if self.pr_files.iter().any(|(p, _)| p == &abs) {
             let base = diff_base_rev(&self.root, &self.pr_base);
-            (git_show(&self.root, &base, &rel), git_show(&self.root, "HEAD", &rel))
+            (
+                git_show(&self.root, &base, &rel),
+                git_show(&self.root, "HEAD", &rel),
+            )
         } else {
-            (git_show_head(&self.root, &rel), std::fs::read_to_string(&abs).unwrap_or_default())
+            (
+                git_show_head(&self.root, &rel),
+                std::fs::read_to_string(&abs).unwrap_or_default(),
+            )
         };
         // tabs widened before the diff and the highlighter see the file, so
         // the runs, the text and the grid all count the same characters
@@ -28613,9 +31750,13 @@ impl Storm {
 
     fn stop_thread(&self, stop: &Stop) -> Option<&ReviewComment> {
         let abs = self.stop_abs(stop);
-        self.review
-            .iter()
-            .find(|c| !c.draft && !c.resolved && c.path == abs && c.line == stop.line && c.end == stop.end.max(stop.line))
+        self.review.iter().find(|c| {
+            !c.draft
+                && !c.resolved
+                && c.path == abs
+                && c.line == stop.line
+                && c.end == stop.end.max(stop.line)
+        })
     }
 
     /// Done with the thread on the stop you are standing on. The same action
@@ -28636,7 +31777,16 @@ impl Storm {
             self.open_pr_diff(path, window, cx);
             return;
         }
-        self.open_diff_window(vec![path], 0, None, None, false, String::new(), PrViewFilter::All, cx);
+        self.open_diff_window(
+            vec![path],
+            0,
+            None,
+            None,
+            false,
+            String::new(),
+            PrViewFilter::All,
+            cx,
+        );
     }
 
     fn resolve_stop_thread(&mut self, cx: &mut Context<Self>) {
@@ -28647,16 +31797,22 @@ impl Storm {
         let (line, end) = (stop.line, stop.end.max(stop.line));
         // both halves of what the card shows: the note left at this line, and
         // the questions typed into the card itself
-        let key = self.walk.as_ref().map(|w| (w.id.clone().unwrap_or_default(), w.at));
+        let key = self
+            .walk
+            .as_ref()
+            .map(|w| (w.id.clone().unwrap_or_default(), w.at));
         let asked = key.is_some_and(|k| self.stop_asks.remove(&k).is_some());
-        let noted =
-            match self.review.iter_mut().find(|c| c.path == abs && c.line == line && c.end == end) {
-                Some(c) => {
-                    c.resolved = true;
-                    true
-                }
-                None => false,
-            };
+        let noted = match self
+            .review
+            .iter_mut()
+            .find(|c| c.path == abs && c.line == line && c.end == end)
+        {
+            Some(c) => {
+                c.resolved = true;
+                true
+            }
+            None => false,
+        };
         if !asked && !noted {
             return;
         }
@@ -28763,7 +31919,12 @@ fn cost_chip(id: &'static str, spent: Option<(u64, u32)>) -> Option<AnyElement> 
 
 /// The same for a tooltip built at runtime — a step's own title, say.
 fn tip_owned(text: String) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |_w, cx| cx.new(|_| TooltipView { text: text.clone().into() }).into()
+    move |_w, cx| {
+        cx.new(|_| TooltipView {
+            text: text.clone().into(),
+        })
+        .into()
+    }
 }
 
 // ── native agent panel (ACP) ────────────────────────────────────────────────
@@ -28870,15 +32031,23 @@ impl Storm {
                 PrState::Closed => "closed",
                 _ => "open",
             };
-            lines.push(format!("Pull request: #{n} \u{201c}{title}\u{201d} ({state})"));
+            lines.push(format!(
+                "Pull request: #{n} \u{201c}{title}\u{201d} ({state})"
+            ));
         }
         format!(
             "This is a new session, started on purpose: the last one had done its job \
              and its history is not what comes next. Where things stand:\n\n{}\n{}\n\
              Read whatever else you need from the repo rather than asking me to \
              repeat it.",
-            lines.iter().map(|l| format!("* {l}")).collect::<Vec<_>>().join("\n"),
-            self.fresh_tail().map(|t| format!("\n{t}\n")).unwrap_or_default(),
+            lines
+                .iter()
+                .map(|l| format!("* {l}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            self.fresh_tail()
+                .map(|t| format!("\n{t}\n"))
+                .unwrap_or_default(),
         )
     }
 
@@ -29093,7 +32262,11 @@ impl Storm {
         if i == self.conv {
             // step off it first, so the live fields belong to the tab that
             // stays rather than to the one being thrown away
-            let next = if i + 1 < self.convs.len() { i + 1 } else { i - 1 };
+            let next = if i + 1 < self.convs.len() {
+                i + 1
+            } else {
+                i - 1
+            };
             self.switch_conv(next, cx);
         }
         let c = self.convs.remove(i);
@@ -29125,7 +32298,9 @@ impl Storm {
             }
         }
         for i in 0..self.convs.len() {
-            let Some(acp) = self.convs[i].acp.clone() else { continue };
+            let Some(acp) = self.convs[i].acp.clone() else {
+                continue;
+            };
             alive = true;
             if !acp.dirty() {
                 continue;
@@ -29171,7 +32346,9 @@ impl Storm {
     /// Drain agent events ~12x/s and fold them into the transcript.
     fn start_acp_poll(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(80)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(80))
+                .await;
             let alive = this.update(cx, |this, cx| this.drain_agent_events(cx));
             if !matches!(alive, Ok(true)) {
                 break;
@@ -29209,7 +32386,11 @@ impl Storm {
                     }
                     None => (text, None, Sender::You),
                 };
-                self.agent_msgs.push(AgentMsg::User { text, imgs: Vec::new(), by });
+                self.agent_msgs.push(AgentMsg::User {
+                    text,
+                    imgs: Vec::new(),
+                    by,
+                });
                 // a replayed job has no clock: nothing here knows how long it
                 // took, and `began: 0` is how the chip says so
                 self.mark_turn_at(job, 0);
@@ -29241,7 +32422,10 @@ impl Storm {
                         .iter()
                         .filter(|(id, title)| sess::why(&spawned, id, title).is_none())
                         .max_by_key(|(id, _)| {
-                            self.agent_session_at.get(id).map(|(_, seen)| *seen).unwrap_or(0)
+                            self.agent_session_at
+                                .get(id)
+                                .map(|(_, seen)| *seen)
+                                .unwrap_or(0)
                         })
                         .cloned();
                     if let Some((id, _)) = newest {
@@ -29278,7 +32462,12 @@ impl Storm {
                     self.agent_cur_thought = Some(self.agent_msgs.len() - 1);
                 }
             },
-            Tool { id, title, status, detail } => {
+            Tool {
+                id,
+                title,
+                status,
+                detail,
+            } => {
                 let detail = tool_note(&detail);
                 self.agent_cur = None; // text after a tool call starts a fresh bubble
                 self.agent_cur_thought = None;
@@ -29290,9 +32479,21 @@ impl Storm {
                     started: std::time::Instant::now(),
                 });
             }
-            ToolUpdate { id, title, status, detail } => {
+            ToolUpdate {
+                id,
+                title,
+                status,
+                detail,
+            } => {
                 for m in self.agent_msgs.iter_mut() {
-                    if let AgentMsg::Tool { id: mid, title: t, status: st, detail: d, .. } = m {
+                    if let AgentMsg::Tool {
+                        id: mid,
+                        title: t,
+                        status: st,
+                        detail: d,
+                        ..
+                    } = m
+                    {
                         if *mid != id {
                             continue;
                         }
@@ -29485,7 +32686,8 @@ impl Storm {
             }
         }
         // word motions would otherwise land inside a token
-        if ks.modifiers.alt && !ks.modifiers.platform && matches!(ks.key.as_str(), "left" | "right") {
+        if ks.modifiers.alt && !ks.modifiers.platform && matches!(ks.key.as_str(), "left" | "right")
+        {
             let forward = ks.key == "right";
             Self::field_input(&mut self.agent_input, ks, cx, |_| true);
             let (text, caret) = (self.agent_input.text.clone(), self.agent_input.caret);
@@ -29507,7 +32709,11 @@ impl Storm {
             "up" | "down" if self.at_open => {
                 let last = self.at_items.len().saturating_sub(1);
                 self.at_sel = if ks.key == "down" {
-                    if self.at_sel >= last { 0 } else { self.at_sel + 1 }
+                    if self.at_sel >= last {
+                        0
+                    } else {
+                        self.at_sel + 1
+                    }
                 } else if self.at_sel == 0 {
                     last
                 } else {
@@ -29588,7 +32794,10 @@ impl Storm {
         if !empty || ks.key != "v" || !ks.modifiers.platform || ks.modifiers.alt {
             return None;
         }
-        let clip = cx.read_from_clipboard().and_then(|i| i.text()).unwrap_or_default();
+        let clip = cx
+            .read_from_clipboard()
+            .and_then(|i| i.text())
+            .unwrap_or_default();
         paste_to_send(&send_on_paste_setting(), &clip)
     }
 
@@ -29668,7 +32877,10 @@ impl Storm {
         let dropped = self.agent_queue.len();
         self.agent_queue.clear();
         if dropped > 0 {
-            self.show_flash(&format!("Interrupted — dropped {dropped} queued message(s)"), cx);
+            self.show_flash(
+                &format!("Interrupted — dropped {dropped} queued message(s)"),
+                cx,
+            );
         }
         self.agent_busy = false;
         self.merge_sent = false;
@@ -30271,14 +33483,26 @@ impl Storm {
                 acp.steer(&text, &imgs);
                 // it reads as what it is: a message inside the turn that is
                 // running, not the start of a new one
-                self.agent_msgs.push(AgentMsg::User { text: shown, imgs: kept, by });
+                self.agent_msgs.push(AgentMsg::User {
+                    text: shown,
+                    imgs: kept,
+                    by,
+                });
                 self.agent_list.scroll_to_end();
                 cx.notify();
                 return;
             }
             // the attachments go with it, not with the next thing you send
             let imgs = self.agent_imgs.drain(..).collect();
-            self.agent_queue.push(Queued { text, label, imgs, by, job, kind, tag });
+            self.agent_queue.push(Queued {
+                text,
+                label,
+                imgs,
+                by,
+                job,
+                kind,
+                tag,
+            });
             self.agent_list.scroll_to_end();
             cx.notify();
             return;
@@ -30312,7 +33536,11 @@ impl Storm {
             format!("{}{text}", self.tide_briefing())
         };
         acp.prompt_with(&sent, &imgs);
-        self.agent_msgs.push(AgentMsg::User { text: shown, imgs: kept, by });
+        self.agent_msgs.push(AgentMsg::User {
+            text: shown,
+            imgs: kept,
+            by,
+        });
         self.open_spend(kind, job.as_deref().unwrap_or_default(), &tag, by, &acp);
         self.mark_turn_start(job);
         self.agent_turn_start = Some(std::time::Instant::now());
@@ -30366,10 +33594,20 @@ impl Storm {
             .filter(|(p, _, _)| *p == cpath)
             .map(|(_, _, b)| b.saturating_sub(1));
         // the drag, in (row, byte) pairs, normalised so a takes the earlier one
-        let span = self.agent_sel_ch.filter(|(m, ..)| *m == msg).map(|(_, ra, ba, rb, bb)| {
-            if (ra, ba) <= (rb, bb) { ((ra, ba), (rb, bb)) } else { ((rb, bb), (ra, ba)) }
-        });
-        let rowsel = self.agent_sel.filter(|(m, _, _)| *m == msg).map(|(_, a, b)| (a.min(b), a.max(b)));
+        let span = self
+            .agent_sel_ch
+            .filter(|(m, ..)| *m == msg)
+            .map(|(_, ra, ba, rb, bb)| {
+                if (ra, ba) <= (rb, bb) {
+                    ((ra, ba), (rb, bb))
+                } else {
+                    ((rb, bb), (ra, ba))
+                }
+            });
+        let rowsel = self
+            .agent_sel
+            .filter(|(m, _, _)| *m == msg)
+            .map(|(_, a, b)| (a.min(b), a.max(b)));
         let selected = move |i: usize| match span {
             // a character-precise drag: the end rows are partial, the rest whole
             Some(((ra, ba), (rb, bb))) if i >= ra && i <= rb => {
@@ -30392,7 +33630,10 @@ impl Storm {
         };
         // one wrapper per row: press anchors the selection, moving over a row
         // while dragging extends to it
-        let wrap = |i: usize, inner: AnyElement, layout: Option<gpui::TextLayout>, cx: &mut Context<Self>| {
+        let wrap = |i: usize,
+                    inner: AnyElement,
+                    layout: Option<gpui::TextLayout>,
+                    cx: &mut Context<Self>| {
             // where in the row's text the pointer is. `index_for_position`
             // answers in bytes, and `Err` means "past the end of that line",
             // which is exactly where a drag off the right edge should land.
@@ -30532,7 +33773,10 @@ impl Storm {
             links.dedup_by(|b, a| b.0.start < a.0.end);
             // the marker sits in the reserved left gutter, once per span, exactly
             // like the editor's gutter icon — click it to open that thread
-            let span = commented.iter().find(|(a, b, _)| i + 1 >= *a && i + 1 <= *b).copied();
+            let span = commented
+                .iter()
+                .find(|(a, b, _)| i + 1 >= *a && i + 1 <= *b)
+                .copied();
             let gutter = match span {
                 Some((a, b, answered)) if a == i + 1 => {
                     let p = cpath.clone();
@@ -30558,7 +33802,11 @@ impl Storm {
             };
             // your own messages take the gutter back: a review comment on what
             // you typed isn't a thing
-            let gutter = if is_user { div().into_any_element() } else { gutter };
+            let gutter = if is_user {
+                div().into_any_element()
+            } else {
+                gutter
+            };
             let mut row_layout: Option<gpui::TextLayout> = None;
             let inner = div()
                 .flex()
@@ -30589,59 +33837,57 @@ impl Storm {
                             let styled = md_styled_links(row, row.heading, selected(i), &ranges);
                             row_layout = Some(styled.layout().clone());
                             let me = cx.entity().downgrade();
-                            let linked = gpui::InteractiveText::new(
-                                ("md-link", msg * 10_000 + i),
-                                styled,
-                            )
-                                .on_click(ranges, move |ix, window, cx| {
-                                    match targets.get(ix) {
-                                        Some(LinkTarget::Url(u)) => open_browser(u),
-                                        Some(LinkTarget::Pr(n)) => {
-                                            let n = *n;
-                                            if let Some(me) = me.upgrade() {
-                                                me.update(cx, |this, cx| {
-                                                    this.open_pr_number(Some(n), cx)
-                                                });
+                            let linked =
+                                gpui::InteractiveText::new(("md-link", msg * 10_000 + i), styled)
+                                    .on_click(ranges, move |ix, window, cx| {
+                                        match targets.get(ix) {
+                                            Some(LinkTarget::Url(u)) => open_browser(u),
+                                            Some(LinkTarget::Pr(n)) => {
+                                                let n = *n;
+                                                if let Some(me) = me.upgrade() {
+                                                    me.update(cx, |this, cx| {
+                                                        this.open_pr_number(Some(n), cx)
+                                                    });
+                                                }
                                             }
-                                        }
-                                        Some(LinkTarget::File(path, line)) => {
-                                            let (path, line) = (path.clone(), *line);
-                                            if let Some(me) = me.upgrade() {
-                                                me.update(cx, |this, cx| {
-                                                    // one click opens the file and
-                                                    // arms ⌥] / ⌥[ for the rest of
-                                                    // the answer's references
-                                                    this.start_walk(msg, &path, line, cx);
-                                                    // stand on it through the
-                                                    // walk when there is one, so
-                                                    // the lines light up too
-                                                    match this
-                                                        .walk
-                                                        .as_ref()
-                                                        .and_then(|w| w.stops.get(w.at))
-                                                        .cloned()
-                                                    {
-                                                        Some(stop) => {
-                                                            this.open_walk_stop(&stop, window, cx)
+                                            Some(LinkTarget::File(path, line)) => {
+                                                let (path, line) = (path.clone(), *line);
+                                                if let Some(me) = me.upgrade() {
+                                                    me.update(cx, |this, cx| {
+                                                        // one click opens the file and
+                                                        // arms ⌥] / ⌥[ for the rest of
+                                                        // the answer's references
+                                                        this.start_walk(msg, &path, line, cx);
+                                                        // stand on it through the
+                                                        // walk when there is one, so
+                                                        // the lines light up too
+                                                        match this
+                                                            .walk
+                                                            .as_ref()
+                                                            .and_then(|w| w.stops.get(w.at))
+                                                            .cloned()
+                                                        {
+                                                            Some(stop) => this
+                                                                .open_walk_stop(&stop, window, cx),
+                                                            None => this.open_file_ref(
+                                                                &path, line, window, cx,
+                                                            ),
                                                         }
-                                                        None => this
-                                                            .open_file_ref(&path, line, window, cx),
-                                                    }
-                                                });
+                                                    });
+                                                }
                                             }
-                                        }
-                                        Some(LinkTarget::Todo(id)) => {
-                                            let id = id.clone();
-                                            if let Some(me) = me.upgrade() {
-                                                me.update(cx, |this, cx| {
-                                                    this.show_todo(&id, window, cx)
-                                                });
+                                            Some(LinkTarget::Todo(id)) => {
+                                                let id = id.clone();
+                                                if let Some(me) = me.upgrade() {
+                                                    me.update(cx, |this, cx| {
+                                                        this.show_todo(&id, window, cx)
+                                                    });
+                                                }
                                             }
+                                            None => {}
                                         }
-                                        None => {}
-                                    }
-                                })
-                                .into_any_element();
+                                    })
+                                    .into_any_element();
                             md_hang(row, linked)
                         }),
                 )
@@ -30652,11 +33898,15 @@ impl Storm {
         // a row's left bar: purple while it's selected or carries a comment, and
         // tinted only while selected. The 2px border is always laid out, so
         // nothing moves sideways when it lights up.
-        let has_comment =
-            |i: usize| commented.iter().any(|(a, b, _)| i + 1 >= *a && i + 1 <= *b);
+        let has_comment = |i: usize| commented.iter().any(|(a, b, _)| i + 1 >= *a && i + 1 <= *b);
         let bar = |i: usize| (selected(i).is_some(), has_comment(i));
-        let mut col =
-            div().flex().flex_col().w_full().min_w(px(0.)).gap(px(4.)).text_color(rgb(TEXT));
+        let mut col = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w(px(0.))
+            .gap(px(4.))
+            .text_color(rgb(TEXT));
         let mut k = 0;
         while k < built.len() {
             let (on, marked) = bar(built[k].0);
@@ -30673,11 +33923,15 @@ impl Storm {
                 .when(!on && !marked, |d| d.border_color(rgba(0x00000000)));
             while k < built.len() && bar(built[k].0) == (on, marked) {
                 let ix = built[k].0;
-                let (_, el) = std::mem::replace(&mut built[k], (usize::MAX, div().into_any_element()));
+                let (_, el) =
+                    std::mem::replace(&mut built[k], (usize::MAX, div().into_any_element()));
                 group = group.child(el);
                 if box_after == Some(ix) {
                     let focused = self.rc_focus.is_focused(window);
-                    group = group.child(self.render_comment_prompt(focused, true, cx).into_any_element());
+                    group = group.child(
+                        self.render_comment_prompt(focused, true, cx)
+                            .into_any_element(),
+                    );
                 }
                 k += 1;
             }
@@ -30704,9 +33958,16 @@ impl Storm {
         let (a, b) = (a.min(b), a.max(b).min(rows.len().saturating_sub(1)));
         // a character-precise drag clips its first and last rows; a row
         // selection (right-click, ⌥C) takes whole lines
-        let span = self.agent_sel_ch.filter(|(m, ..)| *m == msg).map(|(_, ra, ba, rb, bb)| {
-            if (ra, ba) <= (rb, bb) { ((ra, ba), (rb, bb)) } else { ((rb, bb), (ra, ba)) }
-        });
+        let span = self
+            .agent_sel_ch
+            .filter(|(m, ..)| *m == msg)
+            .map(|(_, ra, ba, rb, bb)| {
+                if (ra, ba) <= (rb, bb) {
+                    ((ra, ba), (rb, bb))
+                } else {
+                    ((rb, bb), (ra, ba))
+                }
+            });
         let picked: Vec<String> = rows[a..=b]
             .iter()
             .enumerate()
@@ -30714,12 +33975,16 @@ impl Storm {
             .map(|(k, r)| {
                 let whole = match &r.cells {
                     // a table row reads back as its cells, tab-separated
-                    Some(cells) => {
-                        cells.iter().map(|c| c.text.to_string()).collect::<Vec<_>>().join("\t")
-                    }
+                    Some(cells) => cells
+                        .iter()
+                        .map(|c| c.text.to_string())
+                        .collect::<Vec<_>>()
+                        .join("\t"),
                     None => r.text.to_string(),
                 };
-                let Some(((ra, ba), (rb, bb))) = span else { return whole };
+                let Some(((ra, ba), (rb, bb))) = span else {
+                    return whole;
+                };
                 let i = a + k;
                 let (from, to) = match (i == ra, i == rb) {
                     (true, true) => (ba.min(bb), ba.max(bb)),
@@ -30757,7 +34022,11 @@ impl Storm {
             .and_then(|t| t.path.parent().map(|d| d.to_path_buf()));
         // normalised so the first end is the earlier one, whichever way it was dragged
         let span = self.md_sel.map(|(ra, ba, rb, bb)| {
-            if (ra, ba) <= (rb, bb) { ((ra, ba), (rb, bb)) } else { ((rb, bb), (ra, ba)) }
+            if (ra, ba) <= (rb, bb) {
+                ((ra, ba), (rb, bb))
+            } else {
+                ((rb, bb), (ra, ba))
+            }
         });
         let selected = move |i: usize| match span {
             Some(((ra, ba), (rb, bb))) if i >= ra && i <= rb => {
@@ -30880,8 +34149,12 @@ impl Storm {
     /// a destination, and the point of following it is to find out which stop
     /// it was.
     fn stop_tip(&self, j: usize) -> String {
-        let Some(w) = self.walk.as_ref() else { return String::new() };
-        let Some(stop) = w.stops.get(j) else { return String::new() };
+        let Some(w) = self.walk.as_ref() else {
+            return String::new();
+        };
+        let Some(stop) = w.stops.get(j) else {
+            return String::new();
+        };
         let name = match stop.title.trim() {
             "" => stop.path.clone(),
             t => t.to_string(),
@@ -30905,9 +34178,16 @@ impl Storm {
     fn card_text_sel(&self, text: &str, block: usize, size: f32, cx: &mut Context<Self>) -> Div {
         let rows = md_prepare(text);
         // normalised so the first end is the earlier one, whichever way it was dragged
-        let span = self.card_sel.filter(|(b, ..)| *b == block).map(|(_, ra, ba, rb, bb)| {
-            if (ra, ba) <= (rb, bb) { ((ra, ba), (rb, bb)) } else { ((rb, bb), (ra, ba)) }
-        });
+        let span = self
+            .card_sel
+            .filter(|(b, ..)| *b == block)
+            .map(|(_, ra, ba, rb, bb)| {
+                if (ra, ba) <= (rb, bb) {
+                    ((ra, ba), (rb, bb))
+                } else {
+                    ((rb, bb), (ra, ba))
+                }
+            });
         let selected = move |i: usize| match span {
             Some(((ra, ba), (rb, bb))) if i >= ra && i <= rb => {
                 if ra == rb {
@@ -31085,7 +34365,10 @@ impl Storm {
 
     /// The markdown the rendered view is showing.
     fn md_doc_text(&self, cx: &App) -> String {
-        self.tabs.get(self.active).map(|t| t.editor.read(cx).text()).unwrap_or_default()
+        self.tabs
+            .get(self.active)
+            .map(|t| t.editor.read(cx).text())
+            .unwrap_or_default()
     }
 
     /// Every match of the query, as source ranges. Case-insensitive, because a
@@ -31210,7 +34493,13 @@ impl Storm {
                         div().child(self.md_find.render("▏", SELECTION))
                     }),
             )
-            .child(div().flex_shrink_0().text_size(px(11.)).text_color(rgb(MUTED)).child(count))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTED))
+                    .child(count),
+            )
             .child(step("md-find-prev", "↑", -1, cx))
             .child(step("md-find-next", "↓", 1, cx))
             .child(
@@ -31237,7 +34526,9 @@ impl Storm {
     fn prefetch_md_images(&self, text: &str, base: Option<PathBuf>, cx: &mut Context<Self>) {
         for src in md_images_in(text) {
             {
-                let Ok(mut cache) = md_img_cache().lock() else { return };
+                let Ok(mut cache) = md_img_cache().lock() else {
+                    return;
+                };
                 if cache.contains_key(&src) {
                     continue;
                 }
@@ -31264,7 +34555,9 @@ impl Storm {
     /// screenshot in a PR body and the file itself are the same bytes.
     fn prefetch_image(&self, key: &str, path: &Path, cx: &mut Context<Self>) {
         {
-            let Ok(mut cache) = md_img_cache().lock() else { return };
+            let Ok(mut cache) = md_img_cache().lock() else {
+                return;
+            };
             if cache.contains_key(key) {
                 return;
             }
@@ -31273,8 +34566,10 @@ impl Storm {
         let (k, p) = (key.to_string(), path.to_path_buf());
         cx.spawn(async move |this, cx| {
             let src = p.to_string_lossy().to_string();
-            let got =
-                cx.background_executor().spawn(async move { md_img_load(&src, None) }).await;
+            let got = cx
+                .background_executor()
+                .spawn(async move { md_img_load(&src, None) })
+                .await;
             if let Ok(mut cache) = md_img_cache().lock() {
                 cache.insert(k, got);
             }
@@ -31298,13 +34593,19 @@ impl Storm {
         let max_w = (self.win_width - self.tree_width - self.term_width - 90.0).max(240.0);
         let max_h = (self.win_height - 220.0).max(180.0);
         let note = |text: String, colour: u32| {
-            div().text_size(px(12.)).text_color(rgb(colour)).child(text).into_any_element()
+            div()
+                .text_size(px(12.))
+                .text_color(rgb(colour))
+                .child(text)
+                .into_any_element()
         };
         let body = match state {
             Some(Ok((img, dims))) => {
                 let bytes = img.bytes.len();
                 let caption = match dims {
-                    Some((w, h)) => format!("{} × {}  ·  {}", w as u32, h as u32, size_label(bytes)),
+                    Some((w, h)) => {
+                        format!("{} × {}  ·  {}", w as u32, h as u32, size_label(bytes))
+                    }
                     None => size_label(bytes),
                 };
                 let pic = match dims.filter(|(w, h)| *w > 0. && *h > 0.) {
@@ -31331,7 +34632,12 @@ impl Storm {
                             .bg(rgb(PANEL_BG))
                             .child(pic),
                     )
-                    .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(caption))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .child(caption),
+                    )
                     .into_any_element()
             }
             Some(Err(true)) => note(
@@ -31363,7 +34669,9 @@ impl Storm {
     /// `into` is the box you were typing in when you pressed ⌘V: the token has
     /// to land there, or the picture arrives with nothing pointing at it.
     fn attach_clipboard_image(&mut self, into: ImgToken, cx: &mut Context<Self>) -> bool {
-        let Some(item) = cx.read_from_clipboard() else { return false };
+        let Some(item) = cx.read_from_clipboard() else {
+            return false;
+        };
         let Some(img) = item.entries().iter().find_map(|e| match e {
             gpui::ClipboardEntry::Image(i) => Some(i.clone()),
             _ => None,
@@ -31429,7 +34737,9 @@ impl Storm {
     /// place, which is the escape hatch when you do want to see it.
     /// Returns false when the clipboard isn't worth collapsing.
     fn paste_collapsed(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) else { return false };
+        let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) else {
+            return false;
+        };
         // already collapsed once: the second paste reveals it
         if let Some((id, _)) = self.agent_pastes.iter().find(|(_, t)| **t == text) {
             let id = *id;
@@ -31465,7 +34775,9 @@ impl Storm {
         let mut out = text.to_string();
         for (id, full) in &self.agent_pastes {
             let token = self.paste_token(*id, full);
-            out = out.replace(&format!("{token} "), full).replace(&token, full);
+            out = out
+                .replace(&format!("{token} "), full)
+                .replace(&token, full);
         }
         out
     }
@@ -31478,7 +34790,9 @@ impl Storm {
             self.show_flash("Select some of the agent's text first", cx);
             return;
         };
-        let Some((msg, a, b)) = self.agent_sel else { return };
+        let Some((msg, a, b)) = self.agent_sel else {
+            return;
+        };
         self.agent_sel = None;
         // the box's snippet is the quote; there's no file line to read it from
         self.rc_snippet = Some(text);
@@ -31495,13 +34809,16 @@ impl Storm {
     /// one wait that happens before there can be one.
     fn start_boot_spinner(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(120)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
             let Ok(going) = this.update(cx, |this, cx| {
                 let ready = this.acp.as_ref().map(|a| a.is_ready()).unwrap_or(false);
                 // done once the adapter is up, the resume has landed, or
                 // anything at all is on screen to look at instead
-                let going =
-                    this.acp.is_some() && this.agent_msgs.is_empty() && (!ready || this.agent_autoresume);
+                let going = this.acp.is_some()
+                    && this.agent_msgs.is_empty()
+                    && (!ready || this.agent_autoresume);
                 if going {
                     this.agent_spin = this.agent_spin.wrapping_add(1);
                     cx.notify();
@@ -31519,7 +34836,9 @@ impl Storm {
 
     fn start_agent_spinner(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(120)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
             let Ok(busy) = this.update(cx, |this, cx| {
                 if this.agent_busy {
                     this.agent_spin = this.agent_spin.wrapping_add(1);
@@ -31547,8 +34866,11 @@ impl Storm {
         }
         if path.contains('/') {
             // a partial path: match on the suffix
-            let mut hits: Vec<&PathBuf> =
-                self.all_files.iter().filter(|p| p.to_string_lossy().ends_with(path)).collect();
+            let mut hits: Vec<&PathBuf> = self
+                .all_files
+                .iter()
+                .filter(|p| p.to_string_lossy().ends_with(path))
+                .collect();
             hits.sort_by_key(|p| p.to_string_lossy().len());
             return hits.first().map(|p| (*p).clone());
         }
@@ -31602,7 +34924,9 @@ impl Storm {
     /// Every resolvable file reference in one answer, in writing order, each
     /// with the line of prose it appeared in.
     fn walk_stops(&mut self, msg: usize, cx: &mut Context<Self>) -> Vec<Stop> {
-        let Some(AgentMsg::Agent(text)) = self.agent_msgs.get(msg) else { return Vec::new() };
+        let Some(AgentMsg::Agent(text)) = self.agent_msgs.get(msg) else {
+            return Vec::new();
+        };
         let text = text.clone();
         let mut out: Vec<Stop> = Vec::new();
         for line in text.lines() {
@@ -31620,7 +34944,10 @@ impl Storm {
                     end: r.end,
                     title: String::new(),
                     group: String::new(),
-                    said: line.trim().trim_start_matches(['#', '-', '*', ' ']).to_string(),
+                    said: line
+                        .trim()
+                        .trim_start_matches(['#', '-', '*', ' '])
+                        .to_string(),
                     flag: String::new(),
                 });
             }
@@ -31636,19 +34963,21 @@ impl Storm {
             self.end_walk(cx); // one reference isn't a walk
             return;
         }
-        let at = stops.iter().position(|s| s.path == path && s.line == line).unwrap_or(0);
-        self.walk =
-            Some(Walk {
-                stops,
-                at,
-                tour: None,
-                intro: false,
-                done: false,
-                id: None,
-                list: true,
-                here: None,
-                seen: HashSet::new(),
-            });
+        let at = stops
+            .iter()
+            .position(|s| s.path == path && s.line == line)
+            .unwrap_or(0);
+        self.walk = Some(Walk {
+            stops,
+            at,
+            tour: None,
+            intro: false,
+            done: false,
+            id: None,
+            list: true,
+            here: None,
+            seen: HashSet::new(),
+        });
     }
 
     /// Put the walk (or tour) away and take the highlight off the code with it.
@@ -31765,7 +35094,9 @@ impl Storm {
     /// them while one of the others is still working asks for work that is
     /// already happening.
     fn pr_reading_building(&self, number: u64) -> Option<String> {
-        pr_reading_jobs(number).into_iter().find(|job| self.job_in_flight(job))
+        pr_reading_jobs(number)
+            .into_iter()
+            .find(|job| self.job_in_flight(job))
     }
 
     /// Walk the tour in hand, from the palette. With none in hand, the tour
@@ -31908,7 +35239,12 @@ impl Storm {
             .map(|b| brief_read_note(&b.slides, &b.read))
             .unwrap_or_default();
         self.agent_open = true;
-        self.ask_fresh_by(brief_request(number, &base, &read), Some(label), Sender::Tide, cx);
+        self.ask_fresh_by(
+            brief_request(number, &base, &read),
+            Some(label),
+            Sender::Tide,
+            cx,
+        );
         self.agent_list.scroll_to_end();
         cx.notify();
     }
@@ -31921,8 +35257,8 @@ impl Storm {
         let pr = brief.pr.unwrap_or(0);
         self.slide_asks.retain(|(p, _), _| *p != pr);
         self.reading_key = None; // there is a new brief to find on disk
-        // what was read before, read off disk before the new deck lands on
-        // top of it: the slides that came back unchanged keep their ticks
+                                 // what was read before, read off disk before the new deck lands on
+                                 // top of it: the slides that came back unchanged keep their ticks
         let before = brief.pr.and_then(brief_cached);
         if let Some(p) = brief.pr {
             save_brief_cache(p, &brief.raw, &self.head_oid);
@@ -31947,7 +35283,10 @@ impl Storm {
         }
         let n = brief.slides.len();
         self.open_brief(brief, cx);
-        self.show_flash(&format!("Brief is up · {n} slide{}", if n == 1 { "" } else { "s" }), cx);
+        self.show_flash(
+            &format!("Brief is up · {n} slide{}", if n == 1 { "" } else { "s" }),
+            cx,
+        );
     }
 
     /// Put a brief in its own tab next to the pull request body, so the two are
@@ -31999,13 +35338,16 @@ impl Storm {
         cx.notify();
     }
 
-
     /// Click a box that names a file: open it, at its line when it gave one.
     /// Mark a slide read, or put it back. Kept with the brief on disk: a deck
     /// you have worked through once should say so when you open it again.
     fn mark_slide_read(&mut self, ix: usize, on: bool, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(self.active) else { return };
-        let Some(brief) = tab.brief.as_mut() else { return };
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        let Some(brief) = tab.brief.as_mut() else {
+            return;
+        };
         if ix >= brief.slides.len() {
             return;
         }
@@ -32051,7 +35393,8 @@ impl Storm {
         self.open_file(p, window, cx);
         if line > 0 {
             if let Some(tab) = self.tabs.get(self.active) {
-                tab.editor.update(cx, |e, cx| e.reveal_span(line, line, 0., cx));
+                tab.editor
+                    .update(cx, |e, cx| e.reveal_span(line, line, 0., cx));
             }
         }
     }
@@ -32098,7 +35441,10 @@ impl Storm {
         };
         // what this tour is of: the PR TIDE asked about, or the one the agent
         // led the title with when it wasn't asked
-        let pr = self.pending_tour_pr.take().or_else(|| tour_pr_from_title(&title));
+        let pr = self
+            .pending_tour_pr
+            .take()
+            .or_else(|| tour_pr_from_title(&title));
         let rec = TourRec {
             id: random_id(),
             title: title.clone(),
@@ -32128,12 +35474,19 @@ impl Storm {
         self.tour = Some(rec);
         self.stop_asks.retain(|(id, _), _| *id == live);
         self.keep_tour();
-        let note = if dropped > 0 { format!(" · {dropped} skipped") } else { String::new() };
+        let note = if dropped > 0 {
+            format!(" · {dropped} skipped")
+        } else {
+            String::new()
+        };
         // a tour that came with a brief waits: it lands while you are still on
         // slide two, and jumping the editor to its first stop takes the screen
         // out from under what you are reading
         if waits {
-            self.show_flash(&format!("Code tour ready: {n} steps{note}  ·  it's at the end of the brief"), cx);
+            self.show_flash(
+                &format!("Code tour ready: {n} steps{note}  ·  it's at the end of the brief"),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -32154,7 +35507,9 @@ impl Storm {
         }) else {
             return;
         };
-        let Some(rec) = self.tour.as_mut().filter(|t| t.id == id) else { return };
+        let Some(rec) = self.tour.as_mut().filter(|t| t.id == id) else {
+            return;
+        };
         rec.at = at;
         rec.seen = seen;
         self.keep_tour();
@@ -32238,7 +35593,9 @@ impl Storm {
             return;
         }
         let Some(w) = self.walk.as_ref() else { return };
-        let Some(stop) = w.stops.get(w.at).cloned() else { return };
+        let Some(stop) = w.stops.get(w.at).cloned() else {
+            return;
+        };
         let (tour, at, total) = (w.tour.clone().unwrap_or_default(), w.at + 1, w.stops.len());
         let key = (w.id.clone().unwrap_or_default(), w.at);
         let tag = format!("stop:{}:{}", key.0, key.1);
@@ -32246,7 +35603,10 @@ impl Storm {
         let text = tour_question(&tour, at, total, &stop, &q, &id);
         // the question goes up on the card before it has an answer, so the
         // card shows you asked rather than looking like nothing happened
-        self.stop_asks.entry(key).or_default().ask(id, q.clone(), now_secs());
+        self.stop_asks
+            .entry(key)
+            .or_default()
+            .ask(id, q.clone(), now_secs());
         self.keep_tour();
         self.tour_ask.clear();
         self.agent_open = true;
@@ -32277,10 +35637,19 @@ impl Storm {
         let Some(brief) = self.tabs.get(self.active).and_then(|t| t.brief.clone()) else {
             return;
         };
-        let Some(slide) = brief.slides.get(ix) else { return };
+        let Some(slide) = brief.slides.get(ix) else {
+            return;
+        };
         let id = random_id();
-        let text =
-            slide_question(&brief.title, brief.pr, ix + 1, brief.slides.len(), slide, &q, &id);
+        let text = slide_question(
+            &brief.title,
+            brief.pr,
+            ix + 1,
+            brief.slides.len(),
+            slide,
+            &q,
+            &id,
+        );
         self.slide_asks
             .entry((brief.pr.unwrap_or(0), ix))
             .or_default()
@@ -32366,7 +35735,9 @@ impl Storm {
     /// Stand on a numbered stop — what clicking a row in the step list does.
     fn goto_walk_stop(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(w) = self.walk.as_mut() else { return };
-        let Some(stop) = w.stops.get(i).cloned() else { return };
+        let Some(stop) = w.stops.get(i).cloned() else {
+            return;
+        };
         w.at = i;
         w.intro = false;
         w.done = false;
@@ -32408,7 +35779,10 @@ impl Storm {
                 .iter()
                 .find(|c| c.path == p && c.line == stop.line && c.end == stop.end.max(stop.line))
                 .map(|c| {
-                    let mut v = vec![ReviewReply { who: "you".into(), text: c.text.clone() }];
+                    let mut v = vec![ReviewReply {
+                        who: "you".into(),
+                        text: c.text.clone(),
+                    }];
                     v.extend(c.replies.iter().cloned());
                     v
                 })
@@ -32423,7 +35797,13 @@ impl Storm {
     }
 
     /// Open a file reference from the transcript at its line.
-    fn open_file_ref(&mut self, path: &str, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_file_ref(
+        &mut self,
+        path: &str,
+        line: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(p) = self.file_ref_target(path, cx) else {
             self.show_flash(&format!("Can't find {path} in this project"), cx);
             return;
@@ -32571,8 +35951,13 @@ impl Storm {
     /// bounds, because on the first open the list has never been laid out and
     /// its bounds are zero.
     fn model_scroll_into_view(&self) {
-        let ix = self.models.iter().position(|(id, _)| *id == self.model_now).unwrap_or(0);
-        let max = (self.models.len() as f32 * MODEL_ROW_H - MODEL_ROWS as f32 * MODEL_ROW_H).max(0.0);
+        let ix = self
+            .models
+            .iter()
+            .position(|(id, _)| *id == self.model_now)
+            .unwrap_or(0);
+        let max =
+            (self.models.len() as f32 * MODEL_ROW_H - MODEL_ROWS as f32 * MODEL_ROW_H).max(0.0);
         let want = ((ix as f32 - 1.0) * MODEL_ROW_H).clamp(0.0, max);
         self.model_scroll.set_offset(gpui::point(px(0.), px(-want)));
     }
@@ -32684,7 +36069,10 @@ impl Storm {
         let q = query.to_lowercase();
         let mut out: Vec<Mention> = Vec::new();
         for (i, root) in self.ws_roots.iter().enumerate() {
-            let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let name = root
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
             let title = self.ws_names.get(i).cloned().unwrap_or_default();
             if name.is_empty() {
                 continue;
@@ -32718,9 +36106,16 @@ impl Storm {
                 .collect();
             hits.sort_by_key(|r| r.len());
             for rel in hits.into_iter().take(8) {
-                let folder = rel.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+                let folder = rel
+                    .rsplit_once('/')
+                    .map(|(d, _)| d.to_string())
+                    .unwrap_or_default();
                 // a path says everything already: it goes in as itself, no `@`
-                out.push(Mention { token: rel, detail: folder, expand: None });
+                out.push(Mention {
+                    token: rel,
+                    detail: folder,
+                    expand: None,
+                });
             }
         }
         out.truncate(12);
@@ -32729,9 +36124,12 @@ impl Storm {
 
     /// Put the highlighted candidate into the composer.
     fn accept_mention(&mut self) {
-        let Some(m) = self.at_items.get(self.at_sel).cloned() else { return };
+        let Some(m) = self.at_items.get(self.at_sel).cloned() else {
+            return;
+        };
         let caret = self.agent_input.caret_safe();
-        self.agent_input.splice(self.at_start..caret, &format!("{} ", m.token));
+        self.agent_input
+            .splice(self.at_start..caret, &format!("{} ", m.token));
         if let Some(expand) = m.expand {
             self.agent_mentions.insert(m.token, expand);
         }
@@ -32788,10 +36186,17 @@ impl Storm {
             }
             "enter" => {
                 let q = self.agent_jump_query.text.to_lowercase();
-                let hit = self.agent_msgs.iter().enumerate().rev().find(|(_, m)| match m {
-                    AgentMsg::User { text, .. } => q.is_empty() || text.to_lowercase().contains(&q),
-                    _ => false,
-                });
+                let hit = self
+                    .agent_msgs
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(_, m)| match m {
+                        AgentMsg::User { text, .. } => {
+                            q.is_empty() || text.to_lowercase().contains(&q)
+                        }
+                        _ => false,
+                    });
                 if let Some((ix, _)) = hit {
                     self.agent_list.scroll_to_reveal_item(ix);
                     self.agent_jump_open = false;
@@ -32825,8 +36230,14 @@ impl Storm {
         acp: &Arc<acp::Acp>,
     ) {
         let sid = acp.session_id().unwrap_or_default();
-        self.turn_mark =
-            Some(spend::open(&self.root, &sid, kind, job, tag, by == Sender::Tide));
+        self.turn_mark = Some(spend::open(
+            &self.root,
+            &sid,
+            kind,
+            job,
+            tag,
+            by == Sender::Tide,
+        ));
     }
 
     /// The turn is over: read what it added to the session log and write the
@@ -32835,7 +36246,9 @@ impl Storm {
     /// of its own, because this is a file read and a file write and the turn
     /// that just ended has a pane to repaint.
     fn close_spend(&mut self) {
-        let Some(mut mark) = self.turn_mark.take() else { return };
+        let Some(mut mark) = self.turn_mark.take() else {
+            return;
+        };
         if mark.sid.is_empty() {
             match self.acp.as_ref().and_then(|a| a.session_id()) {
                 Some(sid) => mark.sid = sid,
@@ -32843,7 +36256,10 @@ impl Storm {
                 None => return,
             }
         }
-        let secs = self.agent_turn_start.map(|t| t.elapsed().as_secs() as i64).unwrap_or(0);
+        let secs = self
+            .agent_turn_start
+            .map(|t| t.elapsed().as_secs() as i64)
+            .unwrap_or(0);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(3));
             let used = spend::measure(&mark);
@@ -32895,9 +36311,14 @@ impl Storm {
     /// working, and both go out, one after the other, each reading the same
     /// diff again.
     fn job_in_flight(&self, job: &str) -> bool {
-        self.agent_queue.iter().any(|q| q.job.as_deref() == Some(job))
+        self.agent_queue
+            .iter()
+            .any(|q| q.job.as_deref() == Some(job))
             || (self.agent_busy
-                && self.job_turns.last().is_some_and(|q| q.end.is_none() && q.job == job))
+                && self
+                    .job_turns
+                    .last()
+                    .is_some_and(|q| q.end.is_none() && q.job == job))
     }
 
     /// The run of screenshots `ix` belongs to, as `(first, last)` inclusive.
@@ -32913,7 +36334,12 @@ impl Storm {
     fn open_shots(&mut self, first: usize, last: usize, at: usize, cx: &mut Context<Self>) {
         let pics: Vec<ShotPic> = (first..=last)
             .filter_map(|i| match self.agent_msgs.get(i) {
-                Some(AgentMsg::Shot { note, image, dims, path }) => Some(ShotPic {
+                Some(AgentMsg::Shot {
+                    note,
+                    image,
+                    dims,
+                    path,
+                }) => Some(ShotPic {
                     note: note.clone(),
                     image: image.clone(),
                     dims: *dims,
@@ -32925,7 +36351,10 @@ impl Storm {
         if pics.is_empty() {
             return;
         }
-        self.shots = Some(ShotView { at: at.saturating_sub(first).min(pics.len() - 1), pics });
+        self.shots = Some(ShotView {
+            at: at.saturating_sub(first).min(pics.len() - 1),
+            pics,
+        });
         self.shots_focus_pending = true;
         cx.notify();
     }
@@ -32957,7 +36386,10 @@ impl Storm {
         let n = last - first + 1;
         let mut row = div().flex().flex_row().flex_wrap().gap_2();
         for i in first..=last {
-            let Some(AgentMsg::Shot { note, image, dims, .. }) = self.agent_msgs.get(i) else {
+            let Some(AgentMsg::Shot {
+                note, image, dims, ..
+            }) = self.agent_msgs.get(i)
+            else {
                 continue;
             };
             let (note, image, dims) = (note.clone(), image.clone(), *dims);
@@ -33000,9 +36432,9 @@ impl Storm {
                                 false => note.clone(),
                             }),
                     )
-                    .on_click(cx.listener(move |this, _e, _w, cx| {
-                        this.open_shots(first, last, i, cx)
-                    })),
+                    .on_click(
+                        cx.listener(move |this, _e, _w, cx| this.open_shots(first, last, i, cx)),
+                    ),
             );
         }
         div()
@@ -33020,7 +36452,12 @@ impl Storm {
                     .gap_2()
                     .text_size(px(10.))
                     .text_color(rgb(MUTED))
-                    .child(div().font_family(ICON_FONT).text_size(px(10.)).child(IC_BROWSER))
+                    .child(
+                        div()
+                            .font_family(ICON_FONT)
+                            .text_size(px(10.))
+                            .child(IC_BROWSER),
+                    )
                     .child(format!("{n} screenshots"))
                     .child(
                         div()
@@ -33047,7 +36484,9 @@ impl Storm {
                 let (w, h) = shot_box(w, h, max_w, max_h);
                 gpui::img(pic.image.clone()).w(px(w)).h(px(h))
             }
-            None => gpui::img(pic.image.clone()).max_w(px(max_w)).max_h(px(max_h)),
+            None => gpui::img(pic.image.clone())
+                .max_w(px(max_w))
+                .max_h(px(max_h)),
         };
         let n = v.pics.len();
         let at = v.at;
@@ -33161,7 +36600,12 @@ impl Storm {
                         .text_size(px(11.))
                         .text_color(rgb(MUTED))
                         .child(div().flex_shrink_0().child(format!("{} of {n}", at + 1)))
-                        .child(div().flex_shrink_0().text_color(rgb(LINE_NUMBER)).child(name))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(rgb(LINE_NUMBER))
+                                .child(name),
+                        )
                         .child(div().flex_grow(1.0))
                         .child(
                             div()
@@ -33231,12 +36675,7 @@ impl Storm {
 
     /// One row of the transcript: a message, the "thinking" line under the
     /// last one, or a prompt still sitting in the queue.
-    fn agent_row(
-        &mut self,
-        ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn agent_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // `this` rather than `self`: the listeners in here each have a `this`
         // of their own, and the body reads as it did inside the list's closure
         let this = self;
@@ -33273,9 +36712,14 @@ impl Storm {
             }
             // a screenshot: right-click for copy / open, and no
             // hover preview — the picture is already full size
-            if let AgentMsg::Shot { note, image, path, dims } = m {
-                let (note, image, path, dims) =
-                    (note.clone(), image.clone(), path.clone(), *dims);
+            if let AgentMsg::Shot {
+                note,
+                image,
+                path,
+                dims,
+            } = m
+            {
+                let (note, image, path, dims) = (note.clone(), image.clone(), path.clone(), *dims);
                 // several in a row are one batch, and a batch is a strip of
                 // thumbnails rather than a column you scroll through. The
                 // whole strip is drawn on the first of them; the rest of the
@@ -33310,13 +36754,11 @@ impl Storm {
                                     .text_size(px(10.))
                                     .child(IC_BROWSER),
                             )
-                            .child(div().flex_grow(1.0).truncate().child(
-                                if note.is_empty() {
-                                    "screenshot".to_string()
-                                } else {
-                                    note.clone()
-                                },
-                            )),
+                            .child(div().flex_grow(1.0).truncate().child(if note.is_empty() {
+                                "screenshot".to_string()
+                            } else {
+                                note.clone()
+                            })),
                     )
                     .child(
                         // the frame takes the pane's width and
@@ -33338,10 +36780,8 @@ impl Storm {
                             this.ctx_shot = Some(img_ctx.clone());
                             this.tree_ctx_path = Some(path_ctx.clone());
                             this.tree_ctx_kind = CtxKind::Shot;
-                            this.tree_ctx = Some((
-                                f32::from(ev.position.x),
-                                f32::from(ev.position.y),
-                            ));
+                            this.tree_ctx =
+                                Some((f32::from(ev.position.x), f32::from(ev.position.y)));
                             window.focus(&this.tree_ctx_focus, cx);
                             cx.notify();
                         }),
@@ -33360,41 +36800,39 @@ impl Storm {
                 let shut = this.job_turns.iter().any(|q| q.at == ix);
                 let body = (!shut).then(|| {
                     div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .min_w(px(0.))
-                    .gap_1()
-                    .child(user_head(&text, ix, by))
-                    .child(
-                        div()
-                            // a plain block sizes to its content, so
-                            // a long line laid itself out past the
-                            // bubble and got clipped. Flex + w_full
-                            // + min_w(0) is what makes it wrap.
-                            .flex()
-                            .flex_col()
-                            .w_full()
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            // TIDE's own messages are quieter and
-                            // outlined; yours stay the solid blue
-                            .when(tide, |d| {
-                                d.bg(rgb(BG))
-                                    .border_1()
-                                    .border_color(rgb(USER_BUBBLE))
-                                    .text_color(rgb(TEXT))
-                            })
-                            .when(!tide, |d| {
-                                d.bg(rgb(USER_BUBBLE)).text_color(rgb(SEL_TEXT))
-                            })
-                            .text_size(px(14.5))
-                            .child(this.render_agent_md(ix, &text, window, cx)),
-                    )
-                    .children(user_images(&imgs, ix))
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .min_w(px(0.))
+                        .gap_1()
+                        .child(user_head(&text, ix, by))
+                        .child(
+                            div()
+                                // a plain block sizes to its content, so
+                                // a long line laid itself out past the
+                                // bubble and got clipped. Flex + w_full
+                                // + min_w(0) is what makes it wrap.
+                                .flex()
+                                .flex_col()
+                                .w_full()
+                                .min_w(px(0.))
+                                .overflow_hidden()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                // TIDE's own messages are quieter and
+                                // outlined; yours stay the solid blue
+                                .when(tide, |d| {
+                                    d.bg(rgb(BG))
+                                        .border_1()
+                                        .border_color(rgb(USER_BUBBLE))
+                                        .text_color(rgb(TEXT))
+                                })
+                                .when(!tide, |d| d.bg(rgb(USER_BUBBLE)).text_color(rgb(SEL_TEXT)))
+                                .text_size(px(14.5))
+                                .child(this.render_agent_md(ix, &text, window, cx)),
+                        )
+                        .children(user_images(&imgs, ix))
                 });
                 return div()
                     .px_3()
@@ -33432,7 +36870,10 @@ impl Storm {
                     .text_size(px(10.))
                     .child(rule())
                     .child(
-                        div().flex_shrink_0().text_color(rgb(COMMENT_MARK)).child(head),
+                        div()
+                            .flex_shrink_0()
+                            .text_color(rgb(COMMENT_MARK))
+                            .child(head),
                     )
                     .child(rule())
                     .into_any_element();
@@ -33465,8 +36906,7 @@ impl Storm {
         let after = ix - this.agent_msgs.len();
         // the "thinking" row sits between the transcript and the queue
         if this.agent_busy && after == 0 {
-            const SPIN: [&str; 10] =
-                ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+            const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
             let secs = this
                 .agent_turn_start
                 .map(|t| t.elapsed().as_secs())
@@ -33480,8 +36920,8 @@ impl Storm {
             // over a `npm test` that has four minutes left in it is the
             // wrong word for it: the agent is not thinking, it is waiting,
             // and the command it is waiting on is the row above this one
-            let waiting = waiting_on(&this.agent_msgs, true)
-                .is_some_and(|(_, secs)| secs >= WAITING_AFTER);
+            let waiting =
+                waiting_on(&this.agent_msgs, true).is_some_and(|(_, secs)| secs >= WAITING_AFTER);
             return div()
                 .px_3()
                 .py_1()
@@ -33595,7 +37035,10 @@ impl Storm {
             Some((b, _)) => format!("{}\u{2026}", q.job[..b].trim_end()),
             None => q.job.clone(),
         };
-        let end = q.end.unwrap_or(self.agent_msgs.len()).min(self.agent_msgs.len());
+        let end = q
+            .end
+            .unwrap_or(self.agent_msgs.len())
+            .min(self.agent_msgs.len());
         let steps = end.saturating_sub(ix + 1);
         let failed = self.agent_msgs[(ix + 1).min(end)..end]
             .iter()
@@ -33604,7 +37047,11 @@ impl Storm {
         let (glyph, state, color) = if failed {
             ("✕".to_string(), "failed", GIT_DELETED)
         } else if running {
-            (SPIN[self.agent_spin % SPIN.len()].to_string(), "working", COMMENT_MARK)
+            (
+                SPIN[self.agent_spin % SPIN.len()].to_string(),
+                "working",
+                COMMENT_MARK,
+            )
         } else {
             ("✓".to_string(), "done", GIT_NEW)
         };
@@ -33648,7 +37095,15 @@ impl Storm {
         if self.agent_queue.is_empty() {
             return;
         }
-        let Queued { text, label, imgs, by, job, kind, tag } = self.agent_queue.remove(0);
+        let Queued {
+            text,
+            label,
+            imgs,
+            by,
+            job,
+            kind,
+            tag,
+        } = self.agent_queue.remove(0);
         if let Some(acp) = self.acp.clone() {
             let shown = label.unwrap_or_else(|| text.clone());
             // held before it could carry the tab's handoff (the window was
@@ -33673,7 +37128,11 @@ impl Storm {
             };
             let (wire, kept) = split_images(imgs);
             acp.prompt_with(&sent, &wire);
-            self.agent_msgs.push(AgentMsg::User { text: shown, imgs: kept, by });
+            self.agent_msgs.push(AgentMsg::User {
+                text: shown,
+                imgs: kept,
+                by,
+            });
             self.open_spend(kind, job.as_deref().unwrap_or_default(), &tag, by, &acp);
             self.mark_turn_start(job);
             self.agent_turn_start = Some(std::time::Instant::now());
@@ -33731,7 +37190,8 @@ impl Storm {
                     .cursor_pointer()
                     .when(on, |d| d.bg(rgb(SELECTED_BG)).text_color(rgb(SEL_TEXT)))
                     .when(!on, |d| {
-                        d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                        d.text_color(rgb(MUTED))
+                            .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
                     })
                     // a turn running in a tab you are not watching is the one
                     // thing the strip has to say on its own
@@ -33758,9 +37218,9 @@ impl Storm {
                                 .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
                                     cx.stop_propagation()
                                 })
-                                .on_click(cx.listener(move |this, _e, _w, cx| {
-                                    this.close_conv(i, cx)
-                                })),
+                                .on_click(
+                                    cx.listener(move |this, _e, _w, cx| this.close_conv(i, cx)),
+                                ),
                         )
                     })
                     .on_click(cx.listener(move |this, _e, _w, cx| this.switch_conv(i, cx))),
@@ -33784,9 +37244,17 @@ impl Storm {
                     .cursor_pointer()
                     .when(on, |d| d.bg(rgb(SELECTED_BG)).text_color(rgb(SEL_TEXT)))
                     .when(!on, |d| {
-                        d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                        d.text_color(rgb(MUTED))
+                            .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
                     })
-                    .child(div().w(px(6.)).h(px(6.)).rounded_full().flex_shrink_0().bg(rgb(color)))
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .h(px(6.))
+                            .rounded_full()
+                            .flex_shrink_0()
+                            .bg(rgb(color)),
+                    )
                     .child(r.name)
                     .child(
                         div()
@@ -33855,7 +37323,9 @@ impl Storm {
     /// One reviewer's session, in place of the conversation: what it has run and
     /// what it has written, live.
     fn render_reviewer_tab(&self, ix: usize) -> AnyElement {
-        let Some(r) = self.reviewers.get(ix) else { return div().into_any_element() };
+        let Some(r) = self.reviewers.get(ix) else {
+            return div().into_any_element();
+        };
         let state = if r.done {
             ("done", GIT_NEW)
         } else if r.sent {
@@ -33899,7 +37369,11 @@ impl Storm {
             );
         }
         if r.sent && !r.text.trim().is_empty() {
-            body = body.child(div().mt_2().child(md_text(r.text.trim(), 12.0, TEXT).min_w(px(0.))));
+            body = body.child(
+                div()
+                    .mt_2()
+                    .child(md_text(r.text.trim(), 12.0, TEXT).min_w(px(0.))),
+            );
         }
         body.into_any_element()
     }
@@ -33957,10 +37431,9 @@ impl Storm {
                                 .text_size(px(11.))
                                 .text_color(rgb(MUTED))
                                 .child(
-                                    div()
-                                        .flex_grow(1.0)
-                                        .text_color(rgb(TEXT))
-                                        .child("Sent to every new session, before your first message"),
+                                    div().flex_grow(1.0).text_color(rgb(TEXT)).child(
+                                        "Sent to every new session, before your first message",
+                                    ),
                                 )
                                 .child(
                                     div()
@@ -34047,8 +37520,21 @@ impl Storm {
                     .flex_grow(1.0)
                     .min_w(px(0.))
                     .overflow_hidden()
-                    .child(div().flex_shrink_0().font_family(ICON_FONT).text_size(px(14.)).text_color(rgb(ICON)).child(IC_AGENT))
-                    .child(div().flex_shrink_0().text_size(px(12.)).text_color(rgb(TEXT)).child("Agent"))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_family(ICON_FONT)
+                            .text_size(px(14.))
+                            .text_color(rgb(ICON))
+                            .child(IC_AGENT),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(12.))
+                            .text_color(rgb(TEXT))
+                            .child("Agent"),
+                    )
                     // the adapter's own title for the session, once it has one
                     .when_some(self.agent_title.clone(), |d, t| {
                         d.child(
@@ -34062,22 +37548,28 @@ impl Storm {
                     })
                     // context bar straight from ACP's usage_update
                     .when_some(self.agent_ctx, |d, (used, size)| {
-                        let pct = if size > 0 { (used * 100 / size).min(100) } else { 0 };
+                        let pct = if size > 0 {
+                            (used * 100 / size).min(100)
+                        } else {
+                            0
+                        };
                         d.child(
                             div()
                                 .text_size(px(10.))
                                 .text_color(rgb(if pct >= 80 { GIT_DELETED } else { LINE_NUMBER }))
-                                .child(format!("ctx {} / {} · {pct}%", usage::short(used), usage::short(size))),
+                                .child(format!(
+                                    "ctx {} / {} · {pct}%",
+                                    usage::short(used),
+                                    usage::short(size)
+                                )),
                         )
                         // the same track the PR pane uses, inverted: a full
                         // window is the bad end, so it reddens as it fills
-                        .child(
-                            div().flex_shrink_0().w(px(40.)).child(progress_bar(
-                                pct as f32 / 100.0,
-                                4.0,
-                                progress_color(100usize.saturating_sub(pct as usize)),
-                            )),
-                        )
+                        .child(div().flex_shrink_0().w(px(40.)).child(progress_bar(
+                            pct as f32 / 100.0,
+                            4.0,
+                            progress_color(100usize.saturating_sub(pct as usize)),
+                        )))
                     }),
             )
             .child(
@@ -34164,7 +37656,11 @@ impl Storm {
                                 .px_1p5()
                                 .rounded_md()
                                 .cursor_pointer()
-                                .bg(rgb(if self.agent_tab > 0 { SELECTED_BG } else { HOVER }))
+                                .bg(rgb(if self.agent_tab > 0 {
+                                    SELECTED_BG
+                                } else {
+                                    HOVER
+                                }))
                                 .text_size(px(10.))
                                 // bright while they work, quiet once they are done
                                 .text_color(rgb(if running { COMMENT_MARK } else { MUTED }))
@@ -34172,11 +37668,8 @@ impl Storm {
                                 .tooltip(tip(hint))
                                 .on_click(cx.listener(|this, _e, _w, cx| {
                                     // the one still working, else the first
-                                    let ix = this
-                                        .reviewers
-                                        .iter()
-                                        .position(|r| !r.done)
-                                        .unwrap_or(0);
+                                    let ix =
+                                        this.reviewers.iter().position(|r| !r.done).unwrap_or(0);
                                     this.agent_tab = ix + 1;
                                     cx.notify();
                                 })),
@@ -34206,7 +37699,10 @@ impl Storm {
                                 .text_color(rgb(context_color(ctx)))
                                 .child(format!("ctx {}", usage::short(ctx)))
                                 .tooltip(move |_w, cx| {
-                                    cx.new(|_| TooltipView { text: text.clone().into() }).into()
+                                    cx.new(|_| TooltipView {
+                                        text: text.clone().into(),
+                                    })
+                                    .into()
                                 }),
                         )
                     })
@@ -34253,7 +37749,9 @@ impl Storm {
                             .text_color(rgb(MUTED))
                             .hover(|s| s.text_color(rgb(TEXT)))
                             .child("✕")
-                            .on_click(cx.listener(|this, _e, window, cx| this.toggle_agent(window, cx))),
+                            .on_click(
+                                cx.listener(|this, _e, window, cx| this.toggle_agent(window, cx)),
+                            ),
                     ),
             );
 
@@ -34267,7 +37765,10 @@ impl Storm {
             if count > self.agent_list_len {
                 // appended: splice keeps the scroll where it is, and a reader
                 // parked at the end keeps following the tail
-                self.agent_list.splice(self.agent_list_len..self.agent_list_len, count - self.agent_list_len);
+                self.agent_list.splice(
+                    self.agent_list_len..self.agent_list_len,
+                    count - self.agent_list_len,
+                );
             } else {
                 self.agent_list.reset(count); // a new or replayed session
             }
@@ -34335,9 +37836,11 @@ impl Storm {
         } else {
             gpui::list(
                 self.agent_list.clone(),
-                cx.processor(|this: &mut Self, ix: usize, window: &mut Window, cx: &mut Context<Self>| {
-                    this.agent_row(ix, window, cx)
-                }),
+                cx.processor(
+                    |this: &mut Self, ix: usize, window: &mut Window, cx: &mut Context<Self>| {
+                        this.agent_row(ix, window, cx)
+                    },
+                ),
             )
             .flex_grow(1.0)
             .min_h(px(0.))
@@ -34364,7 +37867,13 @@ impl Storm {
                 .text_size(px(11.))
                 .text_color(rgb(SEL_TEXT))
                 .child(div().flex_shrink_0().text_color(rgb(MUTED)).child("You"))
-                .child(div().flex_grow(1.0).min_w(px(0.)).truncate().child(one_line))
+                .child(
+                    div()
+                        .flex_grow(1.0)
+                        .min_w(px(0.))
+                        .truncate()
+                        .child(one_line),
+                )
                 .tooltip(tip("Jump back to this message"))
                 // click it to go back to where that turn started
                 .on_click(cx.listener(move |this, _e, _w, cx| {
@@ -34381,8 +37890,11 @@ impl Storm {
         // the very bottom of the pane
         let rows = self.agent_input.text.split('\n').count().clamp(4, 14) as f32;
         let busy = self.agent_busy;
-        let pending_comments =
-            self.review.iter().filter(|c| !c.draft && !c.sent && !c.resolved).count();
+        let pending_comments = self
+            .review
+            .iter()
+            .filter(|c| !c.draft && !c.sent && !c.resolved)
+            .count();
         // one box, full width: the text on top, controls along its bottom edge
         // (the way Claude's own composer does it)
         let input = div()
@@ -34509,11 +38021,16 @@ impl Storm {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_color(rgb(COMMENT_MARK)).child(pi.label.clone()))
+                                    .child(
+                                        div().text_color(rgb(COMMENT_MARK)).child(pi.label.clone()),
+                                    )
                                     .child(format!("{kind}  ·  {kb} KB")),
                             )
                             .tooltip(move |_w, cx| {
-                                cx.new(|_| ImagePreview { image: preview.clone() }).into()
+                                cx.new(|_| ImagePreview {
+                                    image: preview.clone(),
+                                })
+                                .into()
                             })
                             .child(
                                 div()
@@ -34587,28 +38104,24 @@ impl Storm {
                             // min_w(0) lets the text shrink below its content
                             // width, which is what makes a long line wrap instead
                             // of running off the edge of the box
-                            .child(
-                                div()
-                                    .min_w(px(0.))
-                                    .child({
-                                        // clicking in the text puts the caret
-                                        // there; the field can't hear the mouse
-                                        // itself, so the workspace does it
-                                        let me = cx.entity().downgrade();
-                                        self.agent_input.render_clickable(
-                                            self.caret_if(focused),
-                                            SELECTION,
-                                            move |ix, _window, cx| {
-                                                me.update(cx, |this, cx| {
-                                                    this.agent_input.move_to(ix);
-                                                    this.recompute_agent_ghost();
-                                                    cx.notify();
-                                                })
-                                                .ok();
-                                            },
-                                        )
-                                    }),
-                            )
+                            .child(div().min_w(px(0.)).child({
+                                // clicking in the text puts the caret
+                                // there; the field can't hear the mouse
+                                // itself, so the workspace does it
+                                let me = cx.entity().downgrade();
+                                self.agent_input.render_clickable(
+                                    self.caret_if(focused),
+                                    SELECTION,
+                                    move |ix, _window, cx| {
+                                        me.update(cx, |this, cx| {
+                                            this.agent_input.move_to(ix);
+                                            this.recompute_agent_ghost();
+                                            cx.notify();
+                                        })
+                                        .ok();
+                                    },
+                                )
+                            }))
                             .when_some(self.agent_ghost.clone(), |d, rest| {
                                 d.child(
                                     div()
@@ -34647,7 +38160,11 @@ impl Storm {
                         d.child(self.quick_prompt(
                             "quick-ci",
                             "Check CI",
-                            if st == PrStatus::Failing { GIT_DELETED } else { MUTED },
+                            if st == PrStatus::Failing {
+                                GIT_DELETED
+                            } else {
+                                MUTED
+                            },
                             "Ask what CI is doing on this PR",
                             || CHECK_CI_PROMPT.to_string(),
                             None,
@@ -34716,15 +38233,22 @@ impl Storm {
                                 .items_center()
                                 .gap_1()
                                 // the codicon needs its own font family
-                                .child(div().font_family(ICON_FONT).text_size(px(10.)).child(IC_COMMENT))
+                                .child(
+                                    div()
+                                        .font_family(ICON_FONT)
+                                        .text_size(px(10.))
+                                        .child(IC_COMMENT),
+                                )
                                 .child(format!(
                                     "Send {pending_comments} comment{}",
                                     if pending_comments == 1 { "" } else { "s" }
                                 ))
                                 .tooltip(tip("Send the pending review comments  (⌥↩)"))
-                                .on_click(cx.listener(|this, _e, window, cx| {
-                                    this.send_review(window, cx)
-                                })),
+                                .on_click(
+                                    cx.listener(|this, _e, window, cx| {
+                                        this.send_review(window, cx)
+                                    }),
+                                ),
                         )
                     })
                     .when(busy, |d| {
@@ -34741,7 +38265,9 @@ impl Storm {
                                 .text_color(rgb(GIT_DELETED))
                                 .hover(|s| s.bg(rgb(HOVER)))
                                 .child("■ Stop")
-                                .tooltip(tip("Interrupt the agent  (⌃C, which also clears the box)"))
+                                .tooltip(tip(
+                                    "Interrupt the agent  (⌃C, which also clears the box)",
+                                ))
                                 .on_click(cx.listener(|this, _e, _w, cx| this.interrupt_agent(cx))),
                         )
                     })
@@ -34759,7 +38285,13 @@ impl Storm {
                 .enumerate()
                 .map(|(i, (id, title))| {
                     let at = self.agent_session_at.get(id).copied().unwrap_or((0, 0));
-                    (i, id.clone(), title.clone(), sess::why(&self.agent_spawned, id, title), at)
+                    (
+                        i,
+                        id.clone(),
+                        title.clone(),
+                        sess::why(&self.agent_spawned, id, title),
+                        at,
+                    )
                 })
                 .collect();
             // newest first, by when it was last written to. The adapter's own
@@ -34768,7 +38300,10 @@ impl Storm {
             // one you were in
             rows.sort_by_key(|(i, .., (_, seen))| (std::cmp::Reverse(*seen), *i));
             // the first of yours, which is the one "where was I" means
-            let latest = rows.iter().find(|(.., why, _)| why.is_none()).map(|(i, ..)| *i);
+            let latest = rows
+                .iter()
+                .find(|(.., why, _)| why.is_none())
+                .map(|(i, ..)| *i);
             let theirs = rows.iter().filter(|(.., why, _)| why.is_some()).count();
             let mine = rows.len() - theirs;
             let show = self.agent_show_spawned;
@@ -34944,7 +38479,9 @@ impl Storm {
             .child(header)
             // a reviewer's tab replaces the conversation and its composer —
             // there's nothing to type at a session that isn't yours
-            .when(self.agent_tab > 0, |d| d.child(self.render_reviewer_tab(self.agent_tab - 1)))
+            .when(self.agent_tab > 0, |d| {
+                d.child(self.render_reviewer_tab(self.agent_tab - 1))
+            })
             .when(self.agent_tab == 0, |d| {
                 d
                     // the pinned row only shows with the transcript, never over the picker
@@ -34992,15 +38529,21 @@ impl Storm {
                             .border_b_1()
                             .border_color(rgb(BORDER))
                             .text_size(px(11.))
-                            .child(div().font_family(ICON_FONT).text_color(rgb(MUTED)).child(IC_SEARCH))
-                            .child(if self.agent_jump_query.is_empty() {
+                            .child(
                                 div()
-                                    .flex_grow(1.0)
+                                    .font_family(ICON_FONT)
                                     .text_color(rgb(MUTED))
-                                    .child(format!("Filter your messages…{}", self.caret_if(jump_focused)))
+                                    .child(IC_SEARCH),
+                            )
+                            .child(if self.agent_jump_query.is_empty() {
+                                div().flex_grow(1.0).text_color(rgb(MUTED)).child(format!(
+                                    "Filter your messages…{}",
+                                    self.caret_if(jump_focused)
+                                ))
                             } else {
                                 div().flex_grow(1.0).text_color(rgb(TEXT)).child(
-                                    self.agent_jump_query.render(self.caret_if(jump_focused), SELECTION),
+                                    self.agent_jump_query
+                                        .render(self.caret_if(jump_focused), SELECTION),
                                 )
                             }),
                     );
@@ -35214,9 +38757,7 @@ fn reviewing_card(reviewers: &[Reviewer], cx: &mut Context<Storm>) -> Div {
                             .text_color(rgb(GIT_DELETED))
                             .hover(|s| s.bg(rgb(HOVER)))
                             .child("■ Stop")
-                            .tooltip(tip(
-                                "Stop both reviewers. Nothing they have found is kept",
-                            ))
+                            .tooltip(tip("Stop both reviewers. Nothing they have found is kept"))
                             .on_click(cx.listener(|this, _e, _w, cx| this.stop_reviewers(cx))),
                     )
                 }),
@@ -35227,7 +38768,11 @@ fn reviewing_card(reviewers: &[Reviewer], cx: &mut Context<Storm>) -> Div {
             None => r.started.elapsed().as_secs(),
         };
         // the last line of its log is what it is doing right now
-        let doing = r.log.last().cloned().unwrap_or_else(|| "starting…".to_string());
+        let doing = r
+            .log
+            .last()
+            .cloned()
+            .unwrap_or_else(|| "starting…".to_string());
         card = card.child(
             div()
                 .flex()
@@ -35266,7 +38811,11 @@ fn reviewing_card(reviewers: &[Reviewer], cx: &mut Context<Storm>) -> Div {
 /// tinted ground, so the "what happened" of a long turn is findable at a glance
 /// instead of being the last paragraph of a wall.
 fn summary_card(title: &str, text: &str) -> Div {
-    let heading = if title.trim().is_empty() { "Summary" } else { title.trim() };
+    let heading = if title.trim().is_empty() {
+        "Summary"
+    } else {
+        title.trim()
+    };
     div()
         .w_full()
         .min_w(px(0.))
@@ -35380,7 +38929,12 @@ fn user_images(imgs: &[SentImage], ix: usize) -> Option<impl IntoElement> {
                 .border_color(rgb(BORDER))
                 .text_size(px(10.))
                 .text_color(rgb(MUTED))
-                .child(gpui::img(pi.image.clone()).h(px(88.)).max_w(px(160.)).rounded_sm())
+                .child(
+                    gpui::img(pi.image.clone())
+                        .h(px(88.))
+                        .max_w(px(160.))
+                        .rounded_sm(),
+                )
                 .child(
                     div()
                         .flex()
@@ -35388,7 +38942,12 @@ fn user_images(imgs: &[SentImage], ix: usize) -> Option<impl IntoElement> {
                         .child(div().text_color(rgb(COMMENT_MARK)).child(pi.label.clone()))
                         .child(format!("{kind}  ·  {kb} KB")),
                 )
-                .tooltip(move |_w, cx| cx.new(|_| ImagePreview { image: preview.clone() }).into()),
+                .tooltip(move |_w, cx| {
+                    cx.new(|_| ImagePreview {
+                        image: preview.clone(),
+                    })
+                    .into()
+                }),
         );
     }
     Some(row)
@@ -35408,7 +38967,10 @@ fn render_agent_msg(m: &AgentMsg, ix: usize, shot_w: f32, open: bool) -> impl In
                     .py_1()
                     .rounded_md()
                     .when(*by == Sender::Tide, |d| {
-                        d.bg(rgb(BG)).border_1().border_color(rgb(USER_BUBBLE)).text_color(rgb(TEXT))
+                        d.bg(rgb(BG))
+                            .border_1()
+                            .border_color(rgb(USER_BUBBLE))
+                            .text_color(rgb(TEXT))
                     })
                     .when(*by == Sender::You, |d| {
                         d.bg(rgb(USER_BUBBLE)).text_color(rgb(SEL_TEXT))
@@ -35426,14 +38988,21 @@ fn render_agent_msg(m: &AgentMsg, ix: usize, shot_w: f32, open: bool) -> impl In
         AgentMsg::Reviewing => div().into_any_element(),
         // same: the row has a click on it
         AgentMsg::Fresh { .. } => div().into_any_element(),
-        AgentMsg::Shot { note, image, dims, .. } => div()
+        AgentMsg::Shot {
+            note, image, dims, ..
+        } => div()
             .flex()
             .flex_col()
             .w_full()
             .min_w(px(0.))
             .overflow_hidden()
             .gap_1()
-            .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(note.clone()))
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(rgb(MUTED))
+                    .child(note.clone()),
+            )
             .child(shot_img(image.clone(), *dims, shot_w))
             .into_any_element(),
         AgentMsg::Thought(t) => div()
@@ -35442,7 +39011,13 @@ fn render_agent_msg(m: &AgentMsg, ix: usize, shot_w: f32, open: bool) -> impl In
             .border_color(rgb(BORDER))
             .child(md_text(t, 12.0, MUTED))
             .into_any_element(),
-        AgentMsg::Tool { title, status, detail, started, .. } => {
+        AgentMsg::Tool {
+            title,
+            status,
+            detail,
+            started,
+            ..
+        } => {
             let running = matches!(status.as_str(), "pending" | "in_progress");
             let (glyph, color) = match status.as_str() {
                 "completed" => (IC_CHECK, GIT_NEW),
@@ -35544,7 +39119,11 @@ fn render_agent_msg(m: &AgentMsg, ix: usize, shot_w: f32, open: bool) -> impl In
                         div()
                             .pl(px(19.))
                             .text_size(px(11.))
-                            .text_color(rgb(if status == "failed" { GIT_DELETED } else { MUTED }))
+                            .text_color(rgb(if status == "failed" {
+                                GIT_DELETED
+                            } else {
+                                MUTED
+                            }))
                             .child(note),
                     )
                 })
@@ -35627,7 +39206,9 @@ impl Storm {
 
     /// Select commit `idx` and load its message + changed files off-thread.
     fn select_commit(&mut self, idx: usize, cx: &mut Context<Self>) {
-        let Some(c) = self.git_commits.get(idx) else { return };
+        let Some(c) = self.git_commits.get(idx) else {
+            return;
+        };
         self.git_sel = Some(idx);
         let hash = c.hash.clone();
         let root = self.root.clone();
@@ -35635,7 +39216,12 @@ impl Storm {
         cx.spawn(async move |this, cx| {
             let (msg, files) = cx
                 .background_executor()
-                .spawn(async move { (git_commit_message(&root, &hash), git_commit_files(&root, &hash)) })
+                .spawn(async move {
+                    (
+                        git_commit_message(&root, &hash),
+                        git_commit_files(&root, &hash),
+                    )
+                })
                 .await;
             this.update(cx, |this, cx| {
                 if this.git_gen == gen {
@@ -35685,16 +39271,36 @@ impl Storm {
             }
         }
         let mut out = Vec::new();
-        fn walk(node: &Node, depth: usize, prefix: &str, collapsed: &HashSet<String>, out: &mut Vec<GitBranchRow>) {
+        fn walk(
+            node: &Node,
+            depth: usize,
+            prefix: &str,
+            collapsed: &HashSet<String>,
+            out: &mut Vec<GitBranchRow>,
+        ) {
             for (name, child) in &node.dirs {
-                let key = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
-                out.push(GitBranchRow { depth, label: name.clone(), branch: None, folder: Some(key.clone()) });
+                let key = if prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                out.push(GitBranchRow {
+                    depth,
+                    label: name.clone(),
+                    branch: None,
+                    folder: Some(key.clone()),
+                });
                 if !collapsed.contains(&key) {
                     walk(child, depth + 1, &key, collapsed, out);
                 }
             }
             for (label, full) in &node.leaves {
-                out.push(GitBranchRow { depth, label: label.clone(), branch: Some(full.clone()), folder: None });
+                out.push(GitBranchRow {
+                    depth,
+                    label: label.clone(),
+                    branch: Some(full.clone()),
+                    folder: None,
+                });
             }
         }
         walk(&root, 1, "", &self.git_collapsed, &mut out);
@@ -35704,12 +39310,29 @@ impl Storm {
     /// Open the diff of `path` at the selected commit (commit^ vs commit).
     fn open_commit_diff(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(sel) = self.git_sel else { return };
-        let Some(c) = self.git_commits.get(sel) else { return };
-        let files: Vec<PathBuf> = self.git_details_files.iter().map(|(p, _)| p.clone()).collect();
-        let Some(idx) = files.iter().position(|p| p == &path) else { return };
+        let Some(c) = self.git_commits.get(sel) else {
+            return;
+        };
+        let files: Vec<PathBuf> = self
+            .git_details_files
+            .iter()
+            .map(|(p, _)| p.clone())
+            .collect();
+        let Some(idx) = files.iter().position(|p| p == &path) else {
+            return;
+        };
         let old = Some(format!("{}^", c.hash));
         let new_rev = Some(c.hash.clone());
-        self.open_diff_window(files, idx, old, new_rev, false, String::new(), PrViewFilter::All, cx);
+        self.open_diff_window(
+            files,
+            idx,
+            old,
+            new_rev,
+            false,
+            String::new(),
+            PrViewFilter::All,
+            cx,
+        );
     }
 
     fn git_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -35719,7 +39342,10 @@ impl Storm {
         }
         let key = ev.keystroke.key.as_str();
         let vis = self.git_visible();
-        let cur = self.git_sel.and_then(|s| vis.iter().position(|&i| i == s)).unwrap_or(0);
+        let cur = self
+            .git_sel
+            .and_then(|s| vis.iter().position(|&i| i == s))
+            .unwrap_or(0);
         match key {
             "escape" => {
                 self.git_open = false;
@@ -35763,7 +39389,13 @@ impl Storm {
             .bg(rgb(PANEL_BG))
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(div().font_family(ICON_FONT).text_size(px(12.)).text_color(rgb(ICON)).child(IC_BRANCH))
+            .child(
+                div()
+                    .font_family(ICON_FONT)
+                    .text_size(px(12.))
+                    .text_color(rgb(ICON))
+                    .child(IC_BRANCH),
+            )
             .child(div().text_size(px(12.)).text_color(rgb(TEXT)).child("Git"))
             .child(div().flex_1())
             .child(
@@ -35804,12 +39436,25 @@ impl Storm {
                     .cursor_pointer()
                     .when(self.git_rev == "HEAD", |d| d.bg(rgb(SELECTED_BG)))
                     .hover(|s| s.bg(rgb(HOVER)))
-                    .child(div().font_family(ICON_FONT).text_size(px(11.)).text_color(rgb(ACCENT)).child(IC_HOME))
+                    .child(
+                        div()
+                            .font_family(ICON_FONT)
+                            .text_size(px(11.))
+                            .text_color(rgb(ACCENT))
+                            .child(IC_HOME),
+                    )
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(rgb(TEXT))
-                            .child(format!("HEAD  ·  {}", if cur_branch.is_empty() { "detached".into() } else { cur_branch.clone() })),
+                            .child(format!(
+                                "HEAD  ·  {}",
+                                if cur_branch.is_empty() {
+                                    "detached".into()
+                                } else {
+                                    cur_branch.clone()
+                                }
+                            )),
                     )
                     .on_click(cx.listener(|this, _e, _w, cx| this.git_show_rev("HEAD".into(), cx))),
             );
@@ -35829,9 +39474,25 @@ impl Storm {
                         .gap_1()
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(HOVER)))
-                        .child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(if collapsed { "▸" } else { "▾" }))
-                        .child(div().font_family(ICON_FONT).text_size(px(11.)).text_color(rgb(FOLDER_ICON)).child(IC_FOLDER))
-                        .child(div().text_size(px(12.)).text_color(rgb(DIR)).child(row.label.clone()))
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(MUTED))
+                                .child(if collapsed { "▸" } else { "▾" }),
+                        )
+                        .child(
+                            div()
+                                .font_family(ICON_FONT)
+                                .text_size(px(11.))
+                                .text_color(rgb(FOLDER_ICON))
+                                .child(IC_FOLDER),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(DIR))
+                                .child(row.label.clone()),
+                        )
                         .on_click(cx.listener(move |this, _e, _w, cx| {
                             if !this.git_collapsed.remove(&folder) {
                                 this.git_collapsed.insert(folder.clone());
@@ -35855,7 +39516,13 @@ impl Storm {
                         .cursor_pointer()
                         .when(sel, |d| d.bg(rgb(SELECTED_BG)))
                         .hover(|s| s.bg(rgb(HOVER)))
-                        .child(div().font_family(ICON_FONT).text_size(px(10.)).text_color(rgb(if is_cur { ACCENT } else { MUTED })).child(IC_BRANCH))
+                        .child(
+                            div()
+                                .font_family(ICON_FONT)
+                                .text_size(px(10.))
+                                .text_color(rgb(if is_cur { ACCENT } else { MUTED }))
+                                .child(IC_BRANCH),
+                        )
                         .child(
                             div()
                                 .text_size(px(12.))
@@ -35863,7 +39530,9 @@ impl Storm {
                                 .text_color(rgb(if is_cur { ACCENT } else { TEXT }))
                                 .child(row.label.clone()),
                         )
-                        .on_click(cx.listener(move |this, _e, _w, cx| this.git_show_rev(branch.clone(), cx))),
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.git_show_rev(branch.clone(), cx)
+                        })),
                 );
             }
         }
@@ -35888,19 +39557,31 @@ impl Storm {
                     .py_1()
                     .bg(rgb(BG))
                     .border_1()
-                    .border_color(rgb(if self.git_filter_focus.is_focused(window) { ACCENT } else { BORDER }))
+                    .border_color(rgb(if self.git_filter_focus.is_focused(window) {
+                        ACCENT
+                    } else {
+                        BORDER
+                    }))
                     .rounded_md()
                     .text_size(px(12.))
                     .text_color(rgb(TEXT))
                     .track_focus(&self.git_filter_focus)
                     .on_key_down(cx.listener(Self::git_filter_key))
                     .child(if self.git_query.text.is_empty() {
-                        div().text_color(rgb(MUTED)).child("Text or hash").into_any_element()
+                        div()
+                            .text_color(rgb(MUTED))
+                            .child("Text or hash")
+                            .into_any_element()
                     } else {
                         self.git_query.render(self.caret(), SELECTION)
                     }),
             )
-            .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(format!("⎇ {}", self.git_rev)))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTED))
+                    .child(format!("⎇ {}", self.git_rev)),
+            )
             .child(
                 div()
                     .id("git-reload")
@@ -35923,7 +39604,14 @@ impl Storm {
             .flex()
             .flex_col();
         if self.git_commits.is_empty() {
-            list = list.child(div().px_3().py_2().text_size(px(12.)).text_color(rgb(MUTED)).child("No commits"));
+            list = list.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .child("No commits"),
+            );
         }
         for &i in &vis {
             let c = &self.git_commits[i];
@@ -35940,7 +39628,13 @@ impl Storm {
                     .cursor_pointer()
                     .when(sel, |d| d.bg(rgb(SELECTED_BG)))
                     .when(!sel, |d| d.hover(|s| s.bg(rgb(HOVER))))
-                    .child(div().flex_shrink_0().text_size(px(9.)).text_color(rgb(ACCENT)).child("●"))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(9.))
+                            .text_color(rgb(ACCENT))
+                            .child("●"),
+                    )
                     .child(
                         div()
                             .flex_grow(1.0)
@@ -35950,15 +39644,36 @@ impl Storm {
                             .text_color(rgb(if sel { SEL_TEXT } else { TEXT }))
                             .child(c.subject.clone()),
                     )
-                    .child(div().flex_shrink_0().w(px(120.)).truncate().text_size(px(11.)).text_color(rgb(MUTED)).child(c.author.clone()))
-                    .child(div().flex_shrink_0().text_size(px(11.)).text_color(rgb(MUTED)).child(c.date.clone()))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(120.))
+                            .truncate()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .child(c.author.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .child(c.date.clone()),
+                    )
                     .on_click(cx.listener(move |this, _e, _w, cx| {
                         this.select_commit(i, cx);
                         cx.notify();
                     })),
             );
         }
-        let center = div().flex_grow(1.0).min_w(px(0.)).h_full().flex().flex_col().child(filter_bar).child(list);
+        let center = div()
+            .flex_grow(1.0)
+            .min_w(px(0.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(filter_bar)
+            .child(list);
 
         // right: commit details
         let details = self.render_git_details(cx);
@@ -35975,7 +39690,16 @@ impl Storm {
             .track_focus(&self.git_focus)
             .on_key_down(cx.listener(Self::git_key))
             .child(header)
-            .child(div().flex_grow(1.0).min_h(px(0.)).flex().flex_row().child(branches).child(center).child(details))
+            .child(
+                div()
+                    .flex_grow(1.0)
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_row()
+                    .child(branches)
+                    .child(center)
+                    .child(details),
+            )
     }
 
     fn render_git_details(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -35992,7 +39716,12 @@ impl Storm {
             .p_3()
             .gap_2();
         let Some(sel) = self.git_sel else {
-            return panel.child(div().text_size(px(12.)).text_color(rgb(MUTED)).child("Select commit to view changes"));
+            return panel.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .child("Select commit to view changes"),
+            );
         };
         let Some(c) = self.git_commits.get(sel) else {
             return panel.child(div());
@@ -36004,17 +39733,33 @@ impl Storm {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(div().text_size(px(11.)).text_color(rgb(ACCENT)).child(c.short.clone()))
-                    .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(format!("{}  ·  {}", c.author, c.date))),
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(ACCENT))
+                            .child(c.short.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .child(format!("{}  ·  {}", c.author, c.date)),
+                    ),
             )
+            .child(div().text_size(px(12.)).text_color(rgb(TEXT)).child(
+                if self.git_details_msg.is_empty() {
+                    c.subject.clone()
+                } else {
+                    self.git_details_msg.clone()
+                },
+            ))
+            .child(div().h(px(1.)).bg(rgb(SEPARATOR)))
             .child(
                 div()
-                    .text_size(px(12.))
-                    .text_color(rgb(TEXT))
-                    .child(if self.git_details_msg.is_empty() { c.subject.clone() } else { self.git_details_msg.clone() }),
-            )
-            .child(div().h(px(1.)).bg(rgb(SEPARATOR)))
-            .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(format!("{} file(s) changed", self.git_details_files.len())));
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTED))
+                    .child(format!("{} file(s) changed", self.git_details_files.len())),
+            );
         for (path, state) in &self.git_details_files {
             let rel = self.rel(path);
             let color = match state {
@@ -36033,9 +39778,25 @@ impl Storm {
                     .py(px(1.))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(HOVER)))
-                    .child(div().w(px(6.)).flex_shrink_0().text_size(px(11.)).text_color(rgb(color)).child("●"))
-                    .child(div().min_w(px(0.)).truncate().text_size(px(12.)).text_color(rgb(TEXT)).child(rel))
-                    .on_click(cx.listener(move |this, _e, _w, cx| this.open_commit_diff(p.clone(), cx))),
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .flex_shrink_0()
+                            .text_size(px(11.))
+                            .text_color(rgb(color))
+                            .child("●"),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(rgb(TEXT))
+                            .child(rel),
+                    )
+                    .on_click(
+                        cx.listener(move |this, _e, _w, cx| this.open_commit_diff(p.clone(), cx)),
+                    ),
             );
         }
         panel
@@ -36091,15 +39852,21 @@ impl Storm {
                     .flex_shrink_0()
                     .bg(rgb(if live { GIT_NEW } else { LINE_NUMBER })),
             )
-            .child(nav("br-back", "‹").on_click(cx.listener(|this, _e, _w, _cx| {
-                this.mirror_cmd(&["back"]);
-            })))
-            .child(nav("br-fwd", "›").on_click(cx.listener(|this, _e, _w, _cx| {
-                this.mirror_cmd(&["forward"]);
-            })))
-            .child(nav("br-reload", "↻").on_click(cx.listener(|this, _e, _w, _cx| {
-                this.mirror_cmd(&["reload"]);
-            })))
+            .child(
+                nav("br-back", "‹").on_click(cx.listener(|this, _e, _w, _cx| {
+                    this.mirror_cmd(&["back"]);
+                })),
+            )
+            .child(
+                nav("br-fwd", "›").on_click(cx.listener(|this, _e, _w, _cx| {
+                    this.mirror_cmd(&["forward"]);
+                })),
+            )
+            .child(
+                nav("br-reload", "↻").on_click(cx.listener(|this, _e, _w, _cx| {
+                    this.mirror_cmd(&["reload"]);
+                })),
+            )
             .child(
                 div()
                     .flex_grow(1.0)
@@ -36116,9 +39883,11 @@ impl Storm {
                     .on_key_down(cx.listener(Self::browser_key))
                     .child(self.browser_url.render(self.caret(), SELECTION)),
             )
-            .child(nav("br-ext", "⧉").on_click(cx.listener(|this, _e, _w, _cx| {
-                open_browser(&normalize_url(this.browser_url.text.trim()));
-            })));
+            .child(
+                nav("br-ext", "⧉").on_click(cx.listener(|this, _e, _w, _cx| {
+                    open_browser(&normalize_url(this.browser_url.text.trim()));
+                })),
+            );
 
         let waiting = self
             .mirror
@@ -36148,7 +39917,11 @@ impl Storm {
                     .child(waiting)
             })
             .when_some(frame, |d, f| {
-                let ratio = if f.page_h > 0. { f.page_w / f.page_h } else { 16. / 9. };
+                let ratio = if f.page_h > 0. {
+                    f.page_w / f.page_h
+                } else {
+                    16. / 9.
+                };
                 d.child(gpui::img(f.image.clone()).w_full().aspect_ratio(ratio))
             })
             // a press focuses the page and goes through as a press, so the
@@ -36173,17 +39946,26 @@ impl Storm {
                     }
                 }),
             )
-            .on_scroll_wheel(cx.listener(move |this, ev: &gpui::ScrollWheelEvent, window, _cx| {
-                let (x, y) = this.mirror_point(ev.position);
-                let d = ev.delta.pixel_delta(window.line_height());
-                if let Some(m) = this.mirror.as_ref() {
-                    // the page scrolls the way the wheel turned, not the way
-                    // the trackpad's content-follows-finger delta reads
-                    m.wheel(x, y, -f32::from(d.x), -f32::from(d.y));
-                }
-            }));
+            .on_scroll_wheel(
+                cx.listener(move |this, ev: &gpui::ScrollWheelEvent, window, _cx| {
+                    let (x, y) = this.mirror_point(ev.position);
+                    let d = ev.delta.pixel_delta(window.line_height());
+                    if let Some(m) = this.mirror.as_ref() {
+                        // the page scrolls the way the wheel turned, not the way
+                        // the trackpad's content-follows-finger delta reads
+                        m.wheel(x, y, -f32::from(d.x), -f32::from(d.y));
+                    }
+                }),
+            );
 
-        div().flex().flex_col().flex_grow(1.0).min_h(px(0.)).bg(rgb(BG)).child(bar).child(page)
+        div()
+            .flex()
+            .flex_col()
+            .flex_grow(1.0)
+            .min_h(px(0.))
+            .bg(rgb(BG))
+            .child(bar)
+            .child(page)
     }
 }
 
@@ -36201,7 +39983,10 @@ fn legacy_admin(branch: &str, target: Option<&str>) -> bool {
 /// pick the name: `wdev` registers the whole project as `wby{N}`, and the older
 /// `admin` watch registers `admin{N}`. None for any other project.
 fn admin_url(root: &Path, legacy: bool) -> Option<String> {
-    let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     let n = name.strip_prefix("wby-next")?;
     if n.is_empty() || !n.chars().all(|c| c.is_ascii_digit()) {
         return None;
@@ -36262,10 +40047,15 @@ fn proc_tree(pid: u32) -> Vec<u32> {
     while i < out.len() && out.len() < 200 {
         let parent = out[i];
         i += 1;
-        let Ok(o) = Command::new("pgrep").args(["-P", &parent.to_string()]).output() else {
+        let Ok(o) = Command::new("pgrep")
+            .args(["-P", &parent.to_string()])
+            .output()
+        else {
             continue;
         };
-        for kid in String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.trim().parse().ok())
+        for kid in String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter_map(|l| l.trim().parse().ok())
         {
             if kid > 1 && !out.contains(&kid) {
                 out.push(kid);
@@ -36344,10 +40134,22 @@ fn pid_cwd(pid: u64) -> Option<PathBuf> {
 /// a connection failure ("000") is down. `-k` since local certs are self-signed.
 fn admin_reachable(url: &str) -> bool {
     Command::new("curl")
-        .args(["-sk", "--max-time", "3", "-o", "/dev/null", "-w", "%{http_code}", url])
+        .args([
+            "-sk",
+            "--max-time",
+            "3",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            url,
+        ])
         .output()
         .map(|o| {
-            let code = String::from_utf8_lossy(&o.stdout).trim().parse::<u32>().unwrap_or(0);
+            let code = String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<u32>()
+                .unwrap_or(0);
             // Only a 2xx/3xx means the app is actually serving. The portless proxy
             // always answers on these hosts, with its own 404 ("No app registered
             // for wbyN.localhost") when nothing is running, and 502 when the
@@ -36360,7 +40162,10 @@ fn admin_reachable(url: &str) -> bool {
 /// Default browser URL for a project. `wby-next{N}` → `https://wby{N}.localhost`
 /// (what `wdev` serves); everything else → localhost:3000.
 fn default_browser_url(root: &Path) -> String {
-    let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     if let Some(n) = name.strip_prefix("wby-next") {
         if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) {
             return format!("https://wby{n}.localhost");
@@ -36420,7 +40225,11 @@ fn activity_icon(
         .child(glyph)
         // count badge (e.g. uncommitted files) in the top-right corner
         .when(badge > 0, |d| {
-            let label = if badge > 99 { "99+".to_string() } else { badge.to_string() };
+            let label = if badge > 99 {
+                "99+".to_string()
+            } else {
+                badge.to_string()
+            };
             d.child(
                 div()
                     .absolute()
@@ -36494,7 +40303,12 @@ impl Storm {
             .py_2()
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(div().text_size(px(13.)).text_color(rgb(TEXT)).child("All pull requests"))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rgb(TEXT))
+                    .child("All pull requests"),
+            )
             .child(
                 div()
                     .text_size(px(11.))
@@ -36502,10 +40316,20 @@ impl Storm {
                     .child(format!("{} open", self.prs_mine.len())),
             )
             .when(loading, |d| {
-                d.child(div().text_size(px(10.)).text_color(rgb(ACCENT)).child("reading…"))
+                d.child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(rgb(ACCENT))
+                        .child("reading…"),
+                )
             })
             .when(!loading && !age.is_empty(), |d| {
-                d.child(div().text_size(px(10.)).text_color(rgb(LINE_NUMBER)).child(format!("read {age}")))
+                d.child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(rgb(LINE_NUMBER))
+                        .child(format!("read {age}")),
+                )
             })
             .child(div().flex_grow(1.0))
             // the filter: no label, because a box you can type into next to a
@@ -36527,7 +40351,9 @@ impl Storm {
                             .child(format!("filter{}", self.caret()))
                             .into_any_element()
                     } else {
-                        self.prs_query.render(self.caret(), SELECTION).into_any_element()
+                        self.prs_query
+                            .render(self.caret(), SELECTION)
+                            .into_any_element()
                     }),
             );
 
@@ -36675,9 +40501,16 @@ impl Storm {
             .pb_1();
         if mine.is_empty() {
             list = list.child(
-                div().px_3().py_3().text_size(px(11.)).text_color(rgb(LINE_NUMBER)).child(
-                    if loading { "Reading…" } else { "Nothing open." },
-                ),
+                div()
+                    .px_3()
+                    .py_3()
+                    .text_size(px(11.))
+                    .text_color(rgb(LINE_NUMBER))
+                    .child(if loading {
+                        "Reading…"
+                    } else {
+                        "Nothing open."
+                    }),
             );
         }
         for (i, r) in mine.iter().enumerate() {
@@ -36720,7 +40553,9 @@ impl Storm {
                             .child(format!("#{number}")),
                     )
                     .child(branch_name_el(&r.base).text_size(px(10.)).flex_shrink_0())
-                    .when(conflicts, |d| d.child(Self::pr_chip("conflicts".into(), GIT_DELETED)))
+                    .when(conflicts, |d| {
+                        d.child(Self::pr_chip("conflicts".into(), GIT_DELETED))
+                    })
                     .children(Self::pr_review_chip(&r.review))
                     .when(r.checks.total() > 0, |d| {
                         d.child(
@@ -36749,14 +40584,22 @@ impl Storm {
                                 r.files,
                                 if r.files == 1 { "" } else { "s" }
                             )))
-                            .child(div().text_color(rgb(GIT_NEW)).child(format!("+{}", r.added)))
                             .child(
-                                div().text_color(rgb(GIT_DELETED)).child(format!("−{}", r.removed)),
+                                div()
+                                    .text_color(rgb(GIT_NEW))
+                                    .child(format!("+{}", r.added)),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb(GIT_DELETED))
+                                    .child(format!("−{}", r.removed)),
                             ),
                     )
                     // the thing the browser can't tell you: it's already checked
                     // out next door
-                    .when_some(here, |d, folder| d.child(Self::pr_chip(folder, FOLDER_ICON)))
+                    .when_some(here, |d, folder| {
+                        d.child(Self::pr_chip(folder, FOLDER_ICON))
+                    })
                     .child(
                         div()
                             .flex_shrink_0()
@@ -36790,7 +40633,9 @@ impl Storm {
             .border_color(rgb(BORDER))
             .text_size(px(10.))
             .text_color(rgb(LINE_NUMBER))
-            .child("⌘B /beta  ·  ↩ open the body  ·  ⌘↩ open on GitHub  ·  ⌘R re-read  ·  esc close");
+            .child(
+                "⌘B /beta  ·  ↩ open the body  ·  ⌘↩ open on GitHub  ·  ⌘R re-read  ·  esc close",
+            );
 
         div()
             .absolute()
@@ -36849,8 +40694,7 @@ impl Storm {
             None => (
                 "not reviewed".to_string(),
                 FOLDER_ICON,
-                "The reviewers haven't read this branch  ·  ⌘K Send In the Reviewers"
-                    .to_string(),
+                "The reviewers haven't read this branch  ·  ⌘K Send In the Reviewers".to_string(),
             ),
             Some(r) => {
                 let when = (r.when > 0).then(|| todo::age(r.when)).unwrap_or_default();
@@ -36938,16 +40782,30 @@ impl Storm {
             .px_3()
             .py_1p5()
             .text_size(px(11.))
-            .child(div().text_color(rgb(TEXT)).child(pr.title.clone()).min_w(px(0.)).truncate())
+            .child(
+                div()
+                    .text_color(rgb(TEXT))
+                    .child(pr.title.clone())
+                    .min_w(px(0.))
+                    .truncate(),
+            )
             .child(div().flex_grow(1.0))
             .child(div().flex_shrink_0().text_color(rgb(MUTED)).child(format!(
                 "{} file{}",
                 pr.files,
                 if pr.files == 1 { "" } else { "s" }
             )))
-            .child(div().flex_shrink_0().text_color(rgb(GIT_NEW)).child(format!("+{}", pr.added)))
             .child(
-                div().flex_shrink_0().text_color(rgb(GIT_DELETED)).child(format!("−{}", pr.removed)),
+                div()
+                    .flex_shrink_0()
+                    .text_color(rgb(GIT_NEW))
+                    .child(format!("+{}", pr.added)),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_color(rgb(GIT_DELETED))
+                    .child(format!("−{}", pr.removed)),
             );
 
         let mut list = div()
@@ -36973,7 +40831,10 @@ impl Storm {
         let collapsed = c.collapsed.clone();
         for (ix, row) in merge_tree_rows(files).into_iter().enumerate() {
             // inside a folded folder: nothing to draw
-            if collapsed.iter().any(|d| row.path.starts_with(&format!("{d}/"))) {
+            if collapsed
+                .iter()
+                .any(|d| row.path.starts_with(&format!("{d}/")))
+            {
                 continue;
             }
             let is_dir = row.file.is_none();
@@ -37072,8 +40933,14 @@ impl Storm {
         let tell = self.merge_confirm.as_ref().is_some_and(|c| c.tell);
         let has_agent = self.acp.is_some();
         // a reviewed branch has nothing to skip, so the tick isn't drawn
-        let no_reviewers = self.merge_confirm.as_ref().is_some_and(|c| c.review.is_none());
-        let skipping = self.merge_confirm.as_ref().is_some_and(|c| c.skip_reviewers);
+        let no_reviewers = self
+            .merge_confirm
+            .as_ref()
+            .is_some_and(|c| c.review.is_none());
+        let skipping = self
+            .merge_confirm
+            .as_ref()
+            .is_some_and(|c| c.skip_reviewers);
         // the review question has a row of its own above this one, so the
         // hint is only ever the keys
         let hint = format!(
@@ -37118,10 +40985,8 @@ impl Storm {
                     .text_color(rgb(ACCENT))
                     .when(!merging, |d| d.cursor_pointer().hover(|s| s.bg(rgb(HOVER))))
                     .child("Send in reviewers")
-                    .tooltip(tip(
-                        "Start the two reviewer sessions on this branch  ·  \
-                         the merge waits until they are done",
-                    ))
+                    .tooltip(tip("Start the two reviewer sessions on this branch  ·  \
+                         the merge waits until they are done"))
                     .on_click(cx.listener(|this, _e, window, cx| {
                         if this.merge_confirm.as_ref().is_some_and(|c| c.merging) {
                             return;
@@ -37154,7 +41019,9 @@ impl Storm {
                          too small to be worth the wait",
                     ))
                     .on_click(cx.listener(|this, _e, _w, cx| {
-                        let Some(c) = this.merge_confirm.as_mut() else { return };
+                        let Some(c) = this.merge_confirm.as_mut() else {
+                            return;
+                        };
                         if c.merging {
                             return; // the choice is already on its way
                         }
@@ -37204,7 +41071,9 @@ impl Storm {
                                 .child("Tell the agent"),
                         )
                         .on_click(cx.listener(|this, _e, _w, cx| {
-                            let Some(c) = this.merge_confirm.as_mut() else { return };
+                            let Some(c) = this.merge_confirm.as_mut() else {
+                                return;
+                            };
                             if c.merging {
                                 return; // the choice is already on its way
                             }
@@ -37225,7 +41094,8 @@ impl Storm {
                     .border_1()
                     .border_color(rgb(BORDER))
                     .when(!merging, |d| {
-                        d.cursor_pointer().hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                        d.cursor_pointer()
+                            .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
                     })
                     .child("Cancel")
                     .on_click(cx.listener(|this, _e, window, cx| {
@@ -37254,14 +41124,12 @@ impl Storm {
                     })
                     .child(if merging { "Merging…" } else { verb })
                     .when(blocked, |d| {
-                        d.tooltip(tip(
-                            "Nobody has read this yet · Send in reviewers above, \
-                             or tick Skip reviewers to merge it anyway",
-                        ))
+                        d.tooltip(tip("Nobody has read this yet · Send in reviewers above, \
+                             or tick Skip reviewers to merge it anyway"))
                     })
-                    .on_click(cx.listener(|this, _e, window, cx| {
-                        this.do_confirmed_merge(window, cx)
-                    })),
+                    .on_click(
+                        cx.listener(|this, _e, window, cx| this.do_confirmed_merge(window, cx)),
+                    ),
             );
 
         div()
@@ -37472,7 +41340,8 @@ impl Storm {
                         .child(format!("{placeholder}{}", if on { caret } else { "" }))
                         .into_any_element()
                 } else {
-                    f.render(if on { caret } else { "" }, SELECTION).into_any_element()
+                    f.render(if on { caret } else { "" }, SELECTION)
+                        .into_any_element()
                 })
                 .on_click(cx.listener(move |this, _e, window, cx| {
                     this.todo_field = idx;
@@ -37505,7 +41374,12 @@ impl Storm {
                     .text_color(rgb(if on { SEL_TEXT } else { MUTED }))
                     .child(div().text_size(px(11.)).child(*emoji))
                     .child(*key)
-                    .tooltip(move |_w, cx| cx.new(|_| TooltipView { text: tip_text.clone() }).into())
+                    .tooltip(move |_w, cx| {
+                        cx.new(|_| TooltipView {
+                            text: tip_text.clone(),
+                        })
+                        .into()
+                    })
                     .on_click(cx.listener(move |this, _e, window, cx| {
                         this.todo_cat = (this.todo_cat != Some(i)).then_some(i);
                         window.focus(&this.todo_focus, cx);
@@ -37534,7 +41408,14 @@ impl Storm {
                     .border_color(rgb(if on { color } else { BORDER }))
                     .text_size(px(11.))
                     .text_color(rgb(if on { SEL_TEXT } else { MUTED }))
-                    .child(div().w(px(7.)).h(px(7.)).rounded_full().flex_shrink_0().bg(rgb(color)))
+                    .child(
+                        div()
+                            .w(px(7.))
+                            .h(px(7.))
+                            .rounded_full()
+                            .flex_shrink_0()
+                            .bg(rgb(color)),
+                    )
                     .child(st.label())
                     .on_click(cx.listener(move |this, _e, window, cx| {
                         this.todo_status = i;
@@ -37572,42 +41453,67 @@ impl Storm {
             .child(row("Category", cats.into_any_element()))
             .child(row(
                 "Description",
-                input(&self.todo_desc, "e.g., broken header alignment", 0, caret, cx),
+                input(
+                    &self.todo_desc,
+                    "e.g., broken header alignment",
+                    0,
+                    caret,
+                    cx,
+                ),
             ))
             // the long half: context, what was decided, what to watch out for.
             // ↩ writes a line here; ⌘↩ still files the task. A task you opened
             // shows it rendered — the agent writes markdown in here — and one
             // click puts the raw text back under the caret.
-            .child(row_with_toggle("Details", {
-                if self.todo_details_md {
-                    div()
-                        .id("todo-details-md")
-                        .px_2()
-                        .py_1()
-                        .bg(rgb(BG))
-                        .border_1()
-                        .border_color(rgb(BORDER))
-                        .rounded_md()
-                        .cursor_pointer()
-                        .hover(|s| s.border_color(rgb(ACCENT)))
-                        .child(md_text(&self.todo_details.text, 12.5, TEXT))
-                        .tooltip(tip("Click to edit the raw text"))
-                        .on_click(cx.listener(|this, _e, window, cx| {
-                            this.todo_details_md = false;
-                            this.todo_field = 1;
-                            window.focus(&this.todo_focus, cx);
-                            cx.notify();
-                        }))
-                        .into_any_element()
-                } else {
-                    input(&self.todo_details, "anything worth remembering (optional)", 1, caret, cx)
-                }
-            }, cx))
+            .child(row_with_toggle(
+                "Details",
+                {
+                    if self.todo_details_md {
+                        div()
+                            .id("todo-details-md")
+                            .px_2()
+                            .py_1()
+                            .bg(rgb(BG))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(rgb(ACCENT)))
+                            .child(md_text(&self.todo_details.text, 12.5, TEXT))
+                            .tooltip(tip("Click to edit the raw text"))
+                            .on_click(cx.listener(|this, _e, window, cx| {
+                                this.todo_details_md = false;
+                                this.todo_field = 1;
+                                window.focus(&this.todo_focus, cx);
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                    } else {
+                        input(
+                            &self.todo_details,
+                            "anything worth remembering (optional)",
+                            1,
+                            caret,
+                            cx,
+                        )
+                    }
+                },
+                cx,
+            ))
             .child(row("Status", stats.into_any_element()))
-            .child(row("Link", input(&self.todo_link, "https://… (optional)", 2, caret, cx)))
+            .child(row(
+                "Link",
+                input(&self.todo_link, "https://… (optional)", 2, caret, cx),
+            ))
             .child(row(
                 "Scope",
-                input(&self.todo_scope, "e.g., cli, sdk, admin (optional)", 3, caret, cx),
+                input(
+                    &self.todo_scope,
+                    "e.g., cli, sdk, admin (optional)",
+                    3,
+                    caret,
+                    cx,
+                ),
             ))
             .child(row(
                 "Client",
@@ -37617,7 +41523,13 @@ impl Storm {
             // reads as a block in the list
             .child(row(
                 "Group",
-                input(&self.todo_group, "e.g., license gated flags (optional)", 5, caret, cx),
+                input(
+                    &self.todo_group,
+                    "e.g., license gated flags (optional)",
+                    5,
+                    caret,
+                    cx,
+                ),
             ))
             .child(
                 div()
@@ -37632,7 +41544,9 @@ impl Storm {
                     .border_color(rgb(BORDER))
                     .text_size(px(10.))
                     .text_color(rgb(LINE_NUMBER))
-                    .child(div().flex_grow(1.0).child("⇥ next field  ·  `fix:` picks a category  ·  ⌃←→ status  ·  esc cancel"))
+                    .child(div().flex_grow(1.0).child(
+                        "⇥ next field  ·  `fix:` picks a category  ·  ⌃←→ status  ·  esc cancel",
+                    ))
                     .child(
                         div()
                             .id("todo-create")
@@ -37645,8 +41559,14 @@ impl Storm {
                             .border_color(rgb(ACCENT))
                             .text_size(px(11.))
                             .text_color(rgb(SEL_TEXT))
-                            .child(if editing { "Save  ⌘↩" } else { "Create task  ⌘↩" })
-                            .on_click(cx.listener(|this, _e, window, cx| this.commit_todo(window, cx))),
+                            .child(if editing {
+                                "Save  ⌘↩"
+                            } else {
+                                "Create task  ⌘↩"
+                            })
+                            .on_click(
+                                cx.listener(|this, _e, window, cx| this.commit_todo(window, cx)),
+                            ),
                     ),
             )
     }
@@ -37673,12 +41593,21 @@ impl Storm {
         let filter_focused = self.todo_filter_focus.is_focused(window);
         let here = self.folder_name();
         let scope = self.todo_here_only.then_some(here.as_str());
-        let groups =
-            todo::grouped(&self.todos, &self.todo_filter.text, scope, self.todo_open_only);
+        let groups = todo::grouped(
+            &self.todos,
+            &self.todo_filter.text,
+            scope,
+            self.todo_open_only,
+        );
         let open_n = todo::open_count(&self.todos);
         let done_n = self.todos.len() - open_n;
         let empty = groups.is_empty();
-        let mut list = div().id("todo-pane-list").flex().flex_col().min_h(px(0.)).overflow_y_scroll();
+        let mut list = div()
+            .id("todo-pane-list")
+            .flex()
+            .flex_col()
+            .min_h(px(0.))
+            .overflow_y_scroll();
         for (name, rows) in groups {
             // a batch filed out of one piece of work reads as a block; loose
             // lines come last, under no heading at all
@@ -37734,7 +41663,13 @@ impl Storm {
                         window.focus(&this.todo_filter_focus, cx);
                         cx.notify();
                     }))
-                    .child(div().font_family(ICON_FONT).text_size(px(11.)).text_color(rgb(MUTED)).child(IC_SEARCH))
+                    .child(
+                        div()
+                            .font_family(ICON_FONT)
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .child(IC_SEARCH),
+                    )
                     .child(if self.todo_filter.is_empty() {
                         div()
                             .flex_grow(1.0)
@@ -37746,7 +41681,10 @@ impl Storm {
                             .flex_grow(1.0)
                             .text_size(px(12.))
                             .text_color(rgb(TEXT))
-                            .child(self.todo_filter.render(self.caret_if(filter_focused), SELECTION))
+                            .child(
+                                self.todo_filter
+                                    .render(self.caret_if(filter_focused), SELECTION),
+                            )
                     })
                     .when(!self.todo_filter.is_empty(), |d| {
                         d.child(
@@ -37775,7 +41713,11 @@ impl Storm {
                     All,
                     Open,
                 }
-                let chip = |id: &'static str, label: String, on: bool, pick: Pick, cx: &mut Context<Self>| {
+                let chip = |id: &'static str,
+                            label: String,
+                            on: bool,
+                            pick: Pick,
+                            cx: &mut Context<Self>| {
                     div()
                         .id(id)
                         .px_2()
@@ -37808,7 +41750,11 @@ impl Storm {
                 let all_n = todo::view(&self.todos, "", None, open).len();
                 let here_n = todo::view(&self.todos, "", Some(here.as_str()), open).len();
                 let here_open = todo::view(&self.todos, "", Some(here.as_str()), true).len();
-                let open_n_here = if self.todo_here_only { here_open } else { open_n };
+                let open_n_here = if self.todo_here_only {
+                    here_open
+                } else {
+                    open_n
+                };
                 div()
                     .flex()
                     .flex_row()
@@ -37818,10 +41764,28 @@ impl Storm {
                     .px_3()
                     .border_b_1()
                     .border_color(rgb(BORDER))
-                    .child(chip("todo-here", format!("{here}  {here_n}"), self.todo_here_only, Pick::Here, cx))
-                    .child(chip("todo-all", format!("All  {all_n}"), !self.todo_here_only, Pick::All, cx))
+                    .child(chip(
+                        "todo-here",
+                        format!("{here}  {here_n}"),
+                        self.todo_here_only,
+                        Pick::Here,
+                        cx,
+                    ))
+                    .child(chip(
+                        "todo-all",
+                        format!("All  {all_n}"),
+                        !self.todo_here_only,
+                        Pick::All,
+                        cx,
+                    ))
                     .child(div().flex_grow(1.0))
-                    .child(chip("todo-open", format!("Open  {open_n_here}"), open, Pick::Open, cx))
+                    .child(chip(
+                        "todo-open",
+                        format!("Open  {open_n_here}"),
+                        open,
+                        Pick::Open,
+                        cx,
+                    ))
             })
             .child(if empty {
                 div()
@@ -37890,9 +41854,7 @@ impl Storm {
                                     .flex_shrink_0()
                                     .cursor_pointer()
                                     .hover(|s| s.bg(rgb(HOVER)))
-                                    .child(
-                                        div().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(color)),
-                                    )
+                                    .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(rgb(color)))
                                     .tooltip(tip("Todo → in progress → done"))
                                     .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
                                         cx.stop_propagation()
@@ -37925,7 +41887,9 @@ impl Storm {
                                     .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(GIT_NEW)))
                                     .child("▶")
                                     .tooltip(tip("Hand this to the agent, and mark it in progress"))
-                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(cx.listener(move |this, _e, window, cx| {
                                         this.start_todo(&id_start, window, cx);
                                     })),
@@ -37939,7 +41903,9 @@ impl Storm {
                                     .text_color(rgb(LINE_NUMBER))
                                     .hover(|s| s.text_color(rgb(GIT_DELETED)))
                                     .child("✕")
-                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(cx.listener(move |this, _e, _w, cx| {
                                         todo::remove(&mut this.todos, &id_del);
                                         this.save_todos();
@@ -38027,49 +41993,58 @@ impl Storm {
     }
 
     /// The pane's own header: the count, "+ new", and a way to drop what's done.
-    fn todo_pane_header(&self, open_n: usize, done_n: usize, cx: &mut Context<Self>) -> impl IntoElement {
+    fn todo_pane_header(
+        &self,
+        open_n: usize,
+        done_n: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
-                    .h(px(32.))
-                    .px_3()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(12.))
-                    .text_color(rgb(MUTED))
-                    .child(div().flex_grow(1.0).child(format!("TODO  ·  {open_n} open")))
-                    .child(
-                        div()
-                            .id("todo-pane-new")
-                            .px_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .text_color(rgb(COMMENT_MARK))
-                            .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
-                            .child("+ new")
-                            .tooltip(tip("New task  (⌘⇧L)"))
-                            .on_click(cx.listener(|this, _e, window, cx| this.open_todo(window, cx))),
-                    )
-                    .when(done_n > 0, |d| {
-                        d.child(
-                            div()
-                                .id("todo-pane-clear")
-                                .px_1()
-                                .rounded_md()
-                                .cursor_pointer()
-                                .text_size(px(11.))
-                                .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
-                                .child(format!("clear {done_n}"))
-                                .tooltip(tip("Drop everything already done"))
-                                .on_click(cx.listener(|this, _e, _w, cx| {
-                                    let n = todo::clear_done(&mut this.todos);
-                                    this.save_todos();
-                                    this.show_flash(&format!("Cleared {n} done"), cx);
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .child(self.collapse_left_btn(cx))
+            .h(px(32.))
+            .px_3()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .text_size(px(12.))
+            .text_color(rgb(MUTED))
+            .child(
+                div()
+                    .flex_grow(1.0)
+                    .child(format!("TODO  ·  {open_n} open")),
+            )
+            .child(
+                div()
+                    .id("todo-pane-new")
+                    .px_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .text_color(rgb(COMMENT_MARK))
+                    .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                    .child("+ new")
+                    .tooltip(tip("New task  (⌘⇧L)"))
+                    .on_click(cx.listener(|this, _e, window, cx| this.open_todo(window, cx))),
+            )
+            .when(done_n > 0, |d| {
+                d.child(
+                    div()
+                        .id("todo-pane-clear")
+                        .px_1()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_size(px(11.))
+                        .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                        .child(format!("clear {done_n}"))
+                        .tooltip(tip("Drop everything already done"))
+                        .on_click(cx.listener(|this, _e, _w, cx| {
+                            let n = todo::clear_done(&mut this.todos);
+                            this.save_todos();
+                            this.show_flash(&format!("Cleared {n} done"), cx);
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(self.collapse_left_btn(cx))
     }
 
     fn render_finder(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -38103,7 +42078,9 @@ impl Storm {
                 .border_color(rgb(BORDER))
                 .text_color(rgb(TEXT))
                 .child(if self.finder_query.is_empty() {
-                    div().child(format!("  Search files…{}", self.caret())).into_any_element()
+                    div()
+                        .child(format!("  Search files…{}", self.caret()))
+                        .into_any_element()
                 } else {
                     div()
                         .flex()
@@ -38136,8 +42113,12 @@ impl Storm {
                 .unwrap_or_default();
             let path = p.clone();
             // folder icon in dirs mode, ext badge otherwise
-            let (badge, badge_color, badge_size) =
-                if dirs_mode { (IC_FOLDER.to_string(), FOLDER_ICON, 13.) } else { let (b, c) = ext_badge(p); (b, c, 10.) };
+            let (badge, badge_color, badge_size) = if dirs_mode {
+                (IC_FOLDER.to_string(), FOLDER_ICON, 13.)
+            } else {
+                let (b, c) = ext_badge(p);
+                (b, c, 10.)
+            };
 
             results = results.child(
                 div()
@@ -38162,8 +42143,18 @@ impl Storm {
                     )
                     .child(
                         div()
-                            .text_color(rgb(if selected { SEL_TEXT } else if dirs_mode { DIR } else { TEXT }))
-                            .child(if dirs_mode { format!("{}/", name) } else { name }),
+                            .text_color(rgb(if selected {
+                                SEL_TEXT
+                            } else if dirs_mode {
+                                DIR
+                            } else {
+                                TEXT
+                            }))
+                            .child(if dirs_mode {
+                                format!("{}/", name)
+                            } else {
+                                name
+                            }),
                     )
                     .child(
                         div()
@@ -38205,10 +42196,19 @@ impl Storm {
     /// The PR's changed paths that live under `under`, repo-relative. A file
     /// path answers with itself, so one menu item works on either kind of row.
     fn changed_paths_under(&self, under: &Path) -> Vec<String> {
-        self.pr_shown_files.iter().filter(|p| p.starts_with(under)).map(|p| self.rel(p)).collect()
+        self.pr_shown_files
+            .iter()
+            .filter(|p| p.starts_with(under))
+            .map(|p| self.rel(p))
+            .collect()
     }
 
-    fn copy_paths_btn(&self, id: &'static str, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn copy_paths_btn(
+        &self,
+        id: &'static str,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let n = paths.len();
         div()
             .id(id)
@@ -38222,7 +42222,11 @@ impl Storm {
             .child(IC_COPY)
             .tooltip(tip("Copy all changed paths"))
             .on_click(cx.listener(move |this, _e, _w, cx| {
-                let list = paths.iter().map(|p| this.rel(p)).collect::<Vec<_>>().join("\n");
+                let list = paths
+                    .iter()
+                    .map(|p| this.rel(p))
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 cx.write_to_clipboard(ClipboardItem::new_string(list));
                 this.show_flash(&format!("Copied {n} paths"), cx);
             }))
@@ -38235,7 +42239,12 @@ impl Storm {
     ///
     /// It sends the filtered set, not the whole PR: filtering to `packages/api`
     /// and asking is how you read a 119-file change one area at a time.
-    fn ask_changed_btn(&self, id: &'static str, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn ask_changed_btn(
+        &self,
+        id: &'static str,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
             .id(id)
             .px_1()
@@ -38247,7 +42256,9 @@ impl Storm {
             .cursor_pointer()
             .child(IC_AGENT)
             .tooltip(tip("Ask the agent what changed"))
-            .on_click(cx.listener(move |this, _e, _w, cx| this.ask_agent_changed(paths.clone(), cx)))
+            .on_click(
+                cx.listener(move |this, _e, _w, cx| this.ask_agent_changed(paths.clone(), cx)),
+            )
     }
 
     /// Put the question in the agent's thread and show it going: the pane is
@@ -38321,7 +42332,12 @@ impl Storm {
             .text_color(rgb(MUTED))
             .hover(|s| s.text_color(rgb(TEXT)))
             .child("–")
-            .tooltip(|_w, cx| cx.new(|_| TooltipView { text: "Collapse panel".into() }).into())
+            .tooltip(|_w, cx| {
+                cx.new(|_| TooltipView {
+                    text: "Collapse panel".into(),
+                })
+                .into()
+            })
             .on_click(cx.listener(|this, _e, window, cx| {
                 this.show_left = false;
                 this.focus_active(window, cx);
@@ -38369,7 +42385,11 @@ impl Storm {
                                 let git = this.git_status.get(&entry.path).copied();
                                 let name = entry.name.clone();
                                 let dimmed = entry.ignored; // git-ignored → faded
-                                let comments = if is_dir { 0 } else { this.comment_count(&entry.path) };
+                                let comments = if is_dir {
+                                    0
+                                } else {
+                                    this.comment_count(&entry.path)
+                                };
                                 let ctx_path = entry.path.clone(); // for the right-click menu
                                 let fg = if is_open {
                                     rgb(SEL_TEXT)
@@ -38385,14 +42405,23 @@ impl Storm {
                                 };
                                 // disclosure arrow (dirs only) in its own column
                                 let chevron = if is_dir {
-                                    if expanded { "▾" } else { "▸" }
+                                    if expanded {
+                                        "▾"
+                                    } else {
+                                        "▸"
+                                    }
                                 } else {
                                     ""
                                 };
                                 let chevron_color = if is_open { SEL_TEXT } else { DIR };
                                 // icon column: folder glyph for dirs, ext badge for files
                                 let (icon, icon_color, icon_is_font, icon_size) = if is_dir {
-                                    (IC_FOLDER.to_string(), if is_open { SEL_TEXT } else { FOLDER_ICON }, true, 13.)
+                                    (
+                                        IC_FOLDER.to_string(),
+                                        if is_open { SEL_TEXT } else { FOLDER_ICON },
+                                        true,
+                                        13.,
+                                    )
                                 } else {
                                     let (b, c) = ext_badge(&entry.path);
                                     (b, if is_open { SEL_TEXT } else { c }, false, 9.)
@@ -38433,27 +42462,41 @@ impl Storm {
                                             .text_color(rgb(icon_color))
                                             .child(icon),
                                     )
-                                    .child(div().flex_grow(1.0).min_w(px(0.)).truncate().text_color(fg).child(name))
+                                    .child(
+                                        div()
+                                            .flex_grow(1.0)
+                                            .min_w(px(0.))
+                                            .truncate()
+                                            .text_color(fg)
+                                            .child(name),
+                                    )
                                     // review comments pinned in this file
                                     .when(comments > 0, |d| d.child(comment_marker(comments, 11.)))
-                                    .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
-                                        window.focus(&this.tree_focus, cx); // route cmd+c/v to the tree
-                                        if ev.click_count() >= 2 {
-                                            this.on_entry(ix, window, cx);
-                                        } else {
-                                            let m = ev.modifiers();
-                                            this.select_entry(ix, m.shift, m.platform, cx);
-                                        }
-                                    }))
+                                    .on_click(cx.listener(
+                                        move |this, ev: &gpui::ClickEvent, window, cx| {
+                                            window.focus(&this.tree_focus, cx); // route cmd+c/v to the tree
+                                            if ev.click_count() >= 2 {
+                                                this.on_entry(ix, window, cx);
+                                            } else {
+                                                let m = ev.modifiers();
+                                                this.select_entry(ix, m.shift, m.platform, cx);
+                                            }
+                                        },
+                                    ))
                                     // right-click → context menu (Refresh, …)
                                     .on_mouse_down(
                                         MouseButton::Right,
-                                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                                            this.tree_ctx = Some((f32::from(ev.position.x), f32::from(ev.position.y)));
-                                            this.tree_ctx_path = Some(ctx_path.clone());
-                                            window.focus(&this.tree_ctx_focus, cx);
-                                            cx.notify();
-                                        }),
+                                        cx.listener(
+                                            move |this, ev: &MouseDownEvent, window, cx| {
+                                                this.tree_ctx = Some((
+                                                    f32::from(ev.position.x),
+                                                    f32::from(ev.position.y),
+                                                ));
+                                                this.tree_ctx_path = Some(ctx_path.clone());
+                                                window.focus(&this.tree_ctx_focus, cx);
+                                                cx.notify();
+                                            },
+                                        ),
                                     )
                             })
                             .collect()
@@ -38477,7 +42520,9 @@ impl Storm {
         let n = brief.slides.len();
         let pr = brief.pr;
         let base = self.pr_base.clone();
-        let made = (brief.made > 0).then(|| todo::age(brief.made)).unwrap_or_default();
+        let made = (brief.made > 0)
+            .then(|| todo::age(brief.made))
+            .unwrap_or_default();
         // what the turn that wrote this deck cost, when TIDE was watching when
         // it was written
         let cost = brief
@@ -38485,9 +42530,8 @@ impl Storm {
             .and_then(|p| cost_chip("brief-cost", self.spent_on(&format!("brief:{p}"))));
         // the branch has moved since this was written, so some of what it says
         // is about code that is no longer there
-        let stale = !brief.oid.is_empty()
-            && !self.head_oid.is_empty()
-            && brief.oid != self.head_oid;
+        let stale =
+            !brief.oid.is_empty() && !self.head_oid.is_empty() && brief.oid != self.head_oid;
 
         let head = div()
             .h(px(34.))
@@ -38574,9 +42618,14 @@ impl Storm {
                             MUTED
                         }))
                         .when(!building, |d| {
-                            d.cursor_pointer().hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                            d.cursor_pointer()
+                                .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
                         })
-                        .child(if building { "Writing it…" } else { "Write it again" })
+                        .child(if building {
+                            "Writing it…"
+                        } else {
+                            "Write it again"
+                        })
                         .tooltip(tip(match building {
                             true => "The agent is writing it now",
                             false => "Ask for this brief again, from the branch as it stands now",
@@ -38688,13 +42737,25 @@ impl Storm {
         // the TL;DR is the deck's first child but not its first slide, so the
         // counter would read 02 while slide one is on screen
         let lead = usize::from(!brief.tldr.is_empty());
-        let at = self.brief_scroll.top_item().saturating_sub(lead).min(n.saturating_sub(1));
-        let title = brief.slides.get(at).map(|s| s.title.clone()).unwrap_or_default();
+        let at = self
+            .brief_scroll
+            .top_item()
+            .saturating_sub(lead)
+            .min(n.saturating_sub(1));
+        let title = brief
+            .slides
+            .get(at)
+            .map(|s| s.title.clone())
+            .unwrap_or_default();
         // the scroll rather than the slide number: a deck moves continuously,
         // and a part-filled cell is what the bar has for saying so
         let max = f32::from(self.brief_scroll.max_offset().y).max(0.0);
         let off = (-f32::from(self.brief_scroll.offset().y)).clamp(0.0, max);
-        let pct = if max <= 0.5 { 100 } else { (off / max * 100.0).round() as usize };
+        let pct = if max <= 0.5 {
+            100
+        } else {
+            (off / max * 100.0).round() as usize
+        };
         div()
             .flex_shrink_0()
             .flex()
@@ -38720,7 +42781,13 @@ impl Storm {
                             .text_color(rgb(LINE_NUMBER))
                             .child(format!("{:02} / {:02}", at + 1, n)),
                     )
-                    .child(div().min_w(px(0.)).truncate().text_color(rgb(MUTED)).child(title)),
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_color(rgb(MUTED))
+                            .child(title),
+                    ),
             )
     }
 
@@ -38740,8 +42807,11 @@ impl Storm {
         if lines.is_empty() {
             return None;
         }
-        let body: String =
-            lines.iter().map(|l| format!("- {l}")).collect::<Vec<_>>().join("\n");
+        let body: String = lines
+            .iter()
+            .map(|l| format!("- {l}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         Some(
             div()
                 .flex_shrink_0()
@@ -38885,18 +42955,26 @@ impl Storm {
                 // node the text is measured against the 680 and painted into
                 // the 640 left after the padding, which costs a line, and
                 // whatever follows is drawn over that line
-                d.child(div().pl(px(40.)).child(
-                    div().max_w(px(680.)).min_w(px(0.)).child(md_text(&slide.text, 15., TEXT)),
-                ))
+                d.child(
+                    div()
+                        .pl(px(40.))
+                        .child(div().max_w(px(680.)).min_w(px(0.)).child(md_text(
+                            &slide.text,
+                            15.,
+                            TEXT,
+                        ))),
+                )
             })
             .when(!folded && !slide.files.is_empty(), |d| {
-                d.child(div().pl(px(40.)).child(self.brief_files(ix, &slide.files, cx)))
+                d.child(
+                    div()
+                        .pl(px(40.))
+                        .child(self.brief_files(ix, &slide.files, cx)),
+                )
             })
             // the words fold the slide away and tick it on the way; a folded
             // one opens again without losing the tick
-            .on_click(cx.listener(move |this, _e, _w, cx| {
-                this.fold_slide(ix, !folded, cx)
-            }));
+            .on_click(cx.listener(move |this, _e, _w, cx| this.fold_slide(ix, !folded, cx)));
 
         let body = div()
             .flex()
@@ -38967,7 +43045,8 @@ impl Storm {
                 .border_color(rgb(if building { BG } else { BORDER }))
                 .text_color(rgb(if building { LINE_NUMBER } else { MUTED }))
                 .when(!building, |d| {
-                    d.cursor_pointer().hover(move |s| s.bg(rgb(HOVER)).text_color(rgb(lit)))
+                    d.cursor_pointer()
+                        .hover(move |s| s.bg(rgb(HOVER)).text_color(rgb(lit)))
                 })
                 .child(label)
         };
@@ -38977,33 +43056,37 @@ impl Storm {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_size(px(11.)).text_color(rgb(LINE_NUMBER)).child("end of the brief"))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(LINE_NUMBER))
+                    .child("end of the brief"),
+            )
             .when_some(pr, |d, p| {
                 let tour_base = base.clone();
                 d.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            button(
-                                "brief-end-tour",
-                                if building { "Code tour…" } else { "Code tour" },
-                                TOUR_MARK,
-                            )
-                            .tooltip(tip(if building {
-                                "The agent is building it now"
-                            } else if has_tour {
-                                "Walk the tour of this change, stop by stop"
+                    div().flex().flex_row().items_center().gap_2().child(
+                        button(
+                            "brief-end-tour",
+                            if building {
+                                "Code tour…"
                             } else {
-                                "Ask for a tour of this change: the same code, \
+                                "Code tour"
+                            },
+                            TOUR_MARK,
+                        )
+                        .tooltip(tip(if building {
+                            "The agent is building it now"
+                        } else if has_tour {
+                            "Walk the tour of this change, stop by stop"
+                        } else {
+                            "Ask for a tour of this change: the same code, \
                                  walked stop by stop"
-                            }))
-                                .on_click(cx.listener(move |this, _e, _w, cx| {
-                                    this.walk_pr_tour(p, tour_base.clone(), cx)
-                                })),
-                        ),
+                        }))
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.walk_pr_tour(p, tour_base.clone(), cx)
+                        })),
+                    ),
                 )
             })
     }
@@ -39024,7 +43107,9 @@ impl Storm {
         let folded = thread.folded;
         let waiting = thread.waiting();
         let n = thread.turns.len();
-        let when = (thread.when() > 0).then(|| todo::age(thread.when())).unwrap_or_default();
+        let when = (thread.when() > 0)
+            .then(|| todo::age(thread.when()))
+            .unwrap_or_default();
         let count = match n {
             1 => "1 question".to_string(),
             n => format!("{n} questions"),
@@ -39054,10 +43139,17 @@ impl Storm {
             .text_color(rgb(LINE_NUMBER))
             .child(div().flex_shrink_0().child(if folded { "▸" } else { "▾" }))
             .child(div().flex_shrink_0().child(count))
-            .when(!when.is_empty(), |d| d.child(div().flex_shrink_0().child(when)))
+            .when(!when.is_empty(), |d| {
+                d.child(div().flex_shrink_0().child(when))
+            })
             .children(cost)
             .when(waiting, |d| {
-                d.child(div().flex_shrink_0().text_color(rgb(MUTED)).child("waiting…"))
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(rgb(MUTED))
+                        .child("waiting…"),
+                )
             })
             .child(div().flex_grow(1.0))
             .child(
@@ -39200,7 +43292,13 @@ impl Storm {
             .flex_row()
             .items_center()
             .gap_1()
-            .child(div().flex_shrink_0().text_size(px(10.)).text_color(rgb(LINE_NUMBER)).child("⌘↩"))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(10.))
+                    .text_color(rgb(LINE_NUMBER))
+                    .child("⌘↩"),
+            )
             .tooltip(tip("Ask the agent about this slide  (⌘↩ or ⇧↩)"))
             .on_click(cx.listener(move |this, _e, _w, cx| this.ask_about_slide(ix, cx)));
         let box_ = div()
@@ -39295,7 +43393,9 @@ impl Storm {
         // measured. Flex columns here gave their children a width by stretch,
         // which the field never saw, so it was measured against nothing and
         // broke after every character.
-        div().pl(px(40.)).child(div().max_w(px(680.)).min_w(px(0.)).child(box_))
+        div()
+            .pl(px(40.))
+            .child(div().max_w(px(680.)).min_w(px(0.)).child(box_))
     }
 
     /// The files a slide is about, as a row of links under its prose. A brief
@@ -39377,14 +43477,17 @@ impl Storm {
             }
             DiaKind::Split => {
                 let mut col = div().flex().flex_col().items_start().gap_2();
-                let Some(head) = d.nodes.first() else { return div() };
+                let Some(head) = d.nodes.first() else {
+                    return div();
+                };
                 col = col
                     .child(self.dia_box(key(0), head, Some(176.), cx))
                     .child(dia_down(""));
                 for row in dia_grid(d.nodes.len() - 1, 3) {
                     let mut line = div().flex().flex_row().items_stretch().gap_2();
                     for j in row {
-                        line = line.child(self.dia_box(key(j + 1), &d.nodes[j + 1], Some(168.), cx));
+                        line =
+                            line.child(self.dia_box(key(j + 1), &d.nodes[j + 1], Some(168.), cx));
                     }
                     col = col.child(line);
                 }
@@ -39505,7 +43608,11 @@ impl Storm {
             })
             .when(opens, |d| {
                 let open = file.clone();
-                let full = if line > 0 { format!("{file}:{line}") } else { file.clone() };
+                let full = if line > 0 {
+                    format!("{file}:{line}")
+                } else {
+                    file.clone()
+                };
                 d.cursor_pointer()
                     .hover(|s| s.bg(rgb(HOVER)))
                     .tooltip(tip_owned(format!("Open {full}")))
@@ -39531,7 +43638,11 @@ impl Storm {
         }
         // a brief has no file either: TIDE draws it from what the agent posted,
         // and there is nothing above it to put a path in
-        if self.tabs.get(self.active).is_some_and(|t| t.brief.is_some()) {
+        if self
+            .tabs
+            .get(self.active)
+            .is_some_and(|t| t.brief.is_some())
+        {
             let deck = self.render_brief(cx);
             return col.child(deck);
         }
@@ -39542,7 +43653,9 @@ impl Storm {
             let rel = if let Some(label) = self.tabs[self.active].label.clone() {
                 label // a PR's title, in full — the tab bar's copy is the cut one
             } else if scratch {
-                path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+                path.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
             } else {
                 self.rel(&path)
             };
@@ -39572,7 +43685,9 @@ impl Storm {
                         .child(rel.clone())
                         .when(!scratch, |d| {
                             d.on_click(cx.listener(move |this, _e, _w, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(this.rel(&path_click)));
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    this.rel(&path_click),
+                                ));
                                 this.show_flash("Path copied", cx);
                             }))
                         }),
@@ -39653,13 +43768,17 @@ impl Storm {
                             k.add("MdPreview");
                             k
                         })
-                        .on_action(cx.listener(|this, _: &MdFind, w, cx| this.md_find_open_now(w, cx)))
+                        .on_action(
+                            cx.listener(|this, _: &MdFind, w, cx| this.md_find_open_now(w, cx)),
+                        )
                         // the Editor entity isn't on screen in this mode, so
                         // ⌘C has no handler unless this view provides one
                         .on_action({
                             let source = body.clone();
                             cx.listener(move |this, _: &Copy, _w, cx| {
-                                let Some(text) = this.md_selection(&source) else { return };
+                                let Some(text) = this.md_selection(&source) else {
+                                    return;
+                                };
                                 let n = text.chars().count();
                                 cx.write_to_clipboard(ClipboardItem::new_string(text));
                                 this.show_flash(&format!("Copied {n} characters"), cx);
@@ -39744,99 +43863,106 @@ impl Storm {
                 .child(div().size(px(6.)).rounded_full().bg(rgb(ACCENT)))
                 .child(format!("Reading #{} from GitHub…", pr.number));
         }
-        let meta = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_2()
-            // re-reading behind a body you are already looking at
-            .when(syncing, |d| {
-                d.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(10.))
-                        .text_color(rgb(ACCENT))
-                        .child("syncing…"),
-                )
-            })
-            .child(
-                div()
-                    .px_1p5()
-                    .py(px(1.))
-                    .rounded_md()
-                    .bg(rgb(pr.state.color()))
-                    .text_size(px(11.))
-                    .text_color(rgb(SEL_TEXT))
-                    .child(pr.state.label()),
-            )
-            .child(branch(pr.base.clone()))
-            .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child("←"))
-            .child(branch(pr.head.clone()))
-            .when(!pr.author.is_empty(), |d| {
-                d.child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(rgb(MUTED))
-                        .child(format!("@{}", pr.author)),
-                )
-            })
-            // how big it is, the way a diff reports itself
-            .when(pr.files > 0, |d| {
-                let (files, added, removed) = (pr.files, pr.added, pr.removed);
-                d.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .text_size(px(11.))
-                        .child(
-                            div()
-                                .text_color(rgb(MUTED))
-                                .child(format!("{files} file{}", if files == 1 { "" } else { "s" })),
-                        )
-                        .child(div().text_color(rgb(GIT_NEW)).child(format!("+{added}")))
-                        .child(div().text_color(rgb(GIT_DELETED)).child(format!("−{removed}"))),
-                )
-            })
-            // what CI makes of it: the count that matters, in the colour that
-            // matters, with the names of whatever isn't green on hover
-            .when(pr.checks.total() > 0, |d| {
-                let (text, colour) = pr.checks.summary();
-                let names = pr.checks.notable.clone();
-                let checks_url = format!("{}/checks", pr.url);
-                let tip_text = if names.is_empty() {
-                    "Every check passed  ·  click to open them on GitHub".to_string()
-                } else {
-                    format!(
-                        "{}\n\nclick to open them on GitHub",
-                        names.iter().take(8).cloned().collect::<Vec<_>>().join("\n")
+        let meta =
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                // re-reading behind a body you are already looking at
+                .when(syncing, |d| {
+                    d.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.))
+                            .text_color(rgb(ACCENT))
+                            .child("syncing…"),
                     )
-                };
-                d.child(
+                })
+                .child(
                     div()
-                        .id("pr-doc-checks")
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
                         .px_1p5()
                         .py(px(1.))
                         .rounded_md()
-                        .cursor_pointer()
+                        .bg(rgb(pr.state.color()))
                         .text_size(px(11.))
-                        .text_color(rgb(colour))
-                        .hover(|s| s.bg(rgb(HOVER)))
-                        .child(div().size(px(6.)).rounded_full().bg(rgb(colour)))
-                        .child(text)
-                        .tooltip(move |_w, cx| {
-                            cx.new(|_| TooltipView { text: tip_text.clone().into() }).into()
-                        })
-                        .on_click(cx.listener(move |_this, _e, _w, _cx| {
-                            let _ = Command::new("open").arg(&checks_url).spawn();
-                        })),
+                        .text_color(rgb(SEL_TEXT))
+                        .child(pr.state.label()),
                 )
-            });
+                .child(branch(pr.base.clone()))
+                .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child("←"))
+                .child(branch(pr.head.clone()))
+                .when(!pr.author.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .child(format!("@{}", pr.author)),
+                    )
+                })
+                // how big it is, the way a diff reports itself
+                .when(pr.files > 0, |d| {
+                    let (files, added, removed) = (pr.files, pr.added, pr.removed);
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .text_size(px(11.))
+                            .child(div().text_color(rgb(MUTED)).child(format!(
+                                "{files} file{}",
+                                if files == 1 { "" } else { "s" }
+                            )))
+                            .child(div().text_color(rgb(GIT_NEW)).child(format!("+{added}")))
+                            .child(
+                                div()
+                                    .text_color(rgb(GIT_DELETED))
+                                    .child(format!("−{removed}")),
+                            ),
+                    )
+                })
+                // what CI makes of it: the count that matters, in the colour that
+                // matters, with the names of whatever isn't green on hover
+                .when(pr.checks.total() > 0, |d| {
+                    let (text, colour) = pr.checks.summary();
+                    let names = pr.checks.notable.clone();
+                    let checks_url = format!("{}/checks", pr.url);
+                    let tip_text = if names.is_empty() {
+                        "Every check passed  ·  click to open them on GitHub".to_string()
+                    } else {
+                        format!(
+                            "{}\n\nclick to open them on GitHub",
+                            names.iter().take(8).cloned().collect::<Vec<_>>().join("\n")
+                        )
+                    };
+                    d.child(
+                        div()
+                            .id("pr-doc-checks")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .px_1p5()
+                            .py(px(1.))
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_size(px(11.))
+                            .text_color(rgb(colour))
+                            .hover(|s| s.bg(rgb(HOVER)))
+                            .child(div().size(px(6.)).rounded_full().bg(rgb(colour)))
+                            .child(text)
+                            .tooltip(move |_w, cx| {
+                                cx.new(|_| TooltipView {
+                                    text: tip_text.clone().into(),
+                                })
+                                .into()
+                            })
+                            .on_click(cx.listener(move |_this, _e, _w, _cx| {
+                                let _ = Command::new("open").arg(&checks_url).spawn();
+                            })),
+                    )
+                });
         // the actions are a row of their own under the pills. On one
         // row they sat against the right edge, a window's width from the
         // state they are about.
@@ -40046,8 +44172,18 @@ impl Storm {
                     // the number leads: with several PR tabs open it is what
                     // tells them apart, and a long title would push it off the
                     // end if it trailed
-                    .child(div().flex_shrink_0().text_color(rgb(MUTED)).child(format!("#{}", pr.number)))
-                    .child(div().min_w(px(0.)).text_color(rgb(TEXT)).child(pr.title.clone())),
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(rgb(MUTED))
+                            .child(format!("#{}", pr.number)),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .text_color(rgb(TEXT))
+                            .child(pr.title.clone()),
+                    ),
             )
             .child(meta)
             .child(actions)
@@ -40111,12 +44247,15 @@ impl Storm {
 
         // a labeled row: leading icon glyph + content
         let row = |icon: &'static str, icon_color: u32| {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(div().w(px(16.)).flex_shrink_0().font_family(ICON_FONT).text_size(px(13.)).text_color(rgb(icon_color)).child(icon))
+            div().flex().flex_row().items_center().gap_2().child(
+                div()
+                    .w(px(16.))
+                    .flex_shrink_0()
+                    .font_family(ICON_FONT)
+                    .text_size(px(13.))
+                    .text_color(rgb(icon_color))
+                    .child(icon),
+            )
         };
 
         let mut card = div()
@@ -40181,7 +44320,12 @@ impl Storm {
             // current branch
             .child(
                 row(IC_BRANCH, ACCENT)
-                    .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("On branch"))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(MUTED))
+                            .child("On branch"),
+                    )
                     .child(branch_name_el(&branch).text_size(px(13.))),
             );
 
@@ -40213,15 +44357,36 @@ impl Storm {
                     .child(pr_state_pill(state, 11.))
                     .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("→"))
                     .child(branch_name_el(&base).text_size(px(13.)))
-                    .child(div().w(px(6.)).flex_shrink_0().text_size(px(12.)).text_color(rgb(status_color)).child("●"))
-                    .child(div().text_size(px(12.)).text_color(rgb(status_color)).child(status_text)),
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .flex_shrink_0()
+                            .text_size(px(12.))
+                            .text_color(rgb(status_color))
+                            .child("●"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(status_color))
+                            .child(status_text),
+                    ),
             );
         } else {
-            let mut r = row(IC_PR, MUTED)
-                .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("No open PR for this branch"));
+            let mut r = row(IC_PR, MUTED).child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rgb(MUTED))
+                    .child("No open PR for this branch"),
+            );
             if let Some(parent) = self.branch_parent.clone() {
                 r = r
-                    .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("·  from"))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(MUTED))
+                            .child("·  from"),
+                    )
                     .child(div().text_size(px(13.)).text_color(rgb(TEXT)).child(parent));
             }
             card = card.child(r);
@@ -40229,31 +44394,36 @@ impl Storm {
 
         // uncommitted changes — click to open the Changes pane
         card = card.child(
-            row(IC_SCM, if changed > 0 { GIT_MODIFIED } else { MUTED })
-                .child(
-                    div()
-                        .id("status-changes")
-                        .cursor_pointer()
-                        .text_size(px(13.))
-                        .text_color(rgb(if changed > 0 { TEXT } else { MUTED }))
-                        .hover(|s| s.text_color(rgb(ACCENT)))
-                        .child(if changed == 0 {
-                            "Working tree clean".to_string()
-                        } else {
-                            format!("{changed} uncommitted file{}", if changed == 1 { "" } else { "s" })
-                        })
-                        .on_click(cx.listener(|this, _e, _w, cx| {
-                            this.left_view = LeftView::Changes;
-                            this.show_left = true;
-                            cx.notify();
-                        })),
-                ),
+            row(IC_SCM, if changed > 0 { GIT_MODIFIED } else { MUTED }).child(
+                div()
+                    .id("status-changes")
+                    .cursor_pointer()
+                    .text_size(px(13.))
+                    .text_color(rgb(if changed > 0 { TEXT } else { MUTED }))
+                    .hover(|s| s.text_color(rgb(ACCENT)))
+                    .child(if changed == 0 {
+                        "Working tree clean".to_string()
+                    } else {
+                        format!(
+                            "{changed} uncommitted file{}",
+                            if changed == 1 { "" } else { "s" }
+                        )
+                    })
+                    .on_click(cx.listener(|this, _e, _w, cx| {
+                        this.left_view = LeftView::Changes;
+                        this.show_left = true;
+                        cx.notify();
+                    })),
+            ),
         );
 
         // admin (wby-next* only): clickable host + the same ▶ the topbar has.
         // The button's colour already says up/down, so no separate dot.
         if let Some(url) = self.app_url() {
-            let host = url.trim_start_matches("https://").trim_start_matches("http://").to_string();
+            let host = url
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .to_string();
             let open = url.clone();
             card = card.child(
                 row(IC_BROWSER, ACCENT)
@@ -40284,44 +44454,55 @@ impl Storm {
         if let Some(client) = self.ws_client.clone() {
             card = card.child(
                 row(IC_HOME, FOLDER_ICON)
-                    .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("Client"))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(MUTED))
+                            .child("Client"),
+                    )
                     .child(div().text_size(px(13.)).text_color(rgb(TEXT)).child(client)),
             );
         }
 
         // pending review comments (nothing pending → no row)
         if !self.review.is_empty() {
-            let ready = self.review.iter().filter(|c| !c.draft && !c.resolved).count();
+            let ready = self
+                .review
+                .iter()
+                .filter(|c| !c.draft && !c.resolved)
+                .count();
             let drafts = self.review.len() - ready;
             let label = match (ready, drafts) {
                 (r, 0) => format!("{r} pending comment{}", if r == 1 { "" } else { "s" }),
                 (0, d) => format!("{d} draft comment{}", if d == 1 { "" } else { "s" }),
                 (r, d) => format!("{r} pending · {d} draft"),
             };
-            card = card.child(
-                row(IC_COMMENT, COMMENT_MARK)
-                    .child(
-                        div()
-                            .id("status-review")
-                            .cursor_pointer()
-                            .text_size(px(13.))
-                            .text_color(rgb(COMMENT_MARK))
-                            .hover(|s| s.underline())
-                            .child(label)
-                            .tooltip(tip("Open the review-comments pane"))
-                            .on_click(cx.listener(|this, _e, _w, cx| {
-                                this.left_view = LeftView::Review;
-                                this.show_left = true;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(rgb(MUTED))
-                            .child(if ready > 0 { "⌥↩ sends them" } else { "open one to make it ready" }),
-                    ),
-            );
+            card =
+                card.child(
+                    row(IC_COMMENT, COMMENT_MARK)
+                        .child(
+                            div()
+                                .id("status-review")
+                                .cursor_pointer()
+                                .text_size(px(13.))
+                                .text_color(rgb(COMMENT_MARK))
+                                .hover(|s| s.underline())
+                                .child(label)
+                                .tooltip(tip("Open the review-comments pane"))
+                                .on_click(cx.listener(|this, _e, _w, cx| {
+                                    this.left_view = LeftView::Review;
+                                    this.show_left = true;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(
+                            if ready > 0 {
+                                "⌥↩ sends them"
+                            } else {
+                                "open one to make it ready"
+                            },
+                        )),
+                );
         }
 
         // agent state reported from a terminal pane (nothing reported → no row)
@@ -40331,12 +44512,22 @@ impl Storm {
             if state.is_idle() {
                 // same solid badge as the switcher — and the point is nobody is
                 // on this workspace, not that some agent stopped
-                r = r
-                    .child(idle_badge(10.))
-                    .child(div().text_size(px(13.)).text_color(rgb(MUTED)).child("no work assigned"));
+                r = r.child(idle_badge(10.)).child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(rgb(MUTED))
+                        .child("no work assigned"),
+                );
             } else {
                 r = r
-                    .child(div().w(px(6.)).flex_shrink_0().text_size(px(12.)).text_color(rgb(color)).child("●"))
+                    .child(
+                        div()
+                            .w(px(6.))
+                            .flex_shrink_0()
+                            .text_size(px(12.))
+                            .text_color(rgb(color))
+                            .child("●"),
+                    )
                     .child(
                         div()
                             .text_size(px(13.))
@@ -40344,7 +44535,13 @@ impl Storm {
                             .child(format!("Agent {}", agent_label(state))),
                     );
                 if !msg.is_empty() {
-                    r = r.child(div().text_size(px(12.)).text_color(rgb(MUTED)).truncate().child(msg));
+                    r = r.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .truncate()
+                            .child(msg),
+                    );
                 }
             }
             card = card.child(r);
@@ -40387,31 +44584,29 @@ impl Storm {
                         ),
                 );
             }
-            card = card
-                .child(div().h(px(1.)).bg(rgb(SEPARATOR)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .id("status-steps")
-                                .text_size(px(11.))
-                                .text_color(rgb(MUTED))
-                                .cursor_pointer()
-                                .hover(|st| st.text_color(rgb(TEXT)))
-                                .child(match earlier {
-                                    0 => "Timeline".to_string(),
-                                    n => format!("Timeline  ·  {n} earlier"),
-                                })
-                                .tooltip(tip("Open the whole list"))
-                                .on_click(cx.listener(|this, _e: &gpui::ClickEvent, window, cx| {
-                                    this.open_steps(window, cx)
-                                })),
-                        )
-                        .child(list),
-                );
+            card = card.child(div().h(px(1.)).bg(rgb(SEPARATOR))).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("status-steps")
+                            .text_size(px(11.))
+                            .text_color(rgb(MUTED))
+                            .cursor_pointer()
+                            .hover(|st| st.text_color(rgb(TEXT)))
+                            .child(match earlier {
+                                0 => "Timeline".to_string(),
+                                n => format!("Timeline  ·  {n} earlier"),
+                            })
+                            .tooltip(tip("Open the whole list"))
+                            .on_click(cx.listener(|this, _e: &gpui::ClickEvent, window, cx| {
+                                this.open_steps(window, cx)
+                            })),
+                    )
+                    .child(list),
+            );
         }
 
         div()
@@ -40468,7 +44663,11 @@ impl Storm {
                         t
                     }
                 })
-                .or_else(|| tab.path.file_name().map(|n| n.to_string_lossy().to_string()))
+                .or_else(|| {
+                    tab.path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                })
                 .unwrap_or_default();
             // color the filename by its git status (added/modified/deleted),
             // falling back to the normal active/inactive text colors
@@ -40714,10 +44913,14 @@ impl Workspace {
         // once makes launch stutter for no gain: they only have to be ready
         // before you get there.
         cx.spawn(async move |this, cx| {
-            let Ok(count) = this.update(cx, |this, _| this.projects.len()) else { return };
+            let Ok(count) = this.update(cx, |this, _| this.projects.len()) else {
+                return;
+            };
             for ix in 0..count {
                 let started = this.update(cx, |this, cx| {
-                    let Some(project) = this.projects.get(ix).cloned() else { return false };
+                    let Some(project) = this.projects.get(ix).cloned() else {
+                        return false;
+                    };
                     project.update(cx, |storm, cx| {
                         if storm.acp.is_some() {
                             return false; // the active one woke itself on render
@@ -40736,7 +44939,9 @@ impl Workspace {
                 });
                 match started {
                     Ok(true) => {
-                        cx.background_executor().timer(Duration::from_millis(1200)).await
+                        cx.background_executor()
+                            .timer(Duration::from_millis(1200))
+                            .await
                     }
                     Ok(false) => continue,
                     Err(_) => return,
@@ -40756,7 +44961,9 @@ impl Workspace {
         // caret blink for the switcher's filter input; only repaints while the
         // dialog is actually open
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(530)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(530))
+                .await;
             let ok = this
                 .update(cx, |this, cx| {
                     this.caret_on = !this.caret_on;
@@ -40777,7 +44984,11 @@ impl Workspace {
         // already open? focus the existing project instead of opening a duplicate
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let target = canon(&root);
-        if let Some(i) = self.projects.iter().position(|p| canon(&p.read(cx).root) == target) {
+        if let Some(i) = self
+            .projects
+            .iter()
+            .position(|p| canon(&p.read(cx).root) == target)
+        {
             self.active = i;
             self.focus_pending = true;
             cx.notify();
@@ -40795,7 +45006,9 @@ impl Workspace {
             }
             ProjectNav::HandOff { to, text, send } => {
                 let (to, send) = (*to, *send);
-                let Some(p) = this.projects.get(to).cloned() else { return };
+                let Some(p) = this.projects.get(to).cloned() else {
+                    return;
+                };
                 let text = text.clone();
                 p.update(cx, |s, cx| {
                     s.agent_open = true;
@@ -40826,7 +45039,11 @@ impl Workspace {
 
     /// Remember the open workspaces (in order) so a bare `tide` reopens them.
     fn persist_session(&self, cx: &App) {
-        let roots: Vec<PathBuf> = self.projects.iter().map(|p| p.read(cx).root.clone()).collect();
+        let roots: Vec<PathBuf> = self
+            .projects
+            .iter()
+            .map(|p| p.read(cx).root.clone())
+            .collect();
         save_session(&roots);
     }
 
@@ -40917,7 +45134,13 @@ impl Workspace {
             self.switcher_sel = match here {
                 Some(pos) => ((pos as i32 + dir).rem_euclid(len)) as usize,
                 // the active workspace is paused, so it isn't in the rotation
-                None => if dir >= 0 { 0 } else { (len - 1) as usize },
+                None => {
+                    if dir >= 0 {
+                        0
+                    } else {
+                        (len - 1) as usize
+                    }
+                }
             };
         } else {
             let len = self.switcher_matches(cx).len().max(1);
@@ -40928,7 +45151,12 @@ impl Workspace {
     }
 
     /// Commit the quick-switcher pick when the opt/alt modifier is released.
-    fn switcher_modifiers(&mut self, ev: &ModifiersChangedEvent, _w: &mut Window, cx: &mut Context<Self>) {
+    fn switcher_modifiers(
+        &mut self,
+        ev: &ModifiersChangedEvent,
+        _w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.switcher_open && self.switcher_quick && !ev.modifiers.alt {
             let filtered = self.switcher_matches(cx);
             // whatever ⌥Tab landed on, and only that. Letting the row under the
@@ -40971,8 +45199,12 @@ impl Workspace {
 
     /// ⌘K from anywhere in the window: open the active project's palette.
     fn act_palette(&mut self, _: &CommandPalette, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(p) = self.projects.get(self.active).cloned() else { return };
-        p.update(cx, |s, cx| s.act_command_palette(&CommandPalette, window, cx));
+        let Some(p) = self.projects.get(self.active).cloned() else {
+            return;
+        };
+        p.update(cx, |s, cx| {
+            s.act_command_palette(&CommandPalette, window, cx)
+        });
     }
 
     /// Same dialog, opened from a child view (the topbar's workspace tally).
@@ -41017,7 +45249,10 @@ impl Workspace {
     /// progress. Free ones sort to the end of the switcher — they're what you
     /// scan for when you want somewhere to start, and clutter otherwise.
     fn ws_is_free(&self, i: usize, cx: &App) -> bool {
-        self.projects[i].read(cx).agent_rollup().is_some_and(|(s, _)| s.is_idle())
+        self.projects[i]
+            .read(cx)
+            .agent_rollup()
+            .is_some_and(|(s, _)| s.is_idle())
     }
 
     fn switcher_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -41061,7 +45296,9 @@ impl Workspace {
                     "left" => (-1, 0),
                     _ => (1, 0),
                 };
-                let cols = switcher_columns(filtered.len());
+                let free = filtered.iter().filter(|&&i| self.ws_is_free(i, cx)).count();
+                let (busy, free) = switcher_grid(filtered.len() - free, free);
+                let cols = switcher_nav(&busy, &free);
                 self.switcher_sel = switcher_move(&cols, self.switcher_sel, dx, dy);
                 cx.notify();
             }
@@ -41073,7 +45310,11 @@ impl Workspace {
                         "0" => Some(9),
                         "-" => Some(10),
                         "=" => Some(11),
-                        _ => key.parse::<usize>().ok().filter(|d| (1..=9).contains(d)).map(|d| d - 1),
+                        _ => key
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|d| (1..=9).contains(d))
+                            .map(|d| d - 1),
                     };
                     if let Some(t) = target {
                         if t < self.projects.len() {
@@ -41138,7 +45379,9 @@ impl Workspace {
     /// a turn, and once per build, so "later" holds.
     fn start_build_poll(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_secs(10)).await;
+            cx.background_executor()
+                .timer(Duration::from_secs(10))
+                .await;
             let built = cx.background_executor().spawn(async { exe_built() }).await;
             if this
                 .update(cx, |this, cx| {
@@ -41190,7 +45433,9 @@ impl Workspace {
     /// touched as it goes, so sitting in one keeps it out of this.
     fn start_pause_poll(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_secs(180)).await;
+            cx.background_executor()
+                .timer(Duration::from_secs(180))
+                .await;
             if this
                 .update(cx, |this, cx| {
                     // the one you are looking at is in use by definition
@@ -41240,7 +45485,9 @@ impl Workspace {
 
     /// Park it: ⌥Tab stops landing on it until it is resumed by hand.
     fn pause_asked(&mut self, cx: &mut Context<Self>) {
-        let Some(i) = self.pause_ask.take() else { return };
+        let Some(i) = self.pause_ask.take() else {
+            return;
+        };
         if let Some(p) = self.projects.get(i).cloned() {
             p.update(cx, |s, cx| {
                 if !s.ws_paused {
@@ -41254,7 +45501,9 @@ impl Workspace {
     /// Keep it in the rotation, and start its clock again: saying "I still
     /// want this one" is the same answer as having opened it.
     fn pause_kept(&mut self, cx: &mut Context<Self>) {
-        let Some(i) = self.pause_ask.take() else { return };
+        let Some(i) = self.pause_ask.take() else {
+            return;
+        };
         if let Some(p) = self.projects.get(i) {
             touch_ws_seen(&p.read(cx).root);
         }
@@ -41281,9 +45530,11 @@ impl Workspace {
             p.update(cx, |s, cx| s.save_tab(s.active, cx));
         }
         if let Ok(exe) = std::env::current_exe() {
-            let mut line = format!("while kill -0 {} 2>/dev/null; do sleep 0.2; done; exec {}",
+            let mut line = format!(
+                "while kill -0 {} 2>/dev/null; do sleep 0.2; done; exec {}",
                 std::process::id(),
-                shell_quote(&exe.to_string_lossy()));
+                shell_quote(&exe.to_string_lossy())
+            );
             for a in std::env::args().skip(1) {
                 line.push(' ');
                 line.push_str(&shell_quote(&a));
@@ -41440,7 +45691,9 @@ impl Workspace {
             let s = p.read(cx);
             (s.project_name(), s.root.clone())
         };
-        let since = ws_seen_at(&root).map(|t| todo::age(t.max(0) as u64)).unwrap_or_default();
+        let since = ws_seen_at(&root)
+            .map(|t| todo::age(t.max(0) as u64))
+            .unwrap_or_default();
         let folder = root
             .file_name()
             .map(|f| f.to_string_lossy().to_string())
@@ -41497,12 +45750,17 @@ impl Workspace {
                                         .child(folder),
                                 ),
                         )
-                        .child(div().text_size(px(12.)).text_color(rgb(MUTED)).child(format!(
-                            "Nothing has happened in it since {since}: you haven't opened \
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(MUTED))
+                                .child(format!(
+                                    "Nothing has happened in it since {since}: you haven't opened \
                              it and its agent has had nothing to do. A parked workspace \
                              stays open and keeps its session; \u{2325}Tab just stops \
                              landing on it until you resume it.",
-                        )))
+                                )),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -41599,16 +45857,16 @@ impl Workspace {
                             .gap_2()
                             .pt_1()
                             .child(div().flex_grow(1.0))
+                            .child(rc_button("restart-later", later, false, false).on_click(
+                                cx.listener(|this, _e, window, cx| {
+                                    this.restart_dismiss(cx);
+                                    window.focus(&this.focus, cx);
+                                }),
+                            ))
                             .child(
-                                rc_button("restart-later", later, false, false).on_click(
-                                    cx.listener(|this, _e, window, cx| {
-                                        this.restart_dismiss(cx);
-                                        window.focus(&this.focus, cx);
-                                    }),
-                                ),
-                            )
-                            .child(rc_button("restart-now", "Restart  \u{21a9}", true, false)
-                                .on_click(cx.listener(|this, _e, _w, cx| this.restart_now(cx)))),
+                                rc_button("restart-now", "Restart  \u{21a9}", true, false)
+                                    .on_click(cx.listener(|this, _e, _w, cx| this.restart_now(cx))),
+                            ),
                     ),
             )
     }
@@ -41617,7 +45875,9 @@ impl Workspace {
         let n = busy.len();
         let mut rows = div().flex().flex_col().gap_1();
         for &i in busy {
-            let Some(p) = self.projects.get(i) else { continue };
+            let Some(p) = self.projects.get(i) else {
+                continue;
+            };
             let (name, branch, root, state, target) = {
                 let s = p.read(cx);
                 let target = s
@@ -41626,8 +45886,17 @@ impl Workspace {
                     .map(|(_, _, _, b, _, _)| b.clone())
                     .filter(|b| !b.is_empty())
                     .or_else(|| s.branch_parent.clone());
-                let state = s.agent_rollup().map(|(st, _)| st).unwrap_or(AgentState::Working);
-                (s.project_name(), s.branch.clone(), s.root.clone(), state, target)
+                let state = s
+                    .agent_rollup()
+                    .map(|(st, _)| st)
+                    .unwrap_or(AgentState::Working);
+                (
+                    s.project_name(),
+                    s.branch.clone(),
+                    s.root.clone(),
+                    state,
+                    target,
+                )
             };
             rows = rows.child(
                 div()
@@ -41711,7 +45980,10 @@ impl Workspace {
                                         .text_size(px(10.))
                                         .when_some(target, |d, t| {
                                             d.child(branch_name_el(&t).flex_shrink_0()).child(
-                                                div().flex_shrink_0().text_color(rgb(LINE_NUMBER)).child("←"),
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_color(rgb(LINE_NUMBER))
+                                                    .child("←"),
                                             )
                                         })
                                         .child(branch_name_el(&branch).flex_shrink_0()),
@@ -41748,10 +46020,15 @@ impl Workspace {
                     .shadow_lg()
                     .track_focus(&self.quit_focus)
                     .on_key_down(cx.listener(Self::quit_key))
-                    .child(div().text_size(px(14.)).text_color(rgb(TEXT)).child(format!(
-                        "{n} workspace{} still working",
-                        if n == 1 { "" } else { "s" }
-                    )))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .text_color(rgb(TEXT))
+                            .child(format!(
+                                "{n} workspace{} still working",
+                                if n == 1 { "" } else { "s" }
+                            )),
+                    )
                     .child(rows)
                     .child(
                         div()
@@ -41760,16 +46037,19 @@ impl Workspace {
                             .items_center()
                             .gap_2()
                             .child(div().flex_grow(1.0))
-                            .child(rc_button("quit-cancel", "Keep working", false, false).on_click(
-                                cx.listener(|this, _e, window, cx| {
-                                    this.quit_busy = None;
-                                    window.focus(&this.focus, cx);
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(rc_button("quit-ok", "Quit anyway", true, false).on_click(
-                                cx.listener(|this, _e, _w, cx| this.quit_now(cx)),
-                            )),
+                            .child(
+                                rc_button("quit-cancel", "Keep working", false, false).on_click(
+                                    cx.listener(|this, _e, window, cx| {
+                                        this.quit_busy = None;
+                                        window.focus(&this.focus, cx);
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                rc_button("quit-ok", "Quit anyway", true, false)
+                                    .on_click(cx.listener(|this, _e, _w, cx| this.quit_now(cx))),
+                            ),
                     ),
             )
     }
@@ -41784,9 +46064,11 @@ impl Workspace {
     /// the next frame.
     fn serve_tunnel_ask(&mut self, cx: &mut Context<Self>) {
         self.watch_tunnel(cx);
-        let asked = self.projects.iter().enumerate().find_map(|(i, p)| {
-            p.read(cx).tunnel_want.map(|want| (i, want))
-        });
+        let asked = self
+            .projects
+            .iter()
+            .enumerate()
+            .find_map(|(i, p)| p.read(cx).tunnel_want.map(|want| (i, want)));
         let Some((at, want)) = asked else { return };
         let project = self.projects[at].clone();
         project.update(cx, |s, _| s.tunnel_want = None);
@@ -41835,7 +46117,9 @@ impl Workspace {
     /// usual reason this fails on a machine that has never used it. Without
     /// this the link simply never appears and nothing says why.
     fn watch_tunnel(&mut self, cx: &mut Context<Self>) {
-        let Some(child) = self.ngrok.as_mut() else { return };
+        let Some(child) = self.ngrok.as_mut() else {
+            return;
+        };
         if matches!(child.try_wait(), Ok(Some(_))) {
             self.ngrok = None;
             let had = self.remote.as_ref().and_then(|h| h.tunnel()).is_some();
@@ -41854,7 +46138,9 @@ impl Workspace {
         if self.tunnel_told {
             return;
         }
-        let Some(url) = self.remote.as_ref().and_then(|h| h.url()) else { return };
+        let Some(url) = self.remote.as_ref().and_then(|h| h.url()) else {
+            return;
+        };
         if self.remote.as_ref().and_then(|h| h.tunnel()).is_none() {
             return;
         }
@@ -41881,7 +46167,9 @@ impl Workspace {
             let watched = this
                 .update(cx, |this, cx| {
                     this.serve_tunnel_ask(cx);
-                    let Some(hub) = this.remote.as_ref() else { return None };
+                    let Some(hub) = this.remote.as_ref() else {
+                        return None;
+                    };
                     // anything typed on the phone goes to the workspace it was
                     // typed in, as if it had been typed in that pane
                     for said in hub.drain_said() {
@@ -41952,7 +46240,9 @@ impl Workspace {
                 Some(false) => 1000,
                 None => break, // no hub, or the window is gone
             };
-            cx.background_executor().timer(Duration::from_millis(wait)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(wait))
+                .await;
         })
         .detach();
     }
@@ -41975,8 +46265,16 @@ impl Render for Workspace {
                 }
             })
             .collect();
-        let branches: Vec<String> = self.projects.iter().map(|p| p.read(cx).branch.clone()).collect();
-        let roots: Vec<PathBuf> = self.projects.iter().map(|p| p.read(cx).root.clone()).collect();
+        let branches: Vec<String> = self
+            .projects
+            .iter()
+            .map(|p| p.read(cx).branch.clone())
+            .collect();
+        let roots: Vec<PathBuf> = self
+            .projects
+            .iter()
+            .map(|p| p.read(cx).root.clone())
+            .collect();
         let states: Vec<Option<AgentState>> = self
             .projects
             .iter()
@@ -42053,16 +46351,14 @@ impl Render for Workspace {
             }
             let win = window.viewport_size();
             let filtered = self.switcher_matches(cx);
-            // down one column at a time, free ones last: fourteen in flight
-            // was a list taller than the window
-            let cols = switcher_columns(filtered.len());
-            // which rows are free, so the rule knows where they start
-            let free: Vec<bool> = filtered.iter().map(|&i| self.ws_is_free(i, cx)).collect();
-            let any_busy = free.first().is_some_and(|f| !*f);
+            // down one column at a time, the free ones under their own rule:
+            // fourteen in flight was a list taller than the window
+            let free = filtered.iter().filter(|&&i| self.ws_is_free(i, cx)).count();
+            let (busy_cols, free_cols) = switcher_grid(filtered.len() - free, free);
             // never narrower than one column: a filter that matches nothing has
             // no columns at all, and the panel drew as a blue thread down the
             // middle of the window
-            let w = (cols.len() as f32 * SWITCH_COL_W + 16.0)
+            let w = (busy_cols.len().max(free_cols.len()) as f32 * SWITCH_COL_W + 16.0)
                 .max(SWITCH_COL_W)
                 .min(f32::from(win.width) - 48.0);
             // The panel is anchored (fixed top, so the input never moves under the
@@ -42090,8 +46386,18 @@ impl Render for Workspace {
                     // the pull request this workspace is on, already fetched for
                     // the topbar: number, how its checks are doing, and whether
                     // it is still a draft or has gone in
-                    let pr = s.pr_link.as_ref().map(|(n, _, st, _, _, state)| (*n, *st, *state));
-                    (s.project_name(), s.branch.clone(), s.root.clone(), s.agent_rollup(), target, pr)
+                    let pr = s
+                        .pr_link
+                        .as_ref()
+                        .map(|(n, _, st, _, _, state)| (*n, *st, *state));
+                    (
+                        s.project_name(),
+                        s.branch.clone(),
+                        s.root.clone(),
+                        s.agent_rollup(),
+                        target,
+                        pr,
+                    )
                 };
                 let sel = pos == self.switcher_sel;
                 let multi = self.projects.len() > 1;
@@ -42123,13 +46429,19 @@ impl Render for Workspace {
                         .when(sel, |d| d.bg(rgb(SELECTED_BG)))
                         // HOVER is nearly identical to POPUP_BG here → use a clearly
                         // lighter tint + accent border so hover is actually visible
-                        .when(!sel, |d| d.hover(|s| s.bg(rgb(0x34373c)).border_color(rgb(ACCENT))))
+                        .when(!sel, |d| {
+                            d.hover(|s| s.bg(rgb(0x34373c)).border_color(rgb(ACCENT)))
+                        })
                         .cursor_pointer()
                         // drag to reorder: drop onto another row to move before it
                         .on_drag(DraggedProject(i), move |_, _, _, cx| {
-                            cx.new(|_| DragChip { label: label_drag.clone() })
+                            cx.new(|_| DragChip {
+                                label: label_drag.clone(),
+                            })
                         })
-                        .drag_over::<DraggedProject>(|s, _, _, _| s.border_color(rgb(ACCENT)).bg(rgb(HOVER)))
+                        .drag_over::<DraggedProject>(|s, _, _, _| {
+                            s.border_color(rgb(ACCENT)).bg(rgb(HOVER))
+                        })
                         .on_drop(cx.listener(move |this, d: &DraggedProject, _w, cx| {
                             this.reorder_projects(d.0, idx, cx);
                         }))
@@ -42207,7 +46519,11 @@ impl Render for Workspace {
                                             div()
                                                 .flex_shrink_0()
                                                 .text_size(px(10.))
-                                                .text_color(rgb(if sel { SEL_TEXT } else { LINE_NUMBER }))
+                                                .text_color(rgb(if sel {
+                                                    SEL_TEXT
+                                                } else {
+                                                    LINE_NUMBER
+                                                }))
                                                 .child(tilde_path(&root)),
                                         ),
                                 )
@@ -42229,15 +46545,19 @@ impl Render for Workspace {
                                             // scanning the list for. base ← head is
                                             // GitHub's order, the same as the topbar
                                             .when_some(target, |d, t| {
-                                                d.child(branch_name_el(&t).flex_shrink_0())
-                                                    .child(
-                                                        div()
-                                                            .flex_shrink_0()
-                                                            .text_color(rgb(LINE_NUMBER))
-                                                            .child("←"),
-                                                    )
+                                                d.child(branch_name_el(&t).flex_shrink_0()).child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .text_color(rgb(LINE_NUMBER))
+                                                        .child("←"),
+                                                )
                                             })
-                                            .child(div().flex_shrink_0().text_color(rgb(MUTED)).child("⎇"))
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_color(rgb(MUTED))
+                                                    .child("⎇"),
+                                            )
                                             .child(branch_name_el(&branch))
                                             .child(div().flex_grow(1.0).min_w(px(0.)))
                                             // and the pull request at the other end,
@@ -42246,10 +46566,11 @@ impl Render for Workspace {
                                             // PR: draft, merged and closed are the
                                             // ones worth saying out loud
                                             .when_some(pr, |d, (num, st, state)| {
-                                                d.when(
-                                                    state != PrState::Open,
-                                                    |d| d.child(pr_state_pill(state, 9.).flex_shrink_0()),
-                                                )
+                                                d.when(state != PrState::Open, |d| {
+                                                    d.child(
+                                                        pr_state_pill(state, 9.).flex_shrink_0(),
+                                                    )
+                                                })
                                                 .child(
                                                     div()
                                                         .flex_shrink_0()
@@ -42258,8 +46579,7 @@ impl Render for Workspace {
                                                 )
                                             }),
                                     )
-                                })
-,
+                                }),
                         )
                         // idle = free to grab. A grey word doesn't carry that, so
                         // it gets a solid badge at the end of the row instead.
@@ -42281,7 +46601,9 @@ impl Render for Workspace {
                                     .hover(|s| s.bg(rgb(GIT_MODIFIED)).text_color(rgb(BG)))
                                     .child("PAUSED")
                                     .tooltip(tip("Paused — click to resume"))
-                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(cx.listener(move |this, _e, _w, cx| {
                                         this.projects[i].update(cx, |s, cx| s.toggle_pause(cx));
                                         cx.notify();
@@ -42300,7 +46622,9 @@ impl Render for Workspace {
                                     .hover(|s| s.text_color(rgb(0xf7768e)))
                                     .cursor_pointer()
                                     .child("✕")
-                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(cx.listener(move |this, _e, window, cx| {
                                         this.remove_project(idx, cx);
                                         // keep the switcher focused so Esc still closes it
@@ -42328,26 +46652,39 @@ impl Render for Workspace {
             // the rows dealt out, with a rule across the column where the
             // free ones start
             let mut rows: Vec<Option<AnyElement>> = rows.into_iter().map(Some).collect();
-            let mut grid = div().flex().flex_row().items_start().gap_0().px_2().pb_2();
-            for col in &cols {
-                // the columns share what the panel has, so a panel the window
-                // has capped gives three narrower columns rather than three
-                // that run off the end of it
-                let mut column =
-                    div().flex().flex_col().gap_1().px_1().flex_1().min_w(px(0.));
-                let mut ruled = false;
-                for pos in col {
-                    // what is in flight above, what is free to claim below
-                    if any_busy && !ruled && free.get(*pos).copied().unwrap_or(false) {
-                        ruled = true;
-                        column = column
-                            .child(div().h(px(1.)).self_stretch().my_1().bg(rgb(SEPARATOR)));
+            let columns = |cols: &[Vec<usize>], rows: &mut Vec<Option<AnyElement>>| {
+                let mut out = div().flex().flex_row().items_start().gap_0().px_2();
+                for col in cols {
+                    // the columns share what the panel has, so a panel the
+                    // window has capped gives three narrower columns rather
+                    // than three that run off the end of it
+                    let mut column = div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .px_1()
+                        .flex_1()
+                        .min_w(px(0.));
+                    for pos in col {
+                        if let Some(row) = rows.get_mut(*pos).and_then(Option::take) {
+                            column = column.child(row);
+                        }
                     }
-                    if let Some(row) = rows.get_mut(*pos).and_then(Option::take) {
-                        column = column.child(row);
-                    }
+                    out = out.child(column);
                 }
-                grid = grid.child(column);
+                out
+            };
+            let mut grid = div().flex().flex_col().pb_2();
+            if !busy_cols.is_empty() {
+                grid = grid.child(columns(&busy_cols, &mut rows));
+            }
+            // what is in flight above, what is free to claim below, with the
+            // line drawn the full width of the panel rather than per column
+            if !free_cols.is_empty() {
+                if !busy_cols.is_empty() {
+                    grid = grid.child(div().h(px(1.)).w_full().my_2().bg(rgb(SEPARATOR)));
+                }
+                grid = grid.child(columns(&free_cols, &mut rows));
             }
             // and say so, rather than leaving an empty box to puzzle over
             if filtered.is_empty() {
@@ -42494,17 +46831,53 @@ const SWITCH_MAX_COLS: usize = 3;
 /// screen are three narrow ones rather than three that hang off the edge.
 const SWITCH_COL_W: f32 = 500.0;
 
-/// How the switcher lays `n` rows out: down one column at a time, balanced so
-/// the columns come out the same height.
+/// `n` rows dealt down `cols` columns, filling one before starting the next.
 ///
-/// The free workspaces are already last in the list the caller hands over, so
-/// they fall to the bottom of the flow without this knowing which is which.
-/// The result holds positions into that list.
-fn switcher_columns(n: usize) -> Vec<Vec<usize>> {
-    let cols = n.div_ceil(SWITCH_COL_ROWS).clamp(1, SWITCH_MAX_COLS);
+/// Every column is in the result, empty ones included, so the two halves of
+/// the switcher line up: a free row under a busy one is the same width as it.
+fn switcher_deal(n: usize, cols: usize) -> Vec<Vec<usize>> {
     let per = n.div_ceil(cols).max(1);
-    let mut out: Vec<Vec<usize>> =
-        (0..cols).map(|c| (c * per..((c + 1) * per).min(n)).collect::<Vec<_>>()).collect();
+    (0..cols)
+        .map(|c| (c * per..((c + 1) * per).min(n)).collect())
+        .collect()
+}
+
+/// How the switcher lays its rows out: the busy ones in balanced columns, then
+/// the free ones in the same columns under a rule across the whole panel.
+///
+/// Both halves are positions into the switcher's list, which already has the
+/// free ones last. The column count comes from whichever half is longer, so
+/// twenty free slots don't stack up in one column because only two workspaces
+/// happen to be in flight.
+fn switcher_grid(busy: usize, free: usize) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
+    let cols = busy
+        .max(free)
+        .div_ceil(SWITCH_COL_ROWS)
+        .clamp(1, SWITCH_MAX_COLS);
+    let top = match busy {
+        0 => Vec::new(),
+        _ => switcher_deal(busy, cols),
+    };
+    let bottom = match free {
+        0 => Vec::new(),
+        _ => switcher_deal(free, cols)
+            .into_iter()
+            .map(|col| col.into_iter().map(|p| p + busy).collect())
+            .collect(),
+    };
+    (top, bottom)
+}
+
+/// The same grid as one set of columns, which is what the arrow keys walk:
+/// down a column is its busy rows and then its free ones, exactly as drawn.
+fn switcher_nav(top: &[Vec<usize>], bottom: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = (0..top.len().max(bottom.len()))
+        .map(|c| {
+            let mut col = top.get(c).cloned().unwrap_or_default();
+            col.extend(bottom.get(c).into_iter().flatten().copied());
+            col
+        })
+        .collect();
     out.retain(|c| !c.is_empty());
     out
 }
@@ -42590,9 +46963,9 @@ struct DiffWindow {
     comment_counts: HashMap<PathBuf, usize>, // review comments per file (sidebar)
     // review comments on the file being shown: (line, text), pulled from Storm
     comments: Vec<(usize, String)>,
-    rc_open: bool,           // inline comment input under a row
-    rc_row: usize,           // the diff row it's attached to
-    rc_line: usize,          // that row's file line
+    rc_open: bool,  // inline comment input under a row
+    rc_row: usize,  // the diff row it's attached to
+    rc_line: usize, // that row's file line
     rc_query: Field,
     rc_focus: FocusHandle,
     rc_replies: Vec<ReviewReply>, // thread of the comment the box is editing
@@ -42602,7 +46975,7 @@ struct DiffWindow {
 struct DiffTreeRow {
     depth: usize,
     label: String,
-    dir: Option<PathBuf>,   // Some → a directory row (its relative path), toggles collapse
+    dir: Option<PathBuf>, // Some → a directory row (its relative path), toggles collapse
     file_idx: Option<usize>, // Some → a file row (index into `files`)
 }
 
@@ -42632,7 +47005,9 @@ impl DiffWindow {
             compute_diff(&root, &files[idx], &old, &new_rev, &hl);
         // blink the text caret
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(530)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(530))
+                .await;
             let ok = this
                 .update(cx, |this: &mut DiffWindow, cx| {
                     if this.caret.is_some() {
@@ -42789,7 +47164,11 @@ impl DiffWindow {
             .get(self.rc_row)
             .map(|r| diff_side_text(r, DiffSide::Right))
             .filter(|t| !t.trim().is_empty())
-            .or_else(|| self.rows.get(self.rc_row).map(|r| diff_side_text(r, DiffSide::Left)))
+            .or_else(|| {
+                self.rows
+                    .get(self.rc_row)
+                    .map(|r| diff_side_text(r, DiffSide::Left))
+            })
             .unwrap_or_default();
         let _ = self.storm.update(cx, |s, cx| {
             s.set_comment(path, line, line, snippet, text, false, cx);
@@ -42798,7 +47177,11 @@ impl DiffWindow {
     }
 
     /// The inline comment input, rendered as a row inside the right pane.
-    fn render_diff_comment_box(&mut self, rc_focused: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn render_diff_comment_box(
+        &mut self,
+        rc_focused: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let body_h = rc_lines(&self.rc_query.text) as f32 * RC_LINE_H;
         let replies = self.rc_replies.clone();
         let thread_h = rc_thread_rows(&replies) as f32 * RC_LINE_H;
@@ -42830,9 +47213,17 @@ impl DiffWindow {
                     .items_center()
                     .gap_2()
                     .text_size(px(10.))
-                    .child(div().text_color(rgb(COMMENT_MARK)).child(format!("comment on line {}", self.rc_line)))
+                    .child(
+                        div()
+                            .text_color(rgb(COMMENT_MARK))
+                            .child(format!("comment on line {}", self.rc_line)),
+                    )
                     .child(div().flex_grow(1.0))
-                    .child(div().text_color(rgb(LINE_NUMBER)).child("⌘↩ save · ↩ newline · esc cancel")),
+                    .child(
+                        div()
+                            .text_color(rgb(LINE_NUMBER))
+                            .child("⌘↩ save · ↩ newline · esc cancel"),
+                    ),
             )
             .when(!replies.is_empty(), |d| {
                 d.child(
@@ -42888,9 +47279,10 @@ impl DiffWindow {
                         }),
                     )
                     .child(
-                        div()
-                            .mt(px(-rc_scroll_off(&self.rc_query)))
-                            .child(self.rc_query.render(if rc_focused { "▏" } else { "" }, SELECTION)),
+                        div().mt(px(-rc_scroll_off(&self.rc_query))).child(
+                            self.rc_query
+                                .render(if rc_focused { "▏" } else { "" }, SELECTION),
+                        ),
                     ),
             )
             .child(
@@ -42911,21 +47303,28 @@ impl DiffWindow {
                         ))
                     })
                     .child(div().flex_grow(1.0))
-                    .child(rc_button("diff-rc-cancel", "Cancel", false, false).on_click(cx.listener(
-                        |this, _e, window, cx| {
-                            this.rc_open = false;
-                            window.focus(&this.focus, cx);
-                            cx.notify();
-                        },
-                    )))
                     .child(
-                        rc_button("diff-rc-save", if has_note { "Update" } else { "Comment" }, true, false)
-                            .on_click(cx.listener(|this, _e, window, cx| {
-                                this.save_comment(cx);
+                        rc_button("diff-rc-cancel", "Cancel", false, false).on_click(cx.listener(
+                            |this, _e, window, cx| {
                                 this.rc_open = false;
                                 window.focus(&this.focus, cx);
                                 cx.notify();
-                            })),
+                            },
+                        )),
+                    )
+                    .child(
+                        rc_button(
+                            "diff-rc-save",
+                            if has_note { "Update" } else { "Comment" },
+                            true,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _e, window, cx| {
+                            this.save_comment(cx);
+                            this.rc_open = false;
+                            window.focus(&this.focus, cx);
+                            cx.notify();
+                        })),
                     ),
             )
             .into_any_element()
@@ -42970,8 +47369,10 @@ impl DiffWindow {
             if filtering && !rel.to_string_lossy().to_lowercase().contains(&q) {
                 continue;
             }
-            let comps: Vec<String> =
-                rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+            let comps: Vec<String> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().to_string())
+                .collect();
             let mut node = &mut root;
             for c in &comps[..comps.len().saturating_sub(1)] {
                 node = node.dirs.entry(c.clone()).or_default();
@@ -42982,7 +47383,14 @@ impl DiffWindow {
         }
         let mut out = Vec::new();
         // while filtering, ignore collapse state so every match is visible
-        fn walk(node: &Node, depth: usize, prefix: &Path, collapsed: &HashSet<PathBuf>, filtering: bool, out: &mut Vec<DiffTreeRow>) {
+        fn walk(
+            node: &Node,
+            depth: usize,
+            prefix: &Path,
+            collapsed: &HashSet<PathBuf>,
+            filtering: bool,
+            out: &mut Vec<DiffTreeRow>,
+        ) {
             for (name, child) in &node.dirs {
                 // absorb a chain of single directories into one row, the way the
                 // project tree and the Changes pane do: `src/features/debugger`
@@ -42996,16 +47404,33 @@ impl DiffWindow {
                     path = path.join(cn);
                     cur = cc;
                 }
-                out.push(DiffTreeRow { depth, label, dir: Some(path.clone()), file_idx: None });
+                out.push(DiffTreeRow {
+                    depth,
+                    label,
+                    dir: Some(path.clone()),
+                    file_idx: None,
+                });
                 if filtering || !collapsed.contains(&path) {
                     walk(cur, depth + 1, &path, collapsed, filtering, out);
                 }
             }
             for (name, idx) in &node.files {
-                out.push(DiffTreeRow { depth, label: name.clone(), dir: None, file_idx: Some(*idx) });
+                out.push(DiffTreeRow {
+                    depth,
+                    label: name.clone(),
+                    dir: None,
+                    file_idx: Some(*idx),
+                });
             }
         }
-        walk(&root, 0, Path::new(""), &self.tree_collapsed, filtering, &mut out);
+        walk(
+            &root,
+            0,
+            Path::new(""),
+            &self.tree_collapsed,
+            filtering,
+            &mut out,
+        );
         out
     }
 
@@ -43073,7 +47498,9 @@ impl DiffWindow {
 
     /// Scroll the current match into view on its side.
     fn scroll_to_match(&mut self) {
-        let Some(&(side, row, col, _)) = self.matches.get(self.cur_match) else { return };
+        let Some(&(side, row, col, _)) = self.matches.get(self.cur_match) else {
+            return;
+        };
         let handle = match side {
             DiffSide::Left => &self.left_scroll,
             DiffSide::Right => &self.right_scroll,
@@ -43081,8 +47508,12 @@ impl DiffWindow {
         let vh = f32::from(handle.bounds().size.height).max(1.0);
         let vw = f32::from(handle.bounds().size.width).max(1.0);
         let max = handle.max_offset();
-        let target_y = (row as f32 * 18.0 - vh / 2.0).max(0.0).min(f32::from(max.y).max(0.0));
-        let target_x = (52.0 + col as f32 * self.char_w - vw / 2.0).max(0.0).min(f32::from(max.x).max(0.0));
+        let target_y = (row as f32 * 18.0 - vh / 2.0)
+            .max(0.0)
+            .min(f32::from(max.y).max(0.0));
+        let target_x = (52.0 + col as f32 * self.char_w - vw / 2.0)
+            .max(0.0)
+            .min(f32::from(max.x).max(0.0));
         handle.set_offset(gpui::point(px(-target_x), px(-target_y)));
         // place the caret at the match too
         self.caret = Some((side, row, col));
@@ -43092,8 +47523,13 @@ impl DiffWindow {
     fn goto(&mut self, idx: usize, cx: &mut Context<Self>) {
         if idx < self.files.len() {
             self.idx = idx;
-            let (rows, ls, rs, blocked) =
-                compute_diff(&self.root, &self.files[idx], &self.old, &self.new_rev, &self.hl);
+            let (rows, ls, rs, blocked) = compute_diff(
+                &self.root,
+                &self.files[idx],
+                &self.old,
+                &self.new_rev,
+                &self.hl,
+            );
             self.rows = rows;
             self.left_styles = ls;
             self.right_styles = rs;
@@ -43120,7 +47556,11 @@ impl DiffWindow {
                 }
                 if !q.is_empty() {
                     let f = &self.files[*i];
-                    let rel = f.strip_prefix(&self.root).unwrap_or(f).to_string_lossy().to_lowercase();
+                    let rel = f
+                        .strip_prefix(&self.root)
+                        .unwrap_or(f)
+                        .to_string_lossy()
+                        .to_lowercase();
                     if !rel.contains(&q) {
                         return false;
                     }
@@ -43203,7 +47643,11 @@ impl DiffWindow {
         let (side, b, off) = if f32::from(pos.x) < f32::from(lb.right()) {
             (DiffSide::Left, lb, self.left_scroll.offset())
         } else {
-            (DiffSide::Right, self.right_scroll.bounds(), self.right_scroll.offset())
+            (
+                DiffSide::Right,
+                self.right_scroll.bounds(),
+                self.right_scroll.offset(),
+            )
         };
         let gutter = 44.0 + 8.0; // line-number cell + text left padding
         let cx_ = f32::from(pos.x) - f32::from(b.left()) - f32::from(off.x);
@@ -43271,7 +47715,9 @@ impl DiffWindow {
         if !path.is_file() {
             return;
         }
-        let Some(handle) = self.main_window else { return };
+        let Some(handle) = self.main_window else {
+            return;
+        };
         let storm = self.storm.clone();
         cx.update_window(handle, move |_, window, cx| {
             window.activate_window();
@@ -43293,7 +47739,8 @@ impl DiffWindow {
         // bail-out below, or it would never fire while the file filter has focus
         // (which it usually does after opening the window). Not while the comment
         // box itself has focus: there ⌥C is just text.
-        if ks.modifiers.alt && ks.key == "c" && !(self.rc_open && self.rc_focus.is_focused(window)) {
+        if ks.modifiers.alt && ks.key == "c" && !(self.rc_open && self.rc_focus.is_focused(window))
+        {
             self.open_comment(window, cx);
             return;
         }
@@ -43330,7 +47777,11 @@ impl DiffWindow {
                     .unwrap_or(DiffSide::Right);
                 let last = self.rows.len() - 1;
                 let last_len = diff_side_text(&self.rows[last], side).chars().count();
-                self.sel = Some(DiffSel { side, anchor: (0, 0), head: (last, last_len) });
+                self.sel = Some(DiffSel {
+                    side,
+                    anchor: (0, 0),
+                    head: (last, last_len),
+                });
                 cx.notify();
             }
             return;
@@ -43390,7 +47841,13 @@ impl DiffWindow {
                     cx.notify();
                 }),
             )
-            .child(div().font_family(ICON_FONT).text_size(px(12.)).text_color(rgb(MUTED)).child(IC_SEARCH))
+            .child(
+                div()
+                    .font_family(ICON_FONT)
+                    .text_size(px(12.))
+                    .text_color(rgb(MUTED))
+                    .child(IC_SEARCH),
+            )
             .child(
                 div()
                     .flex_grow(1.0)
@@ -43398,7 +47855,10 @@ impl DiffWindow {
                     .text_size(px(12.))
                     .text_color(rgb(TEXT))
                     .child(if self.search.is_empty() {
-                        div().text_color(rgb(MUTED)).child("Find in diff…▏").into_any_element()
+                        div()
+                            .text_color(rgb(MUTED))
+                            .child("Find in diff…▏")
+                            .into_any_element()
                     } else {
                         self.search.render("▏", SELECTION)
                     }),
@@ -43449,9 +47909,18 @@ impl Render for DiffWindow {
             underline: None,
             strikethrough: None,
         };
-        self.char_w = f32::from(window.text_system().shape_line("0".into(), px(13.), &[run], None).width);
+        self.char_w = f32::from(
+            window
+                .text_system()
+                .shape_line("0".into(), px(13.), &[run], None)
+                .width,
+        );
         let path = &self.files[self.idx];
-        let rel = path.strip_prefix(&self.root).unwrap_or(path).to_string_lossy().to_string();
+        let rel = path
+            .strip_prefix(&self.root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .to_string();
         // position within the currently-visible (filtered) list
         let vis = self.visible_files();
         let vpos = vis.iter().position(|&i| i == self.idx);
@@ -43504,7 +47973,13 @@ impl Render for DiffWindow {
                     .on_click(cx.listener(|this, _e, _w, cx| this.goto_step(true, cx))),
             )
             .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(pos))
-            .child(div().flex_grow(1.0).text_color(rgb(TEXT)).text_size(px(12.)).child(rel.clone()))
+            .child(
+                div()
+                    .flex_grow(1.0)
+                    .text_color(rgb(TEXT))
+                    .text_size(px(12.))
+                    .child(rel.clone()),
+            )
             .child(
                 div()
                     .text_size(px(11.))
@@ -43512,14 +47987,20 @@ impl Render for DiffWindow {
                     .child(match &self.blocked {
                         Some(b) if b.changed => "changed · not drawn".to_string(),
                         Some(_) => "identical · not drawn".to_string(),
-                        None => format!("{} difference{}", diffs, if diffs == 1 { "" } else { "s" }),
+                        None => {
+                            format!("{} difference{}", diffs, if diffs == 1 { "" } else { "s" })
+                        }
                     }),
             )
             .child(
                 // the review-comment affordance isn't discoverable otherwise
                 div()
                     .text_size(px(11.))
-                    .text_color(rgb(if self.comments.is_empty() { LINE_NUMBER } else { COMMENT_MARK }))
+                    .text_color(rgb(if self.comments.is_empty() {
+                        LINE_NUMBER
+                    } else {
+                        COMMENT_MARK
+                    }))
                     .child(match self.comments.len() {
                         0 => "⌥C comment".to_string(),
                         n => format!("{n} comments · ⌥C comment"),
@@ -43552,13 +48033,25 @@ impl Render for DiffWindow {
                 cx.listener(|this, ev: &MouseDownEvent, _w, cx| {
                     if let Some((side, r, c)) = this.cell_at(ev.position) {
                         if ev.click_count >= 2 {
-                            let line = this.rows.get(r).map(|row| diff_side_text(row, side)).unwrap_or_default();
+                            let line = this
+                                .rows
+                                .get(r)
+                                .map(|row| diff_side_text(row, side))
+                                .unwrap_or_default();
                             let (s, e) = word_range(&line, c);
-                            this.sel = Some(DiffSel { side, anchor: (r, s), head: (r, e) });
+                            this.sel = Some(DiffSel {
+                                side,
+                                anchor: (r, s),
+                                head: (r, e),
+                            });
                             this.caret = Some((side, r, e));
                             this.dragging = false;
                         } else {
-                            this.sel = Some(DiffSel { side, anchor: (r, c), head: (r, c) });
+                            this.sel = Some(DiffSel {
+                                side,
+                                anchor: (r, c),
+                                head: (r, c),
+                            });
                             this.caret = Some((side, r, c));
                             this.dragging = true;
                         }
@@ -43576,7 +48069,11 @@ impl Render for DiffWindow {
                 if this.resizing_pane {
                     // drag the divider: split = cursor x within the diff area
                     // (which starts after the sidebar, when one is shown)
-                    let sidebar_w = if this.files.len() > 1 { this.sidebar_w + 4.0 } else { 0.0 };
+                    let sidebar_w = if this.files.len() > 1 {
+                        this.sidebar_w + 4.0
+                    } else {
+                        0.0
+                    };
                     let area_w = (f32::from(window.viewport_size().width) - sidebar_w).max(1.0);
                     let x = f32::from(ev.position.x) - sidebar_w;
                     this.pane_split = (x / area_w).clamp(0.15, 0.85);
@@ -43594,14 +48091,17 @@ impl Render for DiffWindow {
                     }
                 }
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _e, _w, cx| {
-                this.dragging = false;
-                if this.resizing_pane || this.resizing_sidebar {
-                    this.resizing_pane = false;
-                    this.resizing_sidebar = false;
-                    cx.notify();
-                }
-            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _e, _w, cx| {
+                    this.dragging = false;
+                    if this.resizing_pane || this.resizing_sidebar {
+                        this.resizing_pane = false;
+                        this.resizing_sidebar = false;
+                        cx.notify();
+                    }
+                }),
+            )
             .child(bar)
             .when(self.search_open, |d| d.child(self.render_search_bar(cx)));
 
@@ -43626,25 +48126,61 @@ impl Render for DiffWindow {
         // the panes were sized for a window that didn't exist, and the comment
         // box went off the right edge with them.
         let win_w = f32::from(window.viewport_size().width);
-        let sidebar = if self.files.len() > 1 { self.sidebar_w + 4.0 } else { 0.0 };
+        let sidebar = if self.files.len() > 1 {
+            self.sidebar_w + 4.0
+        } else {
+            0.0
+        };
         let avail = (win_w - sidebar - 4.0).max(2.0); // minus the 4px divider
         let lw = (avail * split).max(1.0);
         let rw = (avail - lw).max(1.0);
         // the widgets stop short of the scrollbar rather than under it
         let (left_vis, right_vis) = (lw - 10.0, rw - 10.0);
         // the inline comment box lives in the right pane, under its row
-        let comment_box = self
-            .rc_open
-            .then(|| {
-                let replies = self.rc_replies.clone();
-                let focused = self.rc_focus.is_focused(window);
-                (self.rc_row, rc_gap_h(&self.rc_query.text, &replies), self.render_diff_comment_box(focused, cx))
-            });
+        let comment_box = self.rc_open.then(|| {
+            let replies = self.rc_replies.clone();
+            let focused = self.rc_focus.is_focused(window);
+            (
+                self.rc_row,
+                rc_gap_h(&self.rc_query.text, &replies),
+                self.render_diff_comment_box(focused, cx),
+            )
+        });
         // a double-clicked identifier is marked on both sides, so the same name
         // is findable across the diff rather than only where you clicked
         let word = diff_selected_word(&self.rows, self.sel.as_ref());
-        let left_pane = diff_pane(&self.rows, DiffSide::Left, &self.left_scroll, self.char_w, self.sel.as_ref(), &self.left_styles, &self.matches, self.cur_match, self.caret, self.caret_on, &[], None, left_vis.max(120.0), word.as_deref());
-        let right_pane = diff_pane(&self.rows, DiffSide::Right, &self.right_scroll, self.char_w, self.sel.as_ref(), &self.right_styles, &self.matches, self.cur_match, self.caret, self.caret_on, &self.comments, comment_box, right_vis.max(120.0), word.as_deref());
+        let left_pane = diff_pane(
+            &self.rows,
+            DiffSide::Left,
+            &self.left_scroll,
+            self.char_w,
+            self.sel.as_ref(),
+            &self.left_styles,
+            &self.matches,
+            self.cur_match,
+            self.caret,
+            self.caret_on,
+            &[],
+            None,
+            left_vis.max(120.0),
+            word.as_deref(),
+        );
+        let right_pane = diff_pane(
+            &self.rows,
+            DiffSide::Right,
+            &self.right_scroll,
+            self.char_w,
+            self.sel.as_ref(),
+            &self.right_styles,
+            &self.matches,
+            self.cur_match,
+            self.caret,
+            self.caret_on,
+            &self.comments,
+            comment_box,
+            right_vis.max(120.0),
+            word.as_deref(),
+        );
         let divider = div()
             .w(px(4.))
             .h_full()
@@ -43811,9 +48347,23 @@ impl Render for DiffWindow {
                 .flex_row()
                 .flex_grow(1.0)
                 .min_h(px(0.))
-                .child(div().w(px(lw)).h_full().flex_shrink_0().overflow_hidden().child(left_pane))
+                .child(
+                    div()
+                        .w(px(lw))
+                        .h_full()
+                        .flex_shrink_0()
+                        .overflow_hidden()
+                        .child(left_pane),
+                )
                 .child(divider)
-                .child(div().w(px(rw)).h_full().flex_shrink_0().overflow_hidden().child(right_pane)),
+                .child(
+                    div()
+                        .w(px(rw))
+                        .h_full()
+                        .flex_shrink_0()
+                        .overflow_hidden()
+                        .child(right_pane),
+                ),
         };
 
         // file-tree sidebar (only for a multi-file diff): collapsible directories,
@@ -43842,7 +48392,11 @@ impl Render for DiffWindow {
             }
             let viewed_count = self.files.iter().filter(|f| viewed.contains(*f)).count();
             let total = self.files.len();
-            let pct = if total == 0 { 0 } else { viewed_count * 100 / total };
+            let pct = if total == 0 {
+                0
+            } else {
+                viewed_count * 100 / total
+            };
             // fixed filter input (top of the sidebar)
             let filter_row = div()
                 .id("dw-filter")
@@ -43864,11 +48418,23 @@ impl Render for DiffWindow {
                         cx.notify();
                     }),
                 )
-                .child(div().font_family(ICON_FONT).text_size(px(12.)).text_color(rgb(MUTED)).child(IC_SEARCH))
+                .child(
+                    div()
+                        .font_family(ICON_FONT)
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTED))
+                        .child(IC_SEARCH),
+                )
                 .child(if self.filter.is_empty() {
-                    div().text_size(px(12.)).text_color(rgb(MUTED)).child("Filter files…")
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTED))
+                        .child("Filter files…")
                 } else {
-                    div().text_size(px(12.)).text_color(rgb(TEXT)).child(self.filter.render("▏", SELECTION))
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(TEXT))
+                        .child(self.filter.render("▏", SELECTION))
                 });
             // the scrolling row list
             let mut list = div()
@@ -43890,7 +48456,9 @@ impl Render for DiffWindow {
                         .text_size(px(11.))
                         .cursor_pointer()
                         .when(on, |d| d.bg(rgb(ACCENT)).text_color(rgb(SEL_TEXT)))
-                        .when(!on, |d| d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(HOVER))))
+                        .when(!on, |d| {
+                            d.text_color(rgb(MUTED)).hover(|s| s.bg(rgb(HOVER)))
+                        })
                         .child(label)
                         .on_click(cx.listener(move |this, _e, _w, cx| {
                             this.pr_filter = f;
@@ -43944,7 +48512,10 @@ impl Render for DiffWindow {
                 let indent = 8.0 + row.depth as f32 * 14.0;
                 let sel = row.file_idx == Some(self.idx);
                 let is_dir = row.dir.is_some();
-                let collapsed = row.dir.as_ref().is_some_and(|p| self.tree_collapsed.contains(p));
+                let collapsed = row
+                    .dir
+                    .as_ref()
+                    .is_some_and(|p| self.tree_collapsed.contains(p));
                 let dir_path = row.dir.clone();
                 let file_idx = row.file_idx;
                 let file_path = file_idx.map(|i| self.files[i].clone());
@@ -43958,13 +48529,18 @@ impl Render for DiffWindow {
                     .map(|dp| {
                         self.files
                             .iter()
-                            .filter(|f| f.strip_prefix(&self.root).map(|r| r.starts_with(dp)).unwrap_or(false))
+                            .filter(|f| {
+                                f.strip_prefix(&self.root)
+                                    .map(|r| r.starts_with(dp))
+                                    .unwrap_or(false)
+                            })
                             .cloned()
                             .collect()
                     })
                     .unwrap_or_default();
                 let dir_count = dir_path.as_ref().map(|_| dir_files.len());
-                let dir_viewed = !dir_files.is_empty() && dir_files.iter().all(|p| viewed.contains(p));
+                let dir_viewed =
+                    !dir_files.is_empty() && dir_files.iter().all(|p| viewed.contains(p));
                 let show_dir_check = self.pr_mode && is_dir;
                 list = list.child(
                     div()
@@ -43987,7 +48563,15 @@ impl Render for DiffWindow {
                                 .justify_center()
                                 .text_size(px(11.))
                                 .text_color(rgb(DIR))
-                                .child(if is_dir { if collapsed { "▸" } else { "▾" } } else { "" }),
+                                .child(if is_dir {
+                                    if collapsed {
+                                        "▸"
+                                    } else {
+                                        "▾"
+                                    }
+                                } else {
+                                    ""
+                                }),
                         )
                         // folder viewed checkbox (PR mode) — marks all files under it
                         .when(show_dir_check, |d| {
@@ -43995,9 +48579,12 @@ impl Render for DiffWindow {
                             d.child(
                                 div()
                                     .id(("dw-dcheck", ri))
-                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(cx.listener(move |this, _e, _w, cx| {
-                                        let all = !files.is_empty() && files.iter().all(|p| this.pr_viewed.contains(p));
+                                        let all = !files.is_empty()
+                                            && files.iter().all(|p| this.pr_viewed.contains(p));
                                         for p in &files {
                                             if all {
                                                 this.pr_viewed.remove(p);
@@ -44028,7 +48615,9 @@ impl Render for DiffWindow {
                             d.child(
                                 div()
                                     .id(("dw-check", ri))
-                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| cx.stop_propagation())
+                                    .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                        cx.stop_propagation()
+                                    })
                                     .on_click(cx.listener(move |this, _e, _w, cx| {
                                         if let Some(p) = check_path.clone() {
                                             // update local snapshot + push to the main window (gh sync)
@@ -44083,7 +48672,11 @@ impl Render for DiffWindow {
                                     // that reads deleted-grey in one and
                                     // deleted-red in the other reads as two
                                     // different facts
-                                    match row.file_idx.and_then(|i| self.files.get(i)).and_then(|p| self.states.get(p)) {
+                                    match row
+                                        .file_idx
+                                        .and_then(|i| self.files.get(i))
+                                        .and_then(|p| self.states.get(p))
+                                    {
                                         Some(state) => pr_status_color(*state),
                                         None => TEXT,
                                     }
@@ -44100,7 +48693,12 @@ impl Render for DiffWindow {
                         )
                         // dir file count on the right
                         .when_some(dir_count, |d, n| {
-                            d.child(div().text_size(px(10.)).text_color(rgb(MUTED)).child(format!("{n}")))
+                            d.child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(MUTED))
+                                    .child(format!("{n}")),
+                            )
                         })
                         .on_click(cx.listener(move |this, _e, _w, cx| {
                             if let Some(p) = &dir_path {
@@ -44135,7 +48733,11 @@ impl Render for DiffWindow {
                 .w(px(4.))
                 .h_full()
                 .flex_shrink_0()
-                .bg(rgb(if self.resizing_sidebar { ACCENT } else { BORDER }))
+                .bg(rgb(if self.resizing_sidebar {
+                    ACCENT
+                } else {
+                    BORDER
+                }))
                 .cursor(CursorStyle::ResizeLeftRight)
                 .on_mouse_down(
                     MouseButton::Left,
@@ -44218,8 +48820,16 @@ impl MergeWindow {
     fn resolve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.result.read(cx).text();
         let _ = std::fs::write(&self.path, text);
-        let rel = self.path.strip_prefix(&self.root).unwrap_or(&self.path).to_string_lossy().to_string();
-        let _ = Command::new("git").args(["add", "--", &rel]).current_dir(&self.root).output();
+        let rel = self
+            .path
+            .strip_prefix(&self.root)
+            .unwrap_or(&self.path)
+            .to_string_lossy()
+            .to_string();
+        let _ = Command::new("git")
+            .args(["add", "--", &rel])
+            .current_dir(&self.root)
+            .output();
         if let Some(storm) = self.storm.upgrade() {
             storm.update(cx, |s, cx| s.mc_reload(cx));
         }
@@ -44289,14 +48899,22 @@ impl Render for MergeWindow {
             .bg(rgb(PANEL_BG))
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(btn("mw-ours", "◀ Take all Yours", false).on_click(cx.listener(move |this, _e, _w, cx| {
-                let t = ours_text.clone();
-                this.result.update(cx, |e, cx| e.set_log(t, cx));
-            })))
-            .child(btn("mw-theirs", "Take all Theirs ▶", false).on_click(cx.listener(move |this, _e, _w, cx| {
-                let t = theirs_text.clone();
-                this.result.update(cx, |e, cx| e.set_log(t, cx));
-            })))
+            .child(
+                btn("mw-ours", "◀ Take all Yours", false).on_click(cx.listener(
+                    move |this, _e, _w, cx| {
+                        let t = ours_text.clone();
+                        this.result.update(cx, |e, cx| e.set_log(t, cx));
+                    },
+                )),
+            )
+            .child(
+                btn("mw-theirs", "Take all Theirs ▶", false).on_click(cx.listener(
+                    move |this, _e, _w, cx| {
+                        let t = theirs_text.clone();
+                        this.result.update(cx, |e, cx| e.set_log(t, cx));
+                    },
+                )),
+            )
             .child(div().flex_grow(1.0))
             .child(
                 div()
@@ -44304,9 +48922,11 @@ impl Render for MergeWindow {
                     .text_color(rgb(MUTED))
                     .child("edit the middle pane freely · <<<< markers mark conflicts"),
             )
-            .child(btn("mw-resolve", "Resolve", true).on_click(cx.listener(|this, _e, window, cx| {
-                this.resolve(window, cx);
-            })))
+            .child(btn("mw-resolve", "Resolve", true).on_click(cx.listener(
+                |this, _e, window, cx| {
+                    this.resolve(window, cx);
+                },
+            )))
             .child(
                 div()
                     .id("mw-close")
@@ -44372,16 +48992,30 @@ fn natural_key(p: &Path) -> Vec<(u64, String)> {
 /// run from a directory where nothing matched).
 fn resolve_arg(arg: &str) -> Vec<PathBuf> {
     let expanded = match arg.strip_prefix("~/") {
-        Some(rest) => std::env::var("HOME").map(|h| PathBuf::from(h).join(rest)).unwrap_or_else(|_| PathBuf::from(arg)),
+        Some(rest) => std::env::var("HOME")
+            .map(|h| PathBuf::from(h).join(rest))
+            .unwrap_or_else(|_| PathBuf::from(arg)),
         None => PathBuf::from(arg),
     };
     let as_str = expanded.to_string_lossy().to_string();
     if !(as_str.contains('*') || as_str.contains('?')) {
-        return std::fs::canonicalize(&expanded).ok().filter(|p| p.is_dir()).into_iter().collect();
+        return std::fs::canonicalize(&expanded)
+            .ok()
+            .filter(|p| p.is_dir())
+            .into_iter()
+            .collect();
     }
-    let parent = expanded.parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf());
-    let dir = parent.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-    let pattern = expanded.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let parent = expanded
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_path_buf());
+    let dir = parent
+        .clone()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+    let pattern = expanded
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     let mut hits: Vec<PathBuf> = std::fs::read_dir(&dir)
         .into_iter()
         .flatten()
@@ -44407,9 +49041,13 @@ fn set_dock_icon() {
     use objc2::ClassType;
     use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::{MainThreadMarker, NSData};
-    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
     let data = NSData::with_bytes(include_bytes!("../assets/tide-512.png"));
-    let Some(img) = NSImage::initWithData(NSImage::alloc(), &data) else { return };
+    let Some(img) = NSImage::initWithData(NSImage::alloc(), &data) else {
+        return;
+    };
     // safe enough: a main-thread call on the shared app with an image we own
     unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&img)) };
 }
@@ -44448,12 +49086,18 @@ fn print_tokens(span: TokenSpan) {
     let (from, to) = token_window(span);
     let total = report.total(from, to);
     let said = match span {
-        TokenSpan::Window => &format!("the last five hours, from {}", tokens::hour_label(from, off)),
+        TokenSpan::Window => &format!(
+            "the last five hours, from {}",
+            tokens::hour_label(from, off)
+        ),
         TokenSpan::Today => "today, since midnight",
         TokenSpan::Day => "the last 24 hours",
         TokenSpan::Week => "the last 7 days",
     };
-    println!("Where the tokens went  ·  {said}  ·  read in {:?}", t.elapsed());
+    println!(
+        "Where the tokens went  ·  {said}  ·  read in {:?}",
+        t.elapsed()
+    );
     println!(
         "  weighted {}  ·  fresh in {}  ·  cache written {}  ·  cache read {}  ·  out {}  ·  {} requests  ·  {} of context a request",
         usage::short(total.weighted()),
@@ -44465,11 +49109,20 @@ fn print_tokens(span: TokenSpan) {
         usage::short(total.per_call()),
     );
     let hours = report.by_hour(from, to);
-    let peak = hours.iter().map(|(_, u)| u.weighted()).max().unwrap_or(0).max(1);
+    let peak = hours
+        .iter()
+        .map(|(_, u)| u.weighted())
+        .max()
+        .unwrap_or(0)
+        .max(1);
     println!("\n  by hour");
     for (h, u) in hours.iter().filter(|(_, u)| !u.is_empty()) {
         let bar = "#".repeat(((u.weighted() as f64 / peak as f64) * 40.0).round() as usize);
-        println!("    {}  {:>7}  {bar}", tokens::day_label(*h, off), usage::short(u.weighted()));
+        println!(
+            "    {}  {:>7}  {bar}",
+            tokens::day_label(*h, off),
+            usage::short(u.weighted())
+        );
     }
     println!("\n  by workspace");
     let why: HashMap<String, String> = sess::load().into_iter().map(|s| (s.id, s.why)).collect();
@@ -44492,12 +49145,18 @@ fn print_tokens(span: TokenSpan) {
     }
     println!("\n  biggest sessions");
     for (s, u) in report.top(from, to).into_iter().take(14) {
-        let job = why.get(&s.id).cloned().unwrap_or_else(|| "your pane".into());
+        let job = why
+            .get(&s.id)
+            .cloned()
+            .unwrap_or_else(|| "your pane".into());
         println!(
             "    {:>7}  {}  {:<14} {:<14} {:>5} calls  {:>6} ctx/req (now {})",
             usage::short(u.weighted()),
             tokens::day_label(s.first_in(from, to), off),
-            Path::new(&s.root).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            Path::new(&s.root)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default(),
             job,
             u.calls,
             usage::short(u.per_call()),
@@ -44619,7 +49278,11 @@ fn main() {
 
     // the first run after this landed has no history file: build one out of the
     // titles TIDE has been keeping all along, so ⌘⇧E opens onto something
-    wshist::ensure_seeded(&load_ws_titles(), &load_ws_last_titles(), &load_ws_subtitles());
+    wshist::ensure_seeded(
+        &load_ws_titles(),
+        &load_ws_last_titles(),
+        &load_ws_subtitles(),
+    );
 
     // `tide --tokens [days]` prints the same reading the panel draws, for when
     // the question is "what did the last few hours cost" and the window you
@@ -44640,9 +49303,13 @@ fn main() {
         cx.text_system()
             .add_fonts(vec![
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/codicon.ttf").as_slice()),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/Inter-Regular.otf").as_slice()),
+                std::borrow::Cow::Borrowed(
+                    include_bytes!("../assets/Inter-Regular.otf").as_slice(),
+                ),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/Inter-Medium.otf").as_slice()),
-                std::borrow::Cow::Borrowed(include_bytes!("../assets/Inter-SemiBold.otf").as_slice()),
+                std::borrow::Cow::Borrowed(
+                    include_bytes!("../assets/Inter-SemiBold.otf").as_slice(),
+                ),
                 std::borrow::Cow::Borrowed(include_bytes!("../assets/Inter-Bold.otf").as_slice()),
             ])
             .ok();
@@ -44809,16 +49476,26 @@ mod short_cmd_tests {
 
     #[test]
     fn interpreters_and_paths_are_stripped() {
-        assert_eq!(short_cmd("node /usr/local/bin/yarn webiny-server watch admin"), "yarn webiny-server watch admin");
-        assert_eq!(short_cmd("/Users/adrian/.local/bin/claude --dangerously-skip-permissions --continue"), "claude");
+        assert_eq!(
+            short_cmd("node /usr/local/bin/yarn webiny-server watch admin"),
+            "yarn webiny-server watch admin"
+        );
+        assert_eq!(
+            short_cmd("/Users/adrian/.local/bin/claude --dangerously-skip-permissions --continue"),
+            "claude"
+        );
         assert_eq!(short_cmd("/bin/zsh"), "zsh"); // a bare shell keeps its name
-        assert_eq!(short_cmd("npm exec webiny-mcp serve"), "exec webiny-mcp serve");
+        assert_eq!(
+            short_cmd("npm exec webiny-mcp serve"),
+            "exec webiny-mcp serve"
+        );
     }
 
     #[test]
     fn long_commands_are_truncated_to_fit_a_badge() {
         // flags are dropped, so the length has to come from real arguments
-        let out = short_cmd("yarn webiny watch api website admin graphql headless-cms file-manager");
+        let out =
+            short_cmd("yarn webiny watch api website admin graphql headless-cms file-manager");
         assert!(out.chars().count() <= 38, "{out}");
         assert!(out.ends_with('…'), "{out}");
     }
@@ -44835,8 +49512,15 @@ mod md_flatten_tests {
     fn code_inside_bold_keeps_no_backticks() {
         let rows = md_prepare("Yes — **all four are under `packages/api-aco`**, three in `src`.");
         let row = &rows[0];
-        assert!(!row.text.contains('`'), "backticks reached the screen: {}", row.text);
-        assert_eq!(row.text.as_ref(), "Yes — all four are under packages/api-aco, three in src.");
+        assert!(
+            !row.text.contains('`'),
+            "backticks reached the screen: {}",
+            row.text
+        );
+        assert_eq!(
+            row.text.as_ref(),
+            "Yes — all four are under packages/api-aco, three in src."
+        );
         // both code spans are monospaced, the one inside the bold included
         let mono: Vec<&str> = row.mono.iter().map(|r| &row.text[r.clone()]).collect();
         assert_eq!(mono, ["packages/api-aco", "src"]);
@@ -44862,8 +49546,14 @@ mod md_flatten_tests {
         let cols = &table[0].cols;
         assert_eq!(cols.len(), 3);
         assert!((cols.iter().sum::<f32>() - 1.0).abs() < 0.001, "{cols:?}");
-        assert!(cols[2] > cols[1], "the sentence column is wider than the verdict: {cols:?}");
-        assert!(cols[1] > 0.1, "and the verdict still gets a readable share: {cols:?}");
+        assert!(
+            cols[2] > cols[1],
+            "the sentence column is wider than the verdict: {cols:?}"
+        );
+        assert!(
+            cols[1] > 0.1,
+            "and the verdict still gets a readable share: {cols:?}"
+        );
         // every row of one table is measured the same way, or the columns zigzag
         assert_eq!(&table[2].cols, cols);
         assert!(!table[0].table_last && table[2].table_last);
@@ -44890,7 +49580,10 @@ mod md_flatten_tests {
         let rows = md_prepare("a *slanted* word and **a loud one**");
         let row = &rows[0];
         assert_eq!(row.text.as_ref(), "a slanted word and a loud one");
-        assert!(row.highlights.iter().any(|(_, h)| h.font_style == Some(gpui::FontStyle::Italic)));
+        assert!(row
+            .highlights
+            .iter()
+            .any(|(_, h)| h.font_style == Some(gpui::FontStyle::Italic)));
     }
 }
 
@@ -44899,7 +49592,10 @@ mod highlight_merge_tests {
     use super::*;
 
     fn style(color: u32) -> gpui::HighlightStyle {
-        gpui::HighlightStyle { color: Some(rgb(color).into()), ..Default::default() }
+        gpui::HighlightStyle {
+            color: Some(rgb(color).into()),
+            ..Default::default()
+        }
     }
 
     /// gpui walks runs in order, so the output has to be sorted and disjoint
@@ -44912,7 +49608,9 @@ mod highlight_merge_tests {
         // an overlap is split, and the later span wins on the shared stretch
         let out = merged_highlights(vec![(0..10, style(0x111111)), (4..6, style(0x222222))]);
         assert_eq!(
-            out.iter().map(|(r, _)| (r.start, r.end)).collect::<Vec<_>>(),
+            out.iter()
+                .map(|(r, _)| (r.start, r.end))
+                .collect::<Vec<_>>(),
             vec![(0, 4), (4, 6), (6, 10)]
         );
         assert_eq!(out[1].1.color, style(0x222222).color);
@@ -44974,17 +49672,23 @@ mod file_ref_tests {
         assert_eq!(refs[0].line, 43);
         assert_eq!(refs[0].end, 51);
         let text = "see UpdateFolderWithFolderLevelPermissions.ts:43-51 for the check";
-        assert_eq!(&text[refs[0].range.clone()], "UpdateFolderWithFolderLevelPermissions.ts:43-51");
+        assert_eq!(
+            &text[refs[0].range.clone()],
+            "UpdateFolderWithFolderLevelPermissions.ts:43-51"
+        );
         // en dash, em dash, and a backwards range that stays sane
         assert_eq!(file_refs("CanAccessFolder.ts:13–19")[0].end, 19);
         assert_eq!(file_refs("GetFlpWithCodeFlps.ts:14—16")[0].end, 16);
-        assert_eq!(file_refs("Foo.ts:51-43")[0].end, 51, "never before the first line");
+        assert_eq!(
+            file_refs("Foo.ts:51-43")[0].end,
+            51,
+            "never before the first line"
+        );
         // a plain reference ends where it always did
         let one = file_refs("Icon.tsx:14");
         assert_eq!((one[0].line, one[0].end), (14, 14));
         assert_eq!(file_refs("Icon.tsx")[0].end, 0, "no line, no range");
     }
-
 }
 
 #[cfg(test)]
@@ -45001,7 +49705,10 @@ mod img_id_tests {
     #[test]
     fn a_real_image_id_survives_the_trip() {
         let id = 13_116_841_340_227_802_995u64;
-        assert!(id > (1u64 << 53), "the whole point is that it doesn't fit a double");
+        assert!(
+            id > (1u64 << 53),
+            "the whole point is that it doesn't fit a double"
+        );
         let v = serde_json::json!({ "imgs": [img_id(id)] });
         let out = v["imgs"][0].as_str().expect("a string, not a number");
         assert_eq!(out, "13116841340227802995");
@@ -45030,7 +49737,10 @@ mod send_on_paste_tests {
     /// keystroke after it.
     #[test]
     fn on_sends_every_paste() {
-        assert_eq!(paste_to_send("on", "  what broke the lease?\n"), Some("what broke the lease?".into()));
+        assert_eq!(
+            paste_to_send("on", "  what broke the lease?\n"),
+            Some("what broke the lease?".into())
+        );
         assert_eq!(paste_to_send("ON", "hello"), Some("hello".into()));
         // an empty clipboard is not a prompt
         assert!(paste_to_send("on", "   ").is_none());
@@ -45041,8 +49751,14 @@ mod send_on_paste_tests {
     #[test]
     fn a_marker_is_matched_at_either_end() {
         let m = "hexsend";
-        assert_eq!(paste_to_send(m, "hexsend what broke the lease?"), Some("what broke the lease?".into()));
-        assert_eq!(paste_to_send(m, "what broke the lease? hexsend"), Some("what broke the lease?".into()));
+        assert_eq!(
+            paste_to_send(m, "hexsend what broke the lease?"),
+            Some("what broke the lease?".into())
+        );
+        assert_eq!(
+            paste_to_send(m, "what broke the lease? hexsend"),
+            Some("what broke the lease?".into())
+        );
         // a paste of your own stays a paste
         assert!(paste_to_send(m, "what broke the lease?").is_none());
         assert!(paste_to_send(m, "fn main() {}").is_none());
@@ -45055,9 +49771,18 @@ mod send_on_paste_tests {
     #[test]
     fn case_and_a_full_stop_dont_break_the_marker() {
         let m = "hexsend";
-        assert_eq!(paste_to_send(m, "Hexsend what broke the lease?"), Some("what broke the lease?".into()));
-        assert_eq!(paste_to_send(m, "What broke the lease? Hexsend."), Some("What broke the lease?".into()));
-        assert_eq!(paste_to_send(m, "What broke the lease? HEXSEND!"), Some("What broke the lease?".into()));
+        assert_eq!(
+            paste_to_send(m, "Hexsend what broke the lease?"),
+            Some("what broke the lease?".into())
+        );
+        assert_eq!(
+            paste_to_send(m, "What broke the lease? Hexsend."),
+            Some("What broke the lease?".into())
+        );
+        assert_eq!(
+            paste_to_send(m, "What broke the lease? HEXSEND!"),
+            Some("What broke the lease?".into())
+        );
         // the setting itself is read off a file, so it arrives with a newline
         assert_eq!(paste_to_send("hexsend\n", "hexsend go"), Some("go".into()));
     }
@@ -45185,7 +49910,10 @@ mod session_title_tests {
             None
         );
         // with house rules, the briefing opens with those instead
-        assert_eq!(session_title("Read AGENTS.md at the root of this repo before you start"), None);
+        assert_eq!(
+            session_title("Read AGENTS.md at the root of this repo before you start"),
+            None
+        );
         assert_eq!(session_title("   "), None);
     }
 
@@ -45193,13 +49921,18 @@ mod session_title_tests {
     fn a_replayed_first_turn_sheds_the_briefing() {
         // the real thing, so the marker the strip looks for stays in step with
         // the briefing's last line
-        let sent =
-            format!("{}{BRIEF_END}what broke in the date parser?", Storm::tide_briefing_body());
+        let sent = format!(
+            "{}{BRIEF_END}what broke in the date parser?",
+            Storm::tide_briefing_body()
+        );
         assert_eq!(strip_briefing(&sent), "what broke in the date parser?");
         // every later turn is yours alone and is left as it is
         assert_eq!(strip_briefing("push it"), "push it");
         // a turn that carried nothing but the briefing has nothing to show
-        assert_eq!(strip_briefing(&format!("{}{BRIEF_END}", Storm::tide_briefing_body())), "");
+        assert_eq!(
+            strip_briefing(&format!("{}{BRIEF_END}", Storm::tide_briefing_body())),
+            ""
+        );
     }
 
     /// Your own notes are read from a file outside the repo, and they are the
@@ -45216,7 +49949,10 @@ mod session_title_tests {
 
     #[test]
     fn a_real_title_keeps_its_first_line_clipped() {
-        assert_eq!(session_title("Fix the SQL date bug\nand more"), Some("Fix the SQL date bug".into()));
+        assert_eq!(
+            session_title("Fix the SQL date bug\nand more"),
+            Some("Fix the SQL date bug".into())
+        );
         let long = "x".repeat(200);
         let out = session_title(&long).unwrap();
         assert_eq!(out.chars().count(), 71, "70 chars plus the ellipsis");
@@ -45236,7 +49972,10 @@ mod image_size_tests {
         b.extend_from_slice(&1456u32.to_be_bytes());
         b.extend_from_slice(&816u32.to_be_bytes());
         assert_eq!(image_size(&b), Some((1456, 816)));
-        assert_eq!(image_size(&b).map(|(w, h)| w as f32 / h as f32), Some(1456.0 / 816.0));
+        assert_eq!(
+            image_size(&b).map(|(w, h)| w as f32 / h as f32),
+            Some(1456.0 / 816.0)
+        );
     }
 
     #[test]
@@ -45269,7 +50008,7 @@ mod image_size_tests {
     fn anything_else_has_no_shape_to_report() {
         assert_eq!(image_size(b"not an image at all"), None);
         assert_eq!(image_size(b"\x89PNG\r\n\x1a\n"), None); // truncated header
-        // a zero dimension has no shape to fit
+                                                            // a zero dimension has no shape to fit
         let mut b = b"GIF89a".to_vec();
         b.extend_from_slice(&[0, 0, 0, 0]);
         assert_eq!(image_size(&b), Some((0, 0)));
@@ -45308,11 +50047,24 @@ mod base_sync_tests {
         assert!(s.clean());
         assert_eq!(s.short(), "next");
         // behind but mergeable is still worth a chip
-        assert!(!BaseSync { behind: 3, ..s.clone() }.clean());
-        assert!(!BaseSync { conflicts: vec!["a.ts".into()], ..s.clone() }.clean());
+        assert!(!BaseSync {
+            behind: 3,
+            ..s.clone()
+        }
+        .clean());
+        assert!(!BaseSync {
+            conflicts: vec!["a.ts".into()],
+            ..s.clone()
+        }
+        .clean());
         // and so is GitHub disagreeing with a locally clean tree — that is the
         // merge that was done here and never pushed
-        assert!(!BaseSync { gh_conflict: true, unpushed: 1, ..s }.clean());
+        assert!(!BaseSync {
+            gh_conflict: true,
+            unpushed: 1,
+            ..s
+        }
+        .clean());
     }
 }
 
@@ -45336,7 +50088,10 @@ mod shot_box_tests {
         let (w, h) = shot_box(1280., 4000., 900., 720.);
         assert_eq!(h, 720.);
         assert!((w - 230.4).abs() < 0.01, "{w}");
-        assert!(w < 900., "narrower than the pane, as a tall picture must be");
+        assert!(
+            w < 900.,
+            "narrower than the pane, as a tall picture must be"
+        );
     }
 
     #[test]
@@ -45416,20 +50171,29 @@ mod word_highlight_tests {
         // "RuntimeTenant" twice and lowercase "tenant" are not matches
         assert_eq!(hits.len(), 1, "{hits:?}");
         let (s, e) = hits[0];
-        assert_eq!(line.chars().skip(s).take(e - s).collect::<String>(), "Tenant");
+        assert_eq!(
+            line.chars().skip(s).take(e - s).collect::<String>(),
+            "Tenant"
+        );
     }
 
     #[test]
     fn a_word_touching_punctuation_still_counts() {
         // the common case: an identifier followed by a dot, comma or paren
-        assert_eq!(word_cols("this.runtimeTenant.assign(x)", "runtimeTenant"), vec![(5, 18)]);
+        assert_eq!(
+            word_cols("this.runtimeTenant.assign(x)", "runtimeTenant"),
+            vec![(5, 18)]
+        );
         assert_eq!(word_cols("[Tenant]", "Tenant"), vec![(1, 7)]);
         assert_eq!(word_cols("Tenant", "Tenant"), vec![(0, 6)]);
     }
 
     #[test]
     fn every_occurrence_on_the_line() {
-        assert_eq!(word_cols("a, a, ab, a", "a"), vec![(0, 1), (3, 4), (10, 11)]);
+        assert_eq!(
+            word_cols("a, a, ab, a", "a"),
+            vec![(0, 1), (3, 4), (10, 11)]
+        );
     }
 
     #[test]
@@ -45445,13 +50209,25 @@ mod pr_file_tests {
     use super::*;
 
     fn at(path: &str) -> PrFile {
-        PrFile { path: path.into(), added: 1, removed: 0, change: "MODIFIED".into() }
+        PrFile {
+            path: path.into(),
+            added: 1,
+            removed: 0,
+            change: "MODIFIED".into(),
+        }
     }
 
     fn shape(files: &[PrFile]) -> Vec<String> {
         merge_tree_rows(files)
             .iter()
-            .map(|r| format!("{}{}{}", "  ".repeat(r.depth), r.name, if r.file.is_some() { "" } else { "/" }))
+            .map(|r| {
+                format!(
+                    "{}{}{}",
+                    "  ".repeat(r.depth),
+                    r.name,
+                    if r.file.is_some() { "" } else { "/" }
+                )
+            })
             .collect()
     }
 
@@ -45460,7 +50236,13 @@ mod pr_file_tests {
         let files = vec![at("packages/api/src/a.ts"), at("packages/api/src/b.ts")];
         assert_eq!(
             shape(&files),
-            vec!["packages/", "  api/", "    src/", "      a.ts", "      b.ts"]
+            vec![
+                "packages/",
+                "  api/",
+                "    src/",
+                "      a.ts",
+                "      b.ts"
+            ]
         );
     }
 
@@ -45468,14 +50250,20 @@ mod pr_file_tests {
     fn a_shared_parent_is_opened_once() {
         // the second file only enters the folders the first one left
         let files = vec![at("a/one/x.ts"), at("a/two/y.ts")];
-        assert_eq!(shape(&files), vec!["a/", "  one/", "    x.ts", "  two/", "    y.ts"]);
+        assert_eq!(
+            shape(&files),
+            vec!["a/", "  one/", "    x.ts", "  two/", "    y.ts"]
+        );
     }
 
     #[test]
     fn a_folder_row_carries_the_path_it_folds_by() {
         let rows = merge_tree_rows(&[at("packages/api/src/a.ts")]);
-        let dirs: Vec<&str> =
-            rows.iter().filter(|r| r.file.is_none()).map(|r| r.path.as_str()).collect();
+        let dirs: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.file.is_none())
+            .map(|r| r.path.as_str())
+            .collect();
         assert_eq!(dirs, vec!["packages", "packages/api", "packages/api/src"]);
         // folding "packages/api" has to hide the file under it, which is what
         // the prefix test in the dialog relies on
@@ -45495,7 +50283,12 @@ mod pr_file_tests {
     }
 
     fn file(change: &str) -> PrFile {
-        PrFile { path: "a.ts".into(), added: 1, removed: 0, change: change.into() }
+        PrFile {
+            path: "a.ts".into(),
+            added: 1,
+            removed: 0,
+            change: change.into(),
+        }
     }
 
     #[test]
@@ -45526,7 +50319,11 @@ mod pr_checks_tests {
             { "name": "tests", "status": "COMPLETED", "conclusion": "FAILURE" },
         ]));
         assert_eq!((c.passed, c.failed, c.running), (2, 1, 0));
-        assert_eq!(c.notable, vec!["tests"], "only what isn't green is worth naming");
+        assert_eq!(
+            c.notable,
+            vec!["tests"],
+            "only what isn't green is worth naming"
+        );
         assert_eq!(c.summary().0, "1 of 3 checks failing");
     }
 
@@ -45605,8 +50402,14 @@ mod pr_body_tests {
         // colour and shape them in ways markdown can't
         assert_eq!(doc.trim(), "## What\n\nCherry-picks.");
         assert_eq!(meta.title, "Merge 6.5.0 into next");
-        assert!(!doc.contains("github.com"), "the link is a button, not a line");
-        assert!(!doc.contains("adrians5j"), "the author is a chip, not a line");
+        assert!(
+            !doc.contains("github.com"),
+            "the link is a button, not a line"
+        );
+        assert!(
+            !doc.contains("adrians5j"),
+            "the author is a chip, not a line"
+        );
         assert_eq!(meta.state, PrState::Open);
         assert_eq!(meta.base, "next");
         assert_eq!(meta.head, "claude/cherry-pick-650-clean");
@@ -45641,12 +50444,18 @@ mod pr_ref_tests {
     use super::*;
 
     fn refs(t: &str) -> Vec<(String, u64, String)> {
-        pr_refs(t).into_iter().map(|(r, repo, n)| (t[r].to_string(), n, repo)).collect()
+        pr_refs(t)
+            .into_iter()
+            .map(|(r, repo, n)| (t[r].to_string(), n, repo))
+            .collect()
     }
 
     #[test]
     fn a_hash_number_is_a_pull_request() {
-        assert_eq!(refs("fixed in #5619"), vec![("#5619".into(), 5619, String::new())]);
+        assert_eq!(
+            refs("fixed in #5619"),
+            vec![("#5619".into(), 5619, String::new())]
+        );
         // several on a line, brackets and all
         let many = refs("The 6.4.10, 6.4.11 and 6.4.12 fixes (#5669, #5696, #5787)");
         assert_eq!(many.len(), 3);
@@ -45657,7 +50466,14 @@ mod pr_ref_tests {
     #[test]
     fn another_repos_number_carries_its_repo() {
         let r = refs("see webiny/webiny-js#5619 for that");
-        assert_eq!(r, vec![("webiny/webiny-js#5619".into(), 5619, "webiny/webiny-js".into())]);
+        assert_eq!(
+            r,
+            vec![(
+                "webiny/webiny-js#5619".into(),
+                5619,
+                "webiny/webiny-js".into()
+            )]
+        );
     }
 
     #[test]
@@ -45677,7 +50493,10 @@ mod pr_ref_tests {
     fn colours_and_words_are_not_pull_requests() {
         // six digits is a hex colour, and the cap keeps it out
         assert!(refs("background #112233 on the card").is_empty());
-        assert!(refs("#2b2d30 is the panel").is_empty(), "letters aren't a number at all");
+        assert!(
+            refs("#2b2d30 is the panel").is_empty(),
+            "letters aren't a number at all"
+        );
         // glued to a word, so not a reference
         assert!(refs("abc#12").is_empty());
         assert!(refs("issue#5619").is_empty());
@@ -45710,8 +50529,10 @@ mod pr_ref_tests {
     fn a_todo_id_in_an_answer_is_a_link_to_its_line() {
         let list = listed(&["move-the-team-handler", "flaky-test"]);
         let hits = todo_links("filed as move-the-team-handler, after flaky-test.", &list);
-        let mut ranges: Vec<&str> =
-            hits.iter().map(|(r, _)| &"filed as move-the-team-handler, after flaky-test."[r.clone()]).collect();
+        let mut ranges: Vec<&str> = hits
+            .iter()
+            .map(|(r, _)| &"filed as move-the-team-handler, after flaky-test."[r.clone()])
+            .collect();
         ranges.sort();
         assert_eq!(ranges, vec!["flaky-test", "move-the-team-handler"]);
     }
@@ -45788,7 +50609,10 @@ mod mention_tests {
         assert_eq!(mention_span("@", 1), Some((0, String::new())));
         assert_eq!(mention_span("write in @wby", 13), Some((9, "wby".into())));
         // the caret, not the end of the text, decides what's being typed
-        assert_eq!(mention_span("write in @wby next6", 13), Some((9, "wby".into())));
+        assert_eq!(
+            mention_span("write in @wby next6", 13),
+            Some((9, "wby".into()))
+        );
     }
 
     #[test]
@@ -45811,17 +50635,26 @@ mod typed_title_tests {
     /// type had been picked in the dialog.
     #[test]
     fn a_type_prefix_becomes_that_types_emoji() {
-        assert_eq!(typed_title("fix: sql date off by one"), "🐛 sql date off by one");
+        assert_eq!(
+            typed_title("fix: sql date off by one"),
+            "🐛 sql date off by one"
+        );
         assert_eq!(typed_title("  FEAT:  brand colors "), "✨ brand colors");
         // conventional-commit scopes are fine and don't survive
-        assert_eq!(typed_title("refactor(api): drop the shim"), "♻️ drop the shim");
+        assert_eq!(
+            typed_title("refactor(api): drop the shim"),
+            "♻️ drop the shim"
+        );
     }
 
     /// Anything that isn't one of our types is left alone: a colon in a title is
     /// far more likely to be prose than a mistyped type.
     #[test]
     fn other_titles_pass_through() {
-        assert_eq!(typed_title("wire up: the new dock"), "wire up: the new dock");
+        assert_eq!(
+            typed_title("wire up: the new dock"),
+            "wire up: the new dock"
+        );
         assert_eq!(typed_title("sql date bug"), "sql date bug");
         assert_eq!(typed_title("fix:"), "fix:");
         // already carrying a type (a resent title) stays as it is
@@ -45837,20 +50670,32 @@ mod repo_ref_tests {
     fn github_urls_become_a_clone_url_and_a_folder_name() {
         assert_eq!(
             parse_repo_ref("https://github.com/webiny/webiny-js"),
-            Some(("https://github.com/webiny/webiny-js.git".into(), "webiny-js".into()))
+            Some((
+                "https://github.com/webiny/webiny-js.git".into(),
+                "webiny-js".into()
+            ))
         );
         // a link copied from a file view still names the repo
         assert_eq!(
             parse_repo_ref("https://github.com/webiny/webiny-js/tree/next/packages"),
-            Some(("https://github.com/webiny/webiny-js.git".into(), "webiny-js".into()))
+            Some((
+                "https://github.com/webiny/webiny-js.git".into(),
+                "webiny-js".into()
+            ))
         );
         assert_eq!(
             parse_repo_ref("git@github.com:webiny/webiny-js.git"),
-            Some(("git@github.com:webiny/webiny-js.git".into(), "webiny-js".into()))
+            Some((
+                "git@github.com:webiny/webiny-js.git".into(),
+                "webiny-js".into()
+            ))
         );
         assert_eq!(
             parse_repo_ref("webiny/webiny-js"),
-            Some(("https://github.com/webiny/webiny-js.git".into(), "webiny-js".into()))
+            Some((
+                "https://github.com/webiny/webiny-js.git".into(),
+                "webiny-js".into()
+            ))
         );
     }
 
@@ -45956,11 +50801,19 @@ mod review_tests {
         ];
         let msg = format_review(&items, "");
         assert!(msg.starts_with("Review comments from TIDE"), "{msg}");
-        assert!(msg.contains("1. [ab12c] src/foo.ts:42\n   | const x = doThing()\n   -> memoize this"), "{msg}");
+        assert!(
+            msg.contains("1. [ab12c] src/foo.ts:42\n   | const x = doThing()\n   -> memoize this"),
+            "{msg}"
+        );
         // the id is what lets an answer find its way back to this thread
         assert!(msg.contains("$TIDE_RPC/comment"), "{msg}");
         // every snippet line is quoted, so the agent can't confuse code with notes
-        assert!(msg.contains("2. [de34f] src/bar.rs:10-11\n   | fn a() {\n   |     b();\n   | }\n   -> extract"), "{msg}");
+        assert!(
+            msg.contains(
+                "2. [de34f] src/bar.rs:10-11\n   | fn a() {\n   |     b();\n   | }\n   -> extract"
+            ),
+            "{msg}"
+        );
     }
 
     /// A follow-up has to carry what was already said, or the agent answers the
@@ -45983,7 +50836,10 @@ mod review_tests {
 
     #[test]
     fn a_long_snippet_is_capped() {
-        let snippet = (0..40).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        let snippet = (0..40)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let msg = format_review_one(ReviewItem {
             id: "x9".into(),
             reference: "f.rs:1-40".into(),
@@ -46010,7 +50866,10 @@ mod review_persist_tests {
                 text: "memoize".into(),
                 draft: false,
                 sent: true,
-                replies: vec![ReviewReply { who: "agent".into(), text: "done, memoized".into() }],
+                replies: vec![ReviewReply {
+                    who: "agent".into(),
+                    text: "done, memoized".into(),
+                }],
                 resolved: true,
             },
             ReviewComment {
@@ -46048,17 +50907,14 @@ mod review_persist_tests {
     fn junk_and_empty_notes_are_dropped_not_fatal() {
         let root = Path::new("/p");
         assert!(review_from_json(root, "not json").is_empty());
-        let json = r#"[{"path":"a.rs","line":1,"text":"  "},{"path":"b.rs","line":2,"text":"keep"}]"#;
+        let json =
+            r#"[{"path":"a.rs","line":1,"text":"  "},{"path":"b.rs","line":2,"text":"keep"}]"#;
         let out = review_from_json(root, json);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].text, "keep");
         assert_eq!(out[0].end, 2); // end defaults to line
     }
 }
-
-
-
-
 
 #[cfg(test)]
 mod step_tests {
@@ -46080,9 +50936,18 @@ mod step_tests {
             step("git add -A && git commit -m \"wip: a1b2\" && git push -u origin HEAD").as_deref(),
             Some("Committed \"wip: a1b2\", pushed"),
         );
-        assert_eq!(step("git push -u origin HEAD").as_deref(), Some("Pushed the branch"));
-        assert_eq!(step("git merge origin/next").as_deref(), Some("Merged origin/next in"));
-        assert_eq!(step("git merge --no-ff origin/next").as_deref(), Some("Merged origin/next in"));
+        assert_eq!(
+            step("git push -u origin HEAD").as_deref(),
+            Some("Pushed the branch")
+        );
+        assert_eq!(
+            step("git merge origin/next").as_deref(),
+            Some("Merged origin/next in")
+        );
+        assert_eq!(
+            step("git merge --no-ff origin/next").as_deref(),
+            Some("Merged origin/next in")
+        );
         // the ones that would fill the list with nothing
         assert!(step("git fetch origin --quiet").is_none());
         assert!(step("git status").is_none());
@@ -46103,11 +50968,23 @@ mod step_tests {
             "Asked for a brief of #6292",
         );
         // a job label is one line of the pane's, whatever follows it
-        assert_eq!(step_for_send("Sent 3 comments\n\n• src/lib.rs:12", Sender::Tide), "Sent 3 comments");
-        assert_eq!(step_for_send("why is the DI container empty", Sender::You), "Asked: why is the DI container empty");
+        assert_eq!(
+            step_for_send("Sent 3 comments\n\n• src/lib.rs:12", Sender::Tide),
+            "Sent 3 comments"
+        );
+        assert_eq!(
+            step_for_send("why is the DI container empty", Sender::You),
+            "Asked: why is the DI container empty"
+        );
         // a long one is cut, and a wrapped one reads as a single line
-        let long = step_for_send("why does the lease expire before the worker has finished writing the file", Sender::You);
-        assert!(long.starts_with("Asked: why does the lease expire"), "{long}");
+        let long = step_for_send(
+            "why does the lease expire before the worker has finished writing the file",
+            Sender::You,
+        );
+        assert!(
+            long.starts_with("Asked: why does the lease expire"),
+            "{long}"
+        );
         assert!(long.ends_with('…'), "{long}");
         assert_eq!(step_for_send("one\n  two", Sender::You), "Asked: one two");
 
@@ -46220,7 +51097,13 @@ mod before_after_tests {
         )
         .expect("a before and an after");
         assert_eq!(got.len(), 2);
-        assert_eq!(got[0], ("before".into(), "\"2 of 13 answered | rows shown: 13\"".into()));
+        assert_eq!(
+            got[0],
+            (
+                "before".into(),
+                "\"2 of 13 answered | rows shown: 13\"".into()
+            )
+        );
         assert_eq!(got[1].0, "after");
     }
 
@@ -46235,7 +51118,10 @@ mod before_after_tests {
         )
         .expect("a third line is allowed");
         assert_eq!(got.len(), 3);
-        assert_eq!(got[0].1, "\"0 of 13 answered | first item: At time of inspection\"");
+        assert_eq!(
+            got[0].1,
+            "\"0 of 13 answered | first item: At time of inspection\""
+        );
         assert_eq!(got[2].0, "answered one N/A, left and came back");
     }
 
@@ -46243,7 +51129,10 @@ mod before_after_tests {
     /// config, code and prose all carry colons.
     #[test]
     fn everything_else_stays_a_code_block() {
-        assert!(before_after("before: 13").is_none(), "one side is not a comparison");
+        assert!(
+            before_after("before: 13").is_none(),
+            "one side is not a comparison"
+        );
         assert!(before_after("port: 3000\nhost: localhost").is_none());
         assert!(before_after("fn main() {\n    todo!()\n}").is_none());
         assert!(before_after("").is_none());
@@ -46272,9 +51161,16 @@ mod md_image_tests {
         // an uploaded attachment's url ends in a uuid, with no extension on it
         assert!(imgs[0].1.ends_with("079f77f86d33"), "{}", imgs[0].1);
         // and the markup is gone from the text rather than printed
-        let text: String = rows.iter().map(|r| r.text.to_string()).collect::<Vec<_>>().join("\n");
+        let text: String = rows
+            .iter()
+            .map(|r| r.text.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(!text.contains("!["), "the literal markup survived: {text}");
-        assert!(!text.contains("user-attachments"), "the url survived: {text}");
+        assert!(
+            !text.contains("user-attachments"),
+            "the url survived: {text}"
+        );
     }
 
     /// A `*` inside a URL must not start a run of italics, and a title after
@@ -46292,10 +51188,19 @@ mod md_image_tests {
     /// The format comes from the bytes. An extension is a guess.
     #[test]
     fn formats_are_sniffed_not_assumed() {
-        assert_eq!(img_format(b"\x89PNG\r\n\x1a\n...."), Some(gpui::ImageFormat::Png));
-        assert_eq!(img_format(&[0xff, 0xd8, 0xff, 0xe0]), Some(gpui::ImageFormat::Jpeg));
+        assert_eq!(
+            img_format(b"\x89PNG\r\n\x1a\n...."),
+            Some(gpui::ImageFormat::Png)
+        );
+        assert_eq!(
+            img_format(&[0xff, 0xd8, 0xff, 0xe0]),
+            Some(gpui::ImageFormat::Jpeg)
+        );
         assert_eq!(img_format(b"GIF89a"), Some(gpui::ImageFormat::Gif));
-        assert_eq!(img_format(b"RIFF\0\0\0\0WEBP"), Some(gpui::ImageFormat::Webp));
+        assert_eq!(
+            img_format(b"RIFF\0\0\0\0WEBP"),
+            Some(gpui::ImageFormat::Webp)
+        );
         assert_eq!(img_format(b"<html>"), None);
         assert_eq!(img_format(b""), None);
     }
@@ -46308,12 +51213,22 @@ mod md_image_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let png = dir.join("shot.png");
         // a 1x1 PNG
-        std::fs::write(&png, [
-            0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0x0d,0x49,0x48,0x44,0x52,
-            0,0,0,1,0,0,0,1,8,2,0,0,0,0x90,0x77,0x53,0xde,
-        ]).unwrap();
-        assert!(matches!(md_img_load("./shot.png", Some(&dir)), MdImg::Ready(..)));
-        assert!(matches!(md_img_load("shot.png", Some(&dir)), MdImg::Ready(..)));
+        std::fs::write(
+            &png,
+            [
+                0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44,
+                0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 0x90, 0x77, 0x53, 0xde,
+            ],
+        )
+        .unwrap();
+        assert!(matches!(
+            md_img_load("./shot.png", Some(&dir)),
+            MdImg::Ready(..)
+        ));
+        assert!(matches!(
+            md_img_load("shot.png", Some(&dir)),
+            MdImg::Ready(..)
+        ));
         assert!(matches!(md_img_load("nope.png", Some(&dir)), MdImg::Failed));
         // not an image at all
         std::fs::write(dir.join("a.png"), b"<!doctype html>").unwrap();
@@ -46334,11 +51249,13 @@ mod md_image_tests {
         let dir = std::env::temp_dir().join(format!("tide-md-vid-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("demo.mp4"), b"\0\0\0\x20ftypisom\0\0\x02\0mp41").unwrap();
-        assert!(matches!(md_img_load("./demo.mp4", Some(&dir)), MdImg::Video));
+        assert!(matches!(
+            md_img_load("./demo.mp4", Some(&dir)),
+            MdImg::Video
+        ));
         std::fs::remove_dir_all(&dir).ok();
     }
 }
-
 
 #[cfg(test)]
 mod md_selection_tests {
@@ -46372,13 +51289,15 @@ mod md_selection_tests {
 mod md_map_tests {
     use super::*;
 
-
     /// And back the other way, which is how the caret is drawn.
     #[test]
     fn a_source_offset_finds_its_place_on_screen() {
         let doc = "# Title\n\nsome **bold** text\n";
         let rows = md_prepare(doc);
-        let p = rows.iter().position(|r| r.text.contains("some")).expect("the paragraph");
+        let p = rows
+            .iter()
+            .position(|r| r.text.contains("some"))
+            .expect("the paragraph");
         let (row, flat) = md_src_to_rc(&rows, doc.find("bold").unwrap()).expect("mapped");
         assert_eq!(row, p);
         assert_eq!(&rows[p].text[flat..flat + 4], "bold");
@@ -46389,7 +51308,6 @@ mod md_map_tests {
         // the heading's text maps back into the heading row
         assert_eq!(md_src_to_rc(&rows, 2).map(|(r, _)| r), Some(0));
     }
-
 }
 
 #[cfg(test)]
@@ -46403,8 +51321,16 @@ mod md_select_tests {
         let t = "the quick brown-fox jumps";
         assert_eq!(&t[word_at(t, 4)], "quick");
         assert_eq!(&t[word_at(t, 6)], "quick");
-        assert_eq!(&t[word_at(t, 9)], "quick", "the far edge still belongs to it");
-        assert_eq!(&t[word_at(t, 12)], "brown-fox", "a hyphen reads as part of a word");
+        assert_eq!(
+            &t[word_at(t, 9)],
+            "quick",
+            "the far edge still belongs to it"
+        );
+        assert_eq!(
+            &t[word_at(t, 12)],
+            "brown-fox",
+            "a hyphen reads as part of a word"
+        );
         // the boundary between a word and the space after it belongs to the
         // word: clicking the right half of "e" lands there, and taking "the"
         // is what every other editor does with it
@@ -46417,7 +51343,6 @@ mod md_select_tests {
         assert_eq!(&u[word_at(u, 2)], "héllo");
         assert_eq!(&u[word_at(u, 9)], "wörld");
     }
-
 }
 
 #[cfg(test)]
@@ -46434,7 +51359,10 @@ mod pr_body_check_tests {
         assert!(q.contains("git log release/6.5.0..HEAD --oneline"), "{q}");
         assert!(q.contains("git diff release/6.5.0...HEAD --stat"), "{q}");
         assert!(q.contains("Don't edit anything"), "{q}");
-        assert!(!q.contains("gh pr edit"), "a question is not a rewrite: {q}");
+        assert!(
+            !q.contains("gh pr edit"),
+            "a question is not a rewrite: {q}"
+        );
     }
 
     /// The PR's own tour: the schema and the rules of any tour, plus where to
@@ -46457,7 +51385,11 @@ mod pr_body_check_tests {
         // no base read yet: still a usable ask
         assert!(pr_tour_request(42, "  ", "").contains("against its base"));
         // and a tour half read asks for the half that isn't
-        let again = pr_tour_request(6080, "next", "\n\nI have already read these stops:\n  • src/a.ts:1\n");
+        let again = pr_tour_request(
+            6080,
+            "next",
+            "\n\nI have already read these stops:\n  • src/a.ts:1\n",
+        );
         assert!(again.contains("I have already read these stops"), "{again}");
     }
 
@@ -46476,7 +51408,10 @@ mod pr_body_check_tests {
     #[test]
     fn without_a_base_it_still_reads() {
         let q = pr_body_check(42, "  ", false);
-        assert!(q.contains("git log the base branch..HEAD") || q.contains("the base branch"), "{q}");
+        assert!(
+            q.contains("git log the base branch..HEAD") || q.contains("the base branch"),
+            "{q}"
+        );
         assert!(!q.contains(".. HEAD"), "{q}");
     }
 }
@@ -46489,10 +51424,24 @@ mod image_tab_tests {
     /// which is what you want to see for an SVG anyway.
     #[test]
     fn only_what_can_be_decoded_opens_as_a_picture() {
-        for p in ["a/shot.png", "a/SHOT.PNG", "x.jpg", "x.jpeg", "x.gif", "x.webp"] {
+        for p in [
+            "a/shot.png",
+            "a/SHOT.PNG",
+            "x.jpg",
+            "x.jpeg",
+            "x.gif",
+            "x.webp",
+        ] {
             assert!(is_image_file(Path::new(p)), "{p}");
         }
-        for p in ["logo.svg", "notes.md", "x.ico", "x.bmp", "Makefile", "x.png.txt"] {
+        for p in [
+            "logo.svg",
+            "notes.md",
+            "x.ico",
+            "x.bmp",
+            "Makefile",
+            "x.png.txt",
+        ] {
             assert!(!is_image_file(Path::new(p)), "{p}");
         }
     }
@@ -46527,7 +51476,10 @@ mod card_selection_tests {
     /// `md_prepare` is what both the card and the rendered document draw from,
     /// so a span is taken out of the same rows that were on screen.
     fn rows(text: &str) -> Vec<String> {
-        md_prepare(text).iter().map(|r| r.text.to_string()).collect()
+        md_prepare(text)
+            .iter()
+            .map(|r| r.text.to_string())
+            .collect()
     }
 
     /// One row, part of it, taken in either direction.
@@ -46594,7 +51546,10 @@ mod palette_recent_tests {
             .collect();
         palette_sort(&mut rows);
         let order: Vec<Cmd> = rows.into_iter().map(|(.., c)| c).collect();
-        assert_eq!(order, vec![Cmd::Fetch, Cmd::Build, Cmd::WipCommit, Cmd::Pull]);
+        assert_eq!(
+            order,
+            vec![Cmd::Fetch, Cmd::Build, Cmd::WipCommit, Cmd::Pull]
+        );
     }
 
     /// Typing still decides. A better match beats a command run five minutes
@@ -46616,7 +51571,9 @@ mod palette_recent_tests {
     fn the_file_is_read_back_in_order() {
         let body = "Fetch\n\n  Build  \nFetch\n";
         assert_eq!(palette_recent_from_text(body), vec!["Fetch", "Build"]);
-        let long: String = (0..PALETTE_RECENT + 20).map(|i| format!("c{i}\n")).collect();
+        let long: String = (0..PALETTE_RECENT + 20)
+            .map(|i| format!("c{i}\n"))
+            .collect();
         assert_eq!(palette_recent_from_text(&long).len(), PALETTE_RECENT);
         assert!(palette_recent_from_text("").is_empty());
     }
@@ -46630,7 +51587,10 @@ mod palette_recent_tests {
             .filter(|(_, label, ..)| fuzzy_score("tour", label).is_some())
             .map(|(_, label, ..)| *label)
             .collect();
-        assert!(found.iter().any(|l| l.starts_with("Code Tour  (")), "{found:?}");
+        assert!(
+            found.iter().any(|l| l.starts_with("Code Tour  (")),
+            "{found:?}"
+        );
         assert!(found.iter().any(|l| l.contains("First Stop")), "{found:?}");
     }
 
@@ -46658,15 +51618,27 @@ mod briefing_tests {
             let j = b[i..].find("Open the pull request").unwrap();
             println!("{}", &b[i - 1..i + j]);
         }
-        assert!(b.contains("curl -s -X POST localhost:47400/events"), "the endpoint");
+        assert!(
+            b.contains("curl -s -X POST localhost:47400/events"),
+            "the endpoint"
+        );
         assert!(b.contains("\"type\":\"post.drafted\""), "the event type");
-        assert!(b.contains("\"id\":\"cp:webiny:2026-11-03-rules-tab\""), "the id shape");
-        assert!(b.contains("A new id adds another post"), "a day holds several now");
+        assert!(
+            b.contains("\"id\":\"cp:webiny:2026-11-03-rules-tab\""),
+            "the id shape"
+        );
+        assert!(
+            b.contains("A new id adds another post"),
+            "a day holds several now"
+        );
         assert!(b.contains("`content` — not `data`"), "the attachment trap");
         assert!(b.contains("curl -s localhost:47400/consumers"), "the check");
         // and the line about how to write, which is easy to lose in an edit
         assert!(b.contains("Write plainly."), "the plain-language rule");
-        assert!(b.contains("A list is a list."), "three of anything is bullets, not commas");
+        assert!(
+            b.contains("A list is a list."),
+            "three of anything is bullets, not commas"
+        );
         // and no line of it ran into the next one
         assert!(!b.contains("post.drafted\",         "), "{b}");
     }
@@ -46679,9 +51651,18 @@ mod briefing_tests {
         assert!(b.contains("is `wdev`, always, unless"), "the default");
         assert!(b.contains("yarn webiny-standalone watch"), "what wdev is");
         assert!(b.contains("https://wby<N>.localhost"), "where it serves");
-        assert!(b.contains("only for when I ask for AWS"), "when to deploy at all");
-        assert!(b.contains("`wd core`, or `wd core api`"), "and only the apps needed");
-        assert!(b.contains("yarn webiny watch admin"), "admin runs locally against it");
+        assert!(
+            b.contains("only for when I ask for AWS"),
+            "when to deploy at all"
+        );
+        assert!(
+            b.contains("`wd core`, or `wd core api`"),
+            "and only the apps needed"
+        );
+        assert!(
+            b.contains("yarn webiny watch admin"),
+            "admin runs locally against it"
+        );
     }
 
     /// Committing is the agent's job, not something to be asked for each
@@ -46690,20 +51671,35 @@ mod briefing_tests {
     #[test]
     fn finished_work_is_committed_without_being_asked() {
         let b = Storm::tide_briefing_body();
-        assert!(b.contains("Don't ask first and don't wait to be told"), "the rule itself");
+        assert!(
+            b.contains("Don't ask first and don't wait to be told"),
+            "the rule itself"
+        );
         assert!(b.contains("one commit per piece of work"), "the cadence");
-        assert!(b.contains("pushing is how I read the work"), "why it has to go out");
+        assert!(
+            b.contains("pushing is how I read the work"),
+            "why it has to go out"
+        );
         assert!(b.contains("Failing tests: say so"), "what stops one");
-        assert!(b.contains("looks like a credential"), "and what else stops one");
+        assert!(
+            b.contains("looks like a credential"),
+            "and what else stops one"
+        );
         assert!(b.contains("do what the repo does"), "the default branch");
         // and the shape it actually came back in: a choice offered, not a
         // question asked, which reads as helpful and stops the work just the same
         assert!(b.contains("Offering me the choice is still asking"), "{b}");
-        assert!(b.contains("Push it, open it, and tell me what you did"), "{b}");
+        assert!(
+            b.contains("Push it, open it, and tell me what you did"),
+            "{b}"
+        );
         // the older half of the same rule, which the agent had and ignored
         assert!(b.contains("Don't stop to ask whether I want a PR"), "{b}");
         // and it doesn't undo the rule that the merge button isn't the agent's
-        assert!(b.contains("Never merge a pull request into its base"), "{b}");
+        assert!(
+            b.contains("Never merge a pull request into its base"),
+            "{b}"
+        );
     }
 
     /// The reader is not a native English speaker, so the briefing asks for
@@ -46713,13 +51709,25 @@ mod briefing_tests {
     #[test]
     fn the_english_is_simple_as_well_as_plain() {
         let b = Storm::tide_briefing_body();
-        assert!(b.contains("Write plainly."), "the plain rule is still there");
+        assert!(
+            b.contains("Write plainly."),
+            "the plain rule is still there"
+        );
         assert!(b.contains("Use simple English."), "and the simple one");
         assert!(b.contains("not a native speaker"), "why it is asked for");
-        assert!(b.contains("Short sentences, one idea in each"), "what to do");
-        assert!(b.contains("No idioms"), "what a non-native reader loses first");
+        assert!(
+            b.contains("Short sentences, one idea in each"),
+            "what to do"
+        );
+        assert!(
+            b.contains("No idioms"),
+            "what a non-native reader loses first"
+        );
         // and the guard against simplifying into vagueness
-        assert!(b.contains("never about the facts"), "names and numbers stay exact");
+        assert!(
+            b.contains("never about the facts"),
+            "names and numbers stay exact"
+        );
         assert!(b.contains("Vague is worse than long"), "{b}");
     }
 
@@ -46730,9 +51738,18 @@ mod briefing_tests {
     #[test]
     fn independent_commands_go_out_together() {
         let b = Storm::tide_briefing_body();
-        assert!(b.contains("Every tool call is a request"), "the rule itself");
-        assert!(b.contains("send them in one message"), "what to do about it");
-        assert!(b.contains("sed -n '1,40p;120,160p' file"), "and the example survived");
+        assert!(
+            b.contains("Every tool call is a request"),
+            "the rule itself"
+        );
+        assert!(
+            b.contains("send them in one message"),
+            "what to do about it"
+        );
+        assert!(
+            b.contains("sed -n '1,40p;120,160p' file"),
+            "and the example survived"
+        );
         // the exception matters as much: three dependent steps stay three
         assert!(b.contains("stay three"), "{b}");
     }
@@ -46743,11 +51760,17 @@ mod briefing_tests {
     fn a_diagram_is_an_image_a_dark_one() {
         let b = Storm::tide_briefing_body();
         assert!(b.contains("A diagram is a picture."), "the rule itself");
-        assert!(b.contains("never Mermaid, PlantUML, DOT"), "no markup to render");
+        assert!(
+            b.contains("never Mermaid, PlantUML, DOT"),
+            "no markup to render"
+        );
         assert!(b.contains("`+`, `-` and `|`"), "no ascii art either");
         assert!(b.contains("Draw it dark"), "the theme");
         assert!(b.contains("`#18191a`"), "the background it is read on");
-        assert!(b.contains("agent-browser screenshot \"$TIDE_TMP/diagram.png\""), "{b}");
+        assert!(
+            b.contains("agent-browser screenshot \"$TIDE_TMP/diagram.png\""),
+            "{b}"
+        );
         // and the picture that reaches TIDE is one it can decode
         assert!(b.contains("an SVG handed to it opens as text"), "{b}");
     }
@@ -46804,7 +51827,10 @@ mod tour_group_tests {
     fn clarify_asks_for_something() {
         assert!(CLARIFY_NOTE.contains("isn't clear"));
         assert!(CLARIFY_NOTE.contains("plainer terms"));
-        assert!(!CLARIFY_NOTE.contains("  "), "no double spaces from the line continuations");
+        assert!(
+            !CLARIFY_NOTE.contains("  "),
+            "no double spaces from the line continuations"
+        );
     }
 }
 
@@ -46851,7 +51877,11 @@ mod tour_end_tests {
         // and at either end no file node holds the highlight: the bookend does
         for (intro, done) in [(true, false), (false, true)] {
             let here = (!done && !intro)
-                .then(|| tour_nodes(&w.stops).iter().position(|n| n.steps.contains(&w.at)))
+                .then(|| {
+                    tour_nodes(&w.stops)
+                        .iter()
+                        .position(|n| n.steps.contains(&w.at))
+                })
                 .flatten();
             assert!(here.is_none(), "intro={intro} done={done}");
         }
@@ -46870,7 +51900,11 @@ mod tour_end_tests {
         w.done = true;
         // and once done, no file node is the current one
         let here = (!w.done)
-            .then(|| tour_nodes(&w.stops).iter().position(|n| n.steps.contains(&w.at)))
+            .then(|| {
+                tour_nodes(&w.stops)
+                    .iter()
+                    .position(|n| n.steps.contains(&w.at))
+            })
             .flatten();
         assert!(here.is_none(), "the end node holds the highlight instead");
     }
@@ -46881,7 +51915,10 @@ mod tour_thread_tests {
     use super::*;
 
     fn turn(who: &str, text: &str) -> ReviewReply {
-        ReviewReply { who: who.into(), text: text.into() }
+        ReviewReply {
+            who: who.into(),
+            text: text.into(),
+        }
     }
 
     /// The editor parts its lines for the card, and the thread is part of the
@@ -46896,7 +51933,10 @@ mod tour_thread_tests {
         // a long answer stops pushing the file apart and scrolls instead
         let wall = turn("agent", &"x".repeat(TOUR_CARD_COLS * 40));
         let capped = tour_thread_h(&[wall.clone(), wall.clone(), wall]);
-        assert!(capped <= 11.0 * TOUR_LINE_H + 10.0, "capped at the scroll point");
+        assert!(
+            capped <= 11.0 * TOUR_LINE_H + 10.0,
+            "capped at the scroll point"
+        );
     }
 }
 
@@ -46944,7 +51984,11 @@ mod tour_map_tests {
         // every stop lands in exactly one node, so the highlight is never
         // ambiguous
         for i in 0..stops.len() {
-            assert_eq!(nodes.iter().filter(|n| n.steps.contains(&i)).count(), 1, "stop {i}");
+            assert_eq!(
+                nodes.iter().filter(|n| n.steps.contains(&i)).count(),
+                1,
+                "stop {i}"
+            );
         }
     }
 
@@ -47010,17 +52054,36 @@ mod code_tour_tests {
         assert_eq!(dia_grid(0, 3), Vec::<std::ops::Range<usize>>::new());
         // a `split` with one box has nothing fanning out of it, and asks for a
         // grid of nothing
-        assert_eq!(dia_grid(0, 0), Vec::<std::ops::Range<usize>>::new(), "no divide by zero");
-        assert_eq!(dia_grid(2, 0), vec![0..1, 1..2], "a nonsense width is one per row");
+        assert_eq!(
+            dia_grid(0, 0),
+            Vec::<std::ops::Range<usize>>::new(),
+            "no divide by zero"
+        );
+        assert_eq!(
+            dia_grid(2, 0),
+            vec![0..1, 1..2],
+            "a nonsense width is one per row"
+        );
     }
 
     /// A box that stands for a place in the code says where that place is,
     /// without being hovered or clicked first.
     #[test]
     fn a_diagram_box_says_where_it_goes() {
-        assert_eq!(dia_where("packages/api-tasks/src/Task.ts", 84), Some("Task.ts:84".into()));
-        assert_eq!(dia_where("Task.ts", 0), Some("Task.ts".into()), "no line, no suffix");
-        assert_eq!(dia_where("src/", 12), Some("src:12".into()), "a trailing slash is not a name");
+        assert_eq!(
+            dia_where("packages/api-tasks/src/Task.ts", 84),
+            Some("Task.ts:84".into())
+        );
+        assert_eq!(
+            dia_where("Task.ts", 0),
+            Some("Task.ts".into()),
+            "no line, no suffix"
+        );
+        assert_eq!(
+            dia_where("src/", 12),
+            Some("src:12".into()),
+            "a trailing slash is not a name"
+        );
         // a box that is an idea rather than a file says nothing, and doesn't
         // open anything either: `opens` is this answer being Some
         assert_eq!(dia_where("", 9), None);
@@ -47038,7 +52101,11 @@ mod code_tour_tests {
         assert_eq!(Mark::of(""), Mark::Same);
         assert_eq!(Mark::of("shiny"), Mark::Same);
         assert_eq!(Mark::New.tint(), Some(GIT_NEW));
-        assert_eq!(Mark::Same.tint(), None, "an untouched box is not a fourth colour");
+        assert_eq!(
+            Mark::Same.tint(),
+            None,
+            "an untouched box is not a fourth colour"
+        );
         assert_eq!(Mark::Gone.word(), "gone");
         assert_eq!(Mark::Same.word(), "", "nothing to say, so no chip");
     }
@@ -47070,14 +52137,32 @@ mod code_tour_tests {
             pr: Some(7),
             title: "T".into(),
             tldr: Vec::new(),
-            slides: vec![slide("flow"), slide("split"), slide("parts"), slide("whatever")],
+            slides: vec![
+                slide("flow"),
+                slide("split"),
+                slide("parts"),
+                slide("whatever"),
+            ],
             made: 0,
             oid: String::new(),
             raw: String::new(),
             read: Vec::new(),
         });
-        let kinds: Vec<DiaKind> = b.slides.iter().filter_map(|s| s.dia.as_ref()).map(|d| d.kind).collect();
-        assert_eq!(kinds, vec![DiaKind::Flow, DiaKind::Split, DiaKind::Parts, DiaKind::Parts]);
+        let kinds: Vec<DiaKind> = b
+            .slides
+            .iter()
+            .filter_map(|s| s.dia.as_ref())
+            .map(|d| d.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                DiaKind::Flow,
+                DiaKind::Split,
+                DiaKind::Parts,
+                DiaKind::Parts
+            ]
+        );
         assert_eq!(b.pr, Some(7));
         let n = &b.slides[0].dia.as_ref().unwrap().nodes[0];
         assert_eq!(n.mark, Mark::New);
@@ -47094,12 +52179,22 @@ mod code_tour_tests {
             dia: None,
             files: Vec::new(),
         };
-        let q =
-            slide_question("Background task recovery", Some(6098), 4, 7, &slide, "  why a day? ", "k3m9p");
+        let q = slide_question(
+            "Background task recovery",
+            Some(6098),
+            4,
+            7,
+            &slide,
+            "  why a day? ",
+            "k3m9p",
+        );
         assert!(q.starts_with("why a day?"), "your words lead, trimmed: {q}");
         assert!(q.contains("slide 4/7"), "{q}");
         assert!(q.contains("#6098"), "{q}");
-        assert!(q.contains("> A failed run leaves"), "the slide is quoted back: {q}");
+        assert!(
+            q.contains("> A failed run leaves"),
+            "the slide is quoted back: {q}"
+        );
         assert!(q.contains("Don't rewrite the brief"), "{q}");
         // the answer has a way back to the slide it was asked under
         assert!(q.contains("$TIDE_RPC/comment"), "{q}");
@@ -47117,8 +52212,18 @@ mod code_tour_tests {
     #[test]
     fn a_question_under_a_stop_comes_back_to_the_card() {
         let s = stop("packages/api/src/Transport.ts", 22, 30, "send() collects");
-        let q = tour_question("Who owns a connection", 1, 21, &s, "  what is a send? ", "q7x2b");
-        assert!(q.starts_with("what is a send?"), "your words lead, trimmed: {q}");
+        let q = tour_question(
+            "Who owns a connection",
+            1,
+            21,
+            &s,
+            "  what is a send? ",
+            "q7x2b",
+        );
+        assert!(
+            q.starts_with("what is a send?"),
+            "your words lead, trimmed: {q}"
+        );
         assert!(q.contains("stop 1/21"), "{q}");
         assert!(q.contains("Who owns a connection"), "{q}");
         assert!(q.contains("Transport.ts:22-30"), "{q}");
@@ -47150,7 +52255,9 @@ mod code_tour_tests {
         /// missing side as 0 and "".
         fn shape(rows: &[StopRow]) -> Vec<(usize, &str, usize, &str)> {
             fn at(s: &Option<StopSide>) -> (usize, &str) {
-                s.as_ref().map(|s| (s.no, s.text.as_str())).unwrap_or((0, ""))
+                s.as_ref()
+                    .map(|s| (s.no, s.text.as_str()))
+                    .unwrap_or((0, ""))
             }
             rows.iter()
                 .map(|r| {
@@ -47193,24 +52300,45 @@ mod code_tour_tests {
         let nothing = PrReading::default();
         assert_eq!(nothing.wanted(false), (true, true), "neither exists");
 
-        let both = PrReading { has_brief: true, has_tour: true, ..Default::default() };
+        let both = PrReading {
+            has_brief: true,
+            has_tour: true,
+            ..Default::default()
+        };
         assert_eq!(both.wanted(false), (false, false), "nothing to do");
-        assert_eq!(both.wanted(true), (true, true), "⌥click writes them again anyway");
+        assert_eq!(
+            both.wanted(true),
+            (true, true),
+            "⌥click writes them again anyway"
+        );
         assert_eq!(both.verb(), "Brief");
 
         // the branch moved under the brief but not the tour: only the brief
         // is written again, and the chip says something is out of date
-        let half = PrReading { brief_stale: true, ..both };
+        let half = PrReading {
+            brief_stale: true,
+            ..both
+        };
         assert_eq!(half.wanted(false), (true, false));
-        assert_eq!(half.verb(), "brief outdated", "it reads as the warning it is");
+        assert_eq!(
+            half.verb(),
+            "brief outdated",
+            "it reads as the warning it is"
+        );
 
         // a tour of this change but no brief yet
-        let tour_only = PrReading { has_tour: true, ..Default::default() };
+        let tour_only = PrReading {
+            has_tour: true,
+            ..Default::default()
+        };
         assert_eq!(tour_only.wanted(false), (true, false));
 
         // a tour the branch has moved past is the tour panel's business: the
         // chip is about the brief, because a press writes the brief
-        let old_tour = PrReading { tour_stale: true, ..both };
+        let old_tour = PrReading {
+            tour_stale: true,
+            ..both
+        };
         assert_eq!(old_tour.verb(), "Brief");
         // and a plain press of it asks for nothing at all
         assert_eq!(old_tour.wanted(false).0, false);
@@ -47252,12 +52380,18 @@ mod code_tour_tests {
     fn the_slide_clarify_note_asks_for_a_second_telling() {
         assert!(SLIDE_CLARIFY_NOTE.starts_with("This slide"));
         assert!(SLIDE_CLARIFY_NOTE.contains("plainer terms"));
-        assert!(!SLIDE_CLARIFY_NOTE.contains("  "), "folded continuation lines doubled a space");
+        assert!(
+            !SLIDE_CLARIFY_NOTE.contains("  "),
+            "folded continuation lines doubled a space"
+        );
     }
 
     #[test]
     fn a_pr_card_names_the_repo_it_is_in() {
-        assert_eq!(repo_of_url("https://github.com/webiny/webiny-js/pull/6080"), "webiny/webiny-js");
+        assert_eq!(
+            repo_of_url("https://github.com/webiny/webiny-js/pull/6080"),
+            "webiny/webiny-js"
+        );
         assert_eq!(repo_of_url("nonsense"), "");
     }
 
@@ -47288,7 +52422,11 @@ mod code_tour_tests {
     }
 
     fn read_by(who: &str) -> Reviewed {
-        Reviewed { oid: "abc123".into(), when: 1_700_000_000, who: who.into() }
+        Reviewed {
+            oid: "abc123".into(),
+            when: 1_700_000_000,
+            who: who.into(),
+        }
     }
 
     /// The merge waits for TIDE's own reviewers — the two sessions `Send in
@@ -47314,22 +52452,47 @@ mod code_tour_tests {
                  "old": {"who": "code rabbit"},
                  "nameless": {"oid": "x", "when": 1, "who": ""}}"#,
         );
-        assert_eq!(all.len(), 2, "a row with nobody on it is no review: {all:?}");
+        assert_eq!(
+            all.len(),
+            2,
+            "a row with nobody on it is no review: {all:?}"
+        );
         let one = all.get("fix/scheduler").unwrap();
-        assert_eq!((one.oid.as_str(), one.when, one.who.as_str()), ("abc", 1_700_000_000, "footprint"));
+        assert_eq!(
+            (one.oid.as_str(), one.when, one.who.as_str()),
+            ("abc", 1_700_000_000, "footprint")
+        );
         // a row from before the oid was stored is still a review
-        assert_eq!(all.get("old").map(|r| (r.oid.as_str(), r.when)), Some(("", 0)));
+        assert_eq!(
+            all.get("old").map(|r| (r.oid.as_str(), r.when)),
+            Some(("", 0))
+        );
         assert!(reviewed_from("not json").is_empty());
-        assert!(reviewed_from("[1,2]").is_empty(), "an array is not the map this reads");
+        assert!(
+            reviewed_from("[1,2]").is_empty(),
+            "an array is not the map this reads"
+        );
 
         // it comes back the same way it went in, newest sixty branches only
         let mut many: HashMap<String, Reviewed> = (0..70)
-            .map(|i| (format!("b{i}"), Reviewed { oid: "o".into(), when: i, who: "footprint".into() }))
+            .map(|i| {
+                (
+                    format!("b{i}"),
+                    Reviewed {
+                        oid: "o".into(),
+                        when: i,
+                        who: "footprint".into(),
+                    },
+                )
+            })
             .collect();
         many.insert("newest".into(), read_by("code rabbit"));
         let back = reviewed_from(&reviewed_to_json(&many));
         assert_eq!(back.len(), 60);
-        assert!(back.contains_key("newest"), "the newest is never the one dropped");
+        assert!(
+            back.contains_key("newest"),
+            "the newest is never the one dropped"
+        );
         assert!(!back.contains_key("b0"), "the oldest goes first");
     }
 
@@ -47360,11 +52523,18 @@ mod code_tour_tests {
     /// 4" means something. A part the tour comes back to is still one part.
     #[test]
     fn a_tour_has_parts_in_the_order_it_walks_them() {
-        let mut s = vec![stop("a.ts", 1, 1, "x"), stop("b.ts", 2, 2, "y"), stop("c.ts", 3, 3, "z")];
+        let mut s = vec![
+            stop("a.ts", 1, 1, "x"),
+            stop("b.ts", 2, 2, "y"),
+            stop("c.ts", 3, 3, "z"),
+        ];
         s[0].group = "Shutdown signal".into();
         s[1].group = "Handing tasks back".into();
         s[2].group = "Shutdown signal".into(); // back to the first part
-        assert_eq!(tour_groups(&s), vec!["Shutdown signal", "Handing tasks back"]);
+        assert_eq!(
+            tour_groups(&s),
+            vec!["Shutdown signal", "Handing tasks back"]
+        );
         // stops with no part of their own don't invent one
         assert!(tour_groups(&[stop("a.ts", 1, 1, "x")]).is_empty());
     }
@@ -47374,7 +52544,10 @@ mod code_tour_tests {
     /// built at — which is what "the branch moved" is read off.
     #[test]
     fn a_pr_tour_knows_which_pr_and_which_commit() {
-        assert_eq!(tour_pr_from_title("#6092 installer password rules"), Some(6092));
+        assert_eq!(
+            tour_pr_from_title("#6092 installer password rules"),
+            Some(6092)
+        );
         assert_eq!(tour_pr_from_title("#1 x"), Some(1));
         assert_eq!(tour_pr_from_title("Background task dispatch"), None);
         assert_eq!(tour_pr_from_title("fixes #6092"), None); // the number leads, or it isn't one
@@ -47390,9 +52563,16 @@ mod code_tour_tests {
         assert_eq!(w.tour.as_deref(), Some("#6092 installer password rules"));
         assert_eq!(w.id.as_deref(), Some("t1"));
         assert!(w.here.is_none(), "it opens no file on its own");
-        assert!(w.list, "a tour comes up with its map up, the way it arrives");
+        assert!(
+            w.list,
+            "a tour comes up with its map up, the way it arrives"
+        );
         assert_eq!(w.seen.iter().copied().collect::<Vec<_>>(), vec![1]);
-        assert_eq!(walk_from_rec(&t, true).at, 0, "restart goes back to the top");
+        assert_eq!(
+            walk_from_rec(&t, true).at,
+            0,
+            "restart goes back to the top"
+        );
         // `at` can't dangle past a tour that came back shorter
         let mut short = t.clone();
         short.stops.truncate(1);
@@ -47403,16 +52583,28 @@ mod code_tour_tests {
     /// and `schema.ts` says which one you are looking at.
     #[test]
     fn a_step_names_its_package() {
-        assert_eq!(pkg_name("packages/api-core/src/features/users/schema.ts"), "api-core");
-        assert_eq!(pkg_name("packages/app-admin/src/base/Admin.tsx"), "app-admin");
+        assert_eq!(
+            pkg_name("packages/api-core/src/features/users/schema.ts"),
+            "api-core"
+        );
+        assert_eq!(
+            pkg_name("packages/app-admin/src/base/Admin.tsx"),
+            "app-admin"
+        );
         // a nested workspace still reports the package it is in
         assert_eq!(pkg_name("apps/web/packages/ui/src/Button.tsx"), "ui");
         // and a path outside one has nothing to say
         assert_eq!(pkg_name("src/main.rs"), "");
         assert_eq!(pkg_name("packages"), "");
         // and the directory the package.json lives in, for reading its name
-        assert_eq!(pkg_dir("packages/languages/src/api/Extension.ts"), "packages/languages");
-        assert_eq!(pkg_dir("apps/web/packages/ui/src/Button.tsx"), "apps/web/packages/ui");
+        assert_eq!(
+            pkg_dir("packages/languages/src/api/Extension.ts"),
+            "packages/languages"
+        );
+        assert_eq!(
+            pkg_dir("apps/web/packages/ui/src/Button.tsx"),
+            "apps/web/packages/ui"
+        );
         assert_eq!(pkg_dir("src/main.rs"), "");
         assert_eq!(pkg_dir("packages"), "");
         assert_eq!(pkg_dir("packages/"), "");
@@ -47435,7 +52627,10 @@ mod code_tour_tests {
             pr: None,
             oid: String::new(),
             seen: vec![at],
-            stops: vec![stop("src/a.ts", 67, 72, "trigger()"), stop("src/b.ts", 12, 12, "loop")],
+            stops: vec![
+                stop("src/a.ts", 67, 72, "trigger()"),
+                stop("src/b.ts", 12, 12, "loop"),
+            ],
         }
     }
 
@@ -47453,7 +52648,12 @@ mod code_tour_tests {
         let dia = rpc::BriefDiagram {
             kind: "flow".into(),
             caption: String::new(),
-            nodes: vec![node("src/a.ts", 12), node("", 0), node("src/a.ts", 99), node("src/b.ts", 0)],
+            nodes: vec![
+                node("src/a.ts", 12),
+                node("", 0),
+                node("src/a.ts", 99),
+                node("src/b.ts", 0),
+            ],
             edges: Vec::new(),
         };
         assert_eq!(
@@ -47468,20 +52668,28 @@ mod code_tour_tests {
     /// slides that come back word for word keep their ticks.
     #[test]
     fn a_brief_is_rewritten_around_what_is_unread() {
-        let slide =
-            |t: &str, x: &str| Slide {
-                title: t.into(),
-                text: x.into(),
-                    dia: None,
-                files: Vec::new(),
-            };
+        let slide = |t: &str, x: &str| Slide {
+            title: t.into(),
+            text: x.into(),
+            dia: None,
+            files: Vec::new(),
+        };
         let slides = vec![
-            slide("Secrets come from env now", "The build no longer holds them."),
-            slide("A missing secret stops the boot", "It fails at startup, not on login."),
+            slide(
+                "Secrets come from env now",
+                "The build no longer holds them.",
+            ),
+            slide(
+                "A missing secret stops the boot",
+                "It fails at startup, not on login.",
+            ),
         ];
         let note = brief_read_note(&slides, &HashSet::from([0]));
         assert!(note.contains("Secrets come from env now"), "{note}");
-        assert!(!note.contains("stops the boot"), "the unread slide is the work: {note}");
+        assert!(
+            !note.contains("stops the boot"),
+            "the unread slide is the work: {note}"
+        );
         assert!(note.contains("Keep them"), "{note}");
         // nothing read, or the whole deck read, and there is nothing to say
         assert_eq!(brief_read_note(&slides, &HashSet::new()), "");
@@ -47500,8 +52708,14 @@ mod code_tour_tests {
         };
         let fresh = vec![
             slide("Where the values come from", "A new opening slide."),
-            slide("Secrets come from env now", "The build no longer holds them."),
-            slide("A missing secret stops the boot", "Reworded, so read it again."),
+            slide(
+                "Secrets come from env now",
+                "The build no longer holds them.",
+            ),
+            slide(
+                "A missing secret stops the boot",
+                "Reworded, so read it again.",
+            ),
         ];
         assert_eq!(brief_read_carried(&old, &fresh), HashSet::from([1]));
     }
@@ -47510,12 +52724,17 @@ mod code_tour_tests {
     /// instead of handing back a tour that has to be walked from the top.
     #[test]
     fn a_rebuild_is_told_what_has_been_read() {
-        let stops =
-            vec![stop("src/a.ts", 67, 72, "trigger()"), stop("src/b.ts", 12, 12, "the loop")];
+        let stops = vec![
+            stop("src/a.ts", 67, 72, "trigger()"),
+            stop("src/b.ts", 12, 12, "the loop"),
+        ];
         let note = tour_read_note(&stops, &HashSet::from([0]));
         assert!(note.contains("src/a.ts:67-72"), "{note}");
         assert!(note.contains("trigger()"), "{note}");
-        assert!(!note.contains("src/b.ts"), "the unread stop is the work, not the list: {note}");
+        assert!(
+            !note.contains("src/b.ts"),
+            "the unread stop is the work, not the list: {note}"
+        );
         assert!(note.contains("Keep them as they are"), "{note}");
 
         // nothing read, or all of it read, and there is nothing to say: a
@@ -47543,7 +52762,10 @@ mod code_tour_tests {
         assert!(general.contains("$TIDE_TMP"), "{general}");
         assert!(general.contains("$TIDE_TMP/shot.png"), "{general}");
         // the names that collided are gone from it
-        assert!(!general.contains("agent-browser screenshot /tmp/"), "{general}");
+        assert!(
+            !general.contains("agent-browser screenshot /tmp/"),
+            "{general}"
+        );
     }
 
     /// A scratch directory per workspace: the folder's name to recognise it by,
@@ -47556,7 +52778,11 @@ mod code_tour_tests {
         assert!(a.starts_with("/tmp/tide"), "{}", a.display());
         let name = a.file_name().unwrap().to_string_lossy().to_string();
         assert!(name.starts_with("wby-next14-"), "{name}");
-        assert_eq!(a, usage::scratch(Path::new("/Users/adrian/dev/wby-next14")), "same root, same dir");
+        assert_eq!(
+            a,
+            usage::scratch(Path::new("/Users/adrian/dev/wby-next14")),
+            "same root, same dir"
+        );
         // a root with nothing usable in its name still gets a directory
         assert!(usage::scratch(Path::new("/")).starts_with("/tmp/tide"));
     }
@@ -47569,7 +52795,10 @@ mod code_tour_tests {
     #[test]
     fn a_brief_pays_for_its_own_vocabulary() {
         let brief = brief_request(6110, "origin/next", "");
-        assert!(brief.contains("only means something inside this repository"), "{brief}");
+        assert!(
+            brief.contains("only means something inside this repository"),
+            "{brief}"
+        );
         assert!(brief.contains("in the same sentence"), "{brief}");
         assert!(brief.contains("what do you mean by that?"), "{brief}");
 
@@ -47614,7 +52843,10 @@ mod code_tour_tests {
                 "the prompt tells the agent to write {phrase:?}, so it has to be a link"
             );
         }
-        assert!(brief.contains("a list you waved at rather than wrote"), "{brief}");
+        assert!(
+            brief.contains("a list you waved at rather than wrote"),
+            "{brief}"
+        );
     }
 
     /// The ask carries the shape the answer has to come back in, and says what
@@ -47622,17 +52854,29 @@ mod code_tour_tests {
     #[test]
     fn the_ask_names_its_subject_and_the_route_back() {
         let general = tour_request(None, None);
-        assert!(general.contains("of what we have been talking about"), "{general}");
+        assert!(
+            general.contains("of what we have been talking about"),
+            "{general}"
+        );
         assert!(general.contains("$TIDE_RPC/tour"), "{general}");
         assert!(general.contains("\"steps\""), "{general}");
         let about = tour_request(Some("src/a.ts:39 and what I asked about it"), None);
-        assert!(about.contains("of src/a.ts:39 and what I asked about it"), "{about}");
+        assert!(
+            about.contains("of src/a.ts:39 and what I asked about it"),
+            "{about}"
+        );
         // an empty subject is the general ask, not "of "
         assert!(tour_request(Some("  "), None).contains("of what we have been talking about"));
         // an answer rides along, and names itself as the subject
         let from = tour_request(None, Some("1. it starts at src/a.ts:12"));
-        assert!(from.contains("of the answer at the end of this message"), "{from}");
-        assert!(from.contains("--- the answer ---\n1. it starts at src/a.ts:12"), "{from}");
+        assert!(
+            from.contains("of the answer at the end of this message"),
+            "{from}"
+        );
+        assert!(
+            from.contains("--- the answer ---\n1. it starts at src/a.ts:12"),
+            "{from}"
+        );
         assert!(tour_request(None, Some("   ")).contains("of what we have been talking about"));
     }
 }
@@ -47661,7 +52905,10 @@ mod todo_job_name_tests {
         let out = todo_job_name(long);
         assert!(out.ends_with('…'), "{out}");
         assert!(!out.ends_with(" …"), "{out}");
-        assert!(out.chars().count() <= 44 + "Todo · ".chars().count() + 1, "{out}");
+        assert!(
+            out.chars().count() <= 44 + "Todo · ".chars().count() + 1,
+            "{out}"
+        );
         // one that fits is not cut, and the line is trimmed before it is
         // measured, so a cut landing on a space doesn't leave one behind
         let exact: String = long.chars().take(44).collect();
@@ -47679,7 +52926,10 @@ mod ask_changed_tests {
     /// the list.
     #[test]
     fn label_names_one_file_and_counts_many() {
-        assert_eq!(ask_changed_label(&["src/main.rs".into()]), "What changed in src/main.rs?");
+        assert_eq!(
+            ask_changed_label(&["src/main.rs".into()]),
+            "What changed in src/main.rs?"
+        );
         assert_eq!(
             ask_changed_label(&["a.ts".into(), "b.ts".into()]),
             "What changed in these 2 files?"
@@ -47743,7 +52993,12 @@ mod merge_note_tests {
     fn it_names_the_pr_the_title_and_the_base() {
         let d = doc("fix(cognito): register the provider once", "next");
         let note = merged_note(5981, Some(&d));
-        assert!(note.starts_with("#5981 “fix(cognito): register the provider once” is merged into next."), "{note}");
+        assert!(
+            note.starts_with(
+                "#5981 “fix(cognito): register the provider once” is merged into next."
+            ),
+            "{note}"
+        );
         assert!(note.ends_with("What's next?"), "{note}");
     }
 
@@ -47753,7 +53008,10 @@ mod merge_note_tests {
     fn it_degrades_to_the_number_alone() {
         assert_eq!(merged_note(1235, None), "#1235 is merged.\n\nWhat's next?");
         let d = doc("   ", "   ");
-        assert_eq!(merged_note(1235, Some(&d)), "#1235 is merged.\n\nWhat's next?");
+        assert_eq!(
+            merged_note(1235, Some(&d)),
+            "#1235 is merged.\n\nWhat's next?"
+        );
     }
 }
 
@@ -47767,7 +53025,10 @@ mod pr_auto_open_tests {
     fn a_pr_that_just_appeared_counts() {
         assert_eq!(pr_just_opened(true, false, None, Some(5996)), Some(5996));
         // ...and a different PR on a branch that had one before
-        assert_eq!(pr_just_opened(true, false, Some(5981), Some(5996)), Some(5996));
+        assert_eq!(
+            pr_just_opened(true, false, Some(5981), Some(5996)),
+            Some(5996)
+        );
     }
 
     /// Refreshing again mid-turn must not keep yanking the reader onto the tab,
@@ -47812,7 +53073,10 @@ mod evidence_tests {
         let brief = Storm::tide_briefing_body();
         for text in [brief.as_str(), PROVE_IT_PROMPT] {
             assert!(text.contains("output"), "evidence is output, not a summary");
-            assert!(text.contains("before"), "before and after is the shape of a proof");
+            assert!(
+                text.contains("before"),
+                "before and after is the shape of a proof"
+            );
             assert!(
                 text.contains("would have passed before"),
                 "a test that proved nothing is the one worth naming"
@@ -47874,9 +53138,18 @@ mod stop_ref_tests {
     /// Forward, and only as far as there are stops to go to.
     #[test]
     fn the_next_stop_points_one_on() {
-        assert_eq!(found("the next stop wires it up", 6, 12), vec![("the next stop".into(), 7)]);
-        assert_eq!(found("the stop after has the rest", 6, 12), vec![("the stop after".into(), 7)]);
-        assert_eq!(found("the stop below has the rest", 6, 12), vec![("the stop below".into(), 7)]);
+        assert_eq!(
+            found("the next stop wires it up", 6, 12),
+            vec![("the next stop".into(), 7)]
+        );
+        assert_eq!(
+            found("the stop after has the rest", 6, 12),
+            vec![("the stop after".into(), 7)]
+        );
+        assert_eq!(
+            found("the stop below has the rest", 6, 12),
+            vec![("the stop below".into(), 7)]
+        );
         // nothing after the last one, and nothing before the first
         assert!(found("the next stop", 11, 12).is_empty());
         assert!(found("the stop above", 0, 12).is_empty());
@@ -47885,8 +53158,14 @@ mod stop_ref_tests {
     /// A counted hop, with the count inside the link.
     #[test]
     fn a_count_of_stops_is_counted() {
-        assert_eq!(found("two stops back", 6, 12), vec![("two stops back".to_string(), 4)]);
-        assert_eq!(found("3 stops below", 2, 12), vec![("3 stops below".to_string(), 5)]);
+        assert_eq!(
+            found("two stops back", 6, 12),
+            vec![("two stops back".to_string(), 4)]
+        );
+        assert_eq!(
+            found("3 stops below", 2, 12),
+            vec![("3 stops below".to_string(), 5)]
+        );
         // past either end is no link rather than a wrong one
         assert!(found("five stops back", 2, 12).is_empty());
     }
@@ -47894,8 +53173,14 @@ mod stop_ref_tests {
     /// A stop named by the number the card gives it.
     #[test]
     fn a_numbered_stop_is_the_one_the_card_numbers() {
-        assert_eq!(found("checked in stop 4", 6, 12), vec![("stop 4".to_string(), 3)]);
-        assert_eq!(found("checked in stop #4", 6, 12), vec![("stop #4".to_string(), 3)]);
+        assert_eq!(
+            found("checked in stop 4", 6, 12),
+            vec![("stop 4".to_string(), 3)]
+        );
+        assert_eq!(
+            found("checked in stop #4", 6, 12),
+            vec![("stop #4".to_string(), 3)]
+        );
         // a number no stop has, and the stop you are standing on
         assert!(found("stop 40", 6, 12).is_empty());
         assert!(found("stop 7", 6, 12).is_empty());
@@ -47932,7 +53217,11 @@ mod earlier_mention_tests {
     #[test]
     fn a_name_from_an_earlier_stop_is_pointed_back_at() {
         let stops = vec![
-            stop("a.ts", "rejectsToken counts the error", "The rule lives here."),
+            stop(
+                "a.ts",
+                "rejectsToken counts the error",
+                "The rule lives here.",
+            ),
             stop("b.ts", "Unrelated", "Nothing to do with it."),
             stop(
                 "c.ts",
@@ -47945,7 +53234,9 @@ mod earlier_mention_tests {
         assert_eq!(got, vec![("rejectsToken()".to_string(), 0)]);
         // `Error` is a word in code font, not a name the tour introduced, and
         // `InvalidTokenError` is new here
-        assert!(!got.iter().any(|(n, _)| n == "Error" || n == "InvalidTokenError"));
+        assert!(!got
+            .iter()
+            .any(|(n, _)| n == "Error" || n == "InvalidTokenError"));
     }
 
     /// The stop whose title names it wins over one that only mentions it: the
@@ -47953,23 +53244,37 @@ mod earlier_mention_tests {
     #[test]
     fn the_stop_it_was_about_wins_over_one_that_mentions_it() {
         let stops = vec![
-            stop("a.ts", "The entry point", "It calls `verifyTokenClaims` and moves on."),
+            stop(
+                "a.ts",
+                "The entry point",
+                "It calls `verifyTokenClaims` and moves on.",
+            ),
             stop("b.ts", "verifyTokenClaims in full", "The hook itself."),
             stop("c.ts", "Later", "Back to `verifyTokenClaims` again."),
         ];
-        assert_eq!(earlier_mentions(&stops, 2), vec![("verifyTokenClaims".to_string(), 1)]);
+        assert_eq!(
+            earlier_mentions(&stops, 2),
+            vec![("verifyTokenClaims".to_string(), 1)]
+        );
     }
 
     /// Nothing to point at, and nothing pointing forward.
     #[test]
     fn a_name_nobody_has_seen_yet_gets_no_chip() {
         let stops = vec![
-            stop("a.ts", "First", "Here is `OidcJwtIdentityProvider` for the first time."),
+            stop(
+                "a.ts",
+                "First",
+                "Here is `OidcJwtIdentityProvider` for the first time.",
+            ),
             stop("b.ts", "Second", "Plain prose, no names."),
         ];
         assert!(earlier_mentions(&stops, 0).is_empty());
         assert!(earlier_mentions(&stops, 1).is_empty());
-        assert!(earlier_mentions(&stops, 9).is_empty(), "a stop past the end");
+        assert!(
+            earlier_mentions(&stops, 9).is_empty(),
+            "a stop past the end"
+        );
     }
 
     /// What counts as a name, and what is a word that happens to be in code
@@ -47982,7 +53287,10 @@ mod earlier_mention_tests {
         assert!(!looks_like_a_name("Error"), "one word, no second half");
         assert!(!looks_like_a_name("true"));
         assert!(!looks_like_a_name("401"));
-        assert!(!looks_like_a_name("yarn test --all"), "a command is not a name");
+        assert!(
+            !looks_like_a_name("yarn test --all"),
+            "a command is not a name"
+        );
     }
 
     /// Spans come out as they were written, and an unclosed backtick ends the
@@ -48014,7 +53322,12 @@ mod tour_store_tests {
 
     fn thread(q: &str, a: &str) -> SlideThread {
         SlideThread {
-            turns: vec![SlideTurn { id: "q7x2b".into(), q: q.into(), answer: a.into(), when: 170 }],
+            turns: vec![SlideTurn {
+                id: "q7x2b".into(),
+                q: q.into(),
+                answer: a.into(),
+                when: 170,
+            }],
             folded: false,
         }
     }
@@ -48031,10 +53344,16 @@ mod tour_store_tests {
             pr: Some(6183),
             oid: "abc123".into(),
             seen: vec![0, 1],
-            stops: vec![stop("packages/a/src/A.ts", 64), stop("packages/b/src/B.ts", 12)],
+            stops: vec![
+                stop("packages/a/src/A.ts", 64),
+                stop("packages/b/src/B.ts", 12),
+            ],
         };
         let mut asks = HashMap::new();
-        asks.insert(("t1".to_string(), 1), thread("what is 401?", "Unauthorized."));
+        asks.insert(
+            ("t1".to_string(), 1),
+            thread("what is 401?", "Unauthorized."),
+        );
         // a thread left over from the tour before this one is not this tour's
         asks.insert(("t0".to_string(), 0), thread("old", "older"));
         // and an empty thread is not a thread
@@ -48049,11 +53368,20 @@ mod tour_store_tests {
         assert_eq!(back.stops[0].title, "Catch a rejected token");
         assert_eq!(back.stops[0].end, 68);
         assert_eq!(back.stops[1].flag, "look");
-        assert_eq!(kept.len(), 1, "only this tour's threads, and only the ones with turns");
-        let t = kept.get(&("t1".to_string(), 1)).expect("the thread under stop 2");
+        assert_eq!(
+            kept.len(),
+            1,
+            "only this tour's threads, and only the ones with turns"
+        );
+        let t = kept
+            .get(&("t1".to_string(), 1))
+            .expect("the thread under stop 2");
         assert_eq!(t.turns[0].q, "what is 401?");
         assert_eq!(t.turns[0].answer, "Unauthorized.");
-        assert_eq!(t.turns[0].id, "q7x2b", "the id goes too: an answer still in flight finds it");
+        assert_eq!(
+            t.turns[0].id, "q7x2b",
+            "the id goes too: an answer still in flight finds it"
+        );
     }
 
     /// A file somebody has broken, or one from a version that wrote something
@@ -48116,9 +53444,15 @@ mod diffstat_tests {
         let greens = if total == 0 {
             0
         } else {
-            ((add * N + total - 1) / total).min(N).max(usize::from(add > 0))
+            ((add * N + total - 1) / total)
+                .min(N)
+                .max(usize::from(add > 0))
         };
-        let reds = if total == 0 { 0 } else { (N - greens).min(usize::from(del > 0) * N) };
+        let reds = if total == 0 {
+            0
+        } else {
+            (N - greens).min(usize::from(del > 0) * N)
+        };
         (greens, reds)
     }
 
@@ -48127,10 +53461,17 @@ mod diffstat_tests {
         assert_eq!(split(0, 0), (0, 0), "an empty file is five empty blocks");
         assert_eq!(split(10, 0), (5, 0), "all added");
         assert_eq!(split(0, 10), (0, 5), "all removed");
-        assert_eq!(split(5, 5), (3, 2), "half and half, rounding up on additions");
+        assert_eq!(
+            split(5, 5),
+            (3, 2),
+            "half and half, rounding up on additions"
+        );
         let (g, r) = split(400, 1);
         assert_eq!(g, 5);
-        assert_eq!(r, 0, "five blocks can't show 1 in 401; the numbers beside them do");
+        assert_eq!(
+            r, 0,
+            "five blocks can't show 1 in 401; the numbers beside them do"
+        );
         let (g, r) = split(1, 400);
         assert_eq!(g, 1, "but a side that happened is never zero blocks");
         assert_eq!(r, 4);
@@ -48190,7 +53531,10 @@ mod pr_check_attempt_tests {
         let stalled = serde_json::json!({ "statusCheckRollup": [
             { "name": "tests", "status": "COMPLETED", "conclusion": "CANCELLED" }] });
         assert_eq!(rollup_status(&stalled), PrStatus::Pending);
-        assert_eq!(rollup_status(&serde_json::json!({ "statusCheckRollup": [] })), PrStatus::None);
+        assert_eq!(
+            rollup_status(&serde_json::json!({ "statusCheckRollup": [] })),
+            PrStatus::None
+        );
     }
 
     /// The order the attempts arrive in must not decide the verdict: a newer
@@ -48244,7 +53588,6 @@ mod pr_check_attempt_tests {
     }
 }
 
-
 #[cfg(test)]
 mod md_marker_tests {
     use super::*;
@@ -48252,17 +53595,27 @@ mod md_marker_tests {
     #[test]
     fn a_list_row_keeps_its_marker_out_of_the_text() {
         let rows = md_prepare("- one\n\n2. two\n\nplain\n");
-        let listed: Vec<(&str, &str)> =
-            rows.iter().filter(|r| !r.gap).map(|r| (r.marker.as_ref(), r.text.as_ref())).collect();
+        let listed: Vec<(&str, &str)> = rows
+            .iter()
+            .filter(|r| !r.gap)
+            .map(|r| (r.marker.as_ref(), r.text.as_ref()))
+            .collect();
         assert_eq!(listed, vec![("•", "one"), ("2.", "two"), ("", "plain")]);
     }
 
     #[test]
     fn a_number_gets_a_wider_column_than_a_bullet() {
         let rows = md_prepare("- one\n\n10. ten\n");
-        let w: Vec<f32> = rows.iter().filter(|r| !r.marker.is_empty()).map(md_marker_w).collect();
+        let w: Vec<f32> = rows
+            .iter()
+            .filter(|r| !r.marker.is_empty())
+            .map(md_marker_w)
+            .collect();
         assert_eq!(w.len(), 2);
-        assert!(w[1] > w[0], "a `10.` column has to hold three characters: {w:?}");
+        assert!(
+            w[1] > w[0],
+            "a `10.` column has to hold three characters: {w:?}"
+        );
     }
 }
 
@@ -48271,15 +53624,28 @@ mod stop_diff_side_tests {
     use super::*;
 
     fn side(no: usize, text: &str) -> Option<StopSide> {
-        Some(StopSide { no, text: text.to_string(), runs: Vec::new() })
+        Some(StopSide {
+            no,
+            text: text.to_string(),
+            runs: Vec::new(),
+        })
     }
 
     #[test]
     fn an_added_block_is_drawn_on_one_side() {
         let rows = vec![
-            StopRow { left: side(23, "/*"), right: side(23, "/*") }, // context
-            StopRow { left: None, right: side(24, " * why") },
-            StopRow { left: None, right: side(25, " */") },
+            StopRow {
+                left: side(23, "/*"),
+                right: side(23, "/*"),
+            }, // context
+            StopRow {
+                left: None,
+                right: side(24, " * why"),
+            },
+            StopRow {
+                left: None,
+                right: side(25, " */"),
+            },
         ];
         assert_eq!(stop_diff_sides(&rows), (false, true));
     }
@@ -48287,15 +53653,24 @@ mod stop_diff_side_tests {
     #[test]
     fn a_deleted_block_is_drawn_on_the_other() {
         let rows = vec![
-            StopRow { left: side(10, "a"), right: side(10, "a") },
-            StopRow { left: side(11, "b"), right: None },
+            StopRow {
+                left: side(10, "a"),
+                right: side(10, "a"),
+            },
+            StopRow {
+                left: side(11, "b"),
+                right: None,
+            },
         ];
         assert_eq!(stop_diff_sides(&rows), (true, false));
     }
 
     #[test]
     fn a_rewritten_line_keeps_both_halves() {
-        let rows = vec![StopRow { left: side(4, "old"), right: side(4, "new") }];
+        let rows = vec![StopRow {
+            left: side(4, "old"),
+            right: side(4, "new"),
+        }];
         assert_eq!(stop_diff_sides(&rows), (true, true));
     }
 }
@@ -48336,10 +53711,21 @@ mod tour_count_tests {
 
     #[test]
     fn an_appendix_is_named_by_its_first_word() {
-        for name in ["Tests", "tests", "Test coverage", "Appendix: the numbers", "Annex"] {
+        for name in [
+            "Tests",
+            "tests",
+            "Test coverage",
+            "Appendix: the numbers",
+            "Annex",
+        ] {
             assert!(tour_extra(name), "{name}");
         }
-        for name in ["The AWS side", "Standalone", "", "Testing the water is not it"] {
+        for name in [
+            "The AWS side",
+            "Standalone",
+            "",
+            "Testing the water is not it",
+        ] {
             assert_eq!(tour_extra(name), name.starts_with("Testing"), "{name}");
         }
     }
@@ -48409,14 +53795,21 @@ mod md_note_tests {
         let notes: Vec<&MdRow> = rows.iter().filter(|r| r.note > 0).collect();
         // the marker line names the kind and is not a row of its own
         assert_eq!(notes.len(), 2);
-        assert_eq!((notes[0].text.as_ref(), notes[1].text.as_ref()), ("one", "two"));
+        assert_eq!(
+            (notes[0].text.as_ref(), notes[1].text.as_ref()),
+            ("one", "two")
+        );
         assert!(notes[0].note_first && !notes[0].note_last);
         assert!(notes[1].note_last && !notes[1].note_first);
         assert!(notes.iter().all(|r| r.note == 2));
         assert_eq!(md_note_style(2).0, "Note");
         // and the prose on either side is outside the box
-        assert!(rows.first().is_some_and(|r| r.note == 0 && r.text == "before"));
-        assert!(rows.last().is_some_and(|r| r.note == 0 && r.text == "after"));
+        assert!(rows
+            .first()
+            .is_some_and(|r| r.note == 0 && r.text == "before"));
+        assert!(rows
+            .last()
+            .is_some_and(|r| r.note == 0 && r.text == "after"));
     }
 
     /// Two asides in a row are two boxes. A blank line ends the first, and the
@@ -48465,7 +53858,9 @@ mod waiting_tests {
             title: title.into(),
             status: status.into(),
             detail: String::new(),
-            started: Instant::now().checked_sub(Duration::from_secs(ago)).unwrap(),
+            started: Instant::now()
+                .checked_sub(Duration::from_secs(ago))
+                .unwrap(),
         }
     }
 
@@ -48524,7 +53919,10 @@ mod job_guess_tests {
         assert_eq!(tour.job, "Code tour of #6176");
 
         let body = jobs::guess(&pr_body_check(6176, "next", false)).unwrap();
-        assert_eq!(body.label, "Asked whether #6176's description is still true");
+        assert_eq!(
+            body.label,
+            "Asked whether #6176's description is still true"
+        );
 
         // the slides already read ride along in `read`, and must not throw the
         // opening off
@@ -48560,7 +53958,10 @@ mod comment_thread_tests {
             sent,
             replies: replies
                 .into_iter()
-                .map(|(who, text)| ReviewReply { who: who.into(), text: text.into() })
+                .map(|(who, text)| ReviewReply {
+                    who: who.into(),
+                    text: text.into(),
+                })
                 .collect(),
             resolved: false,
         }
@@ -48598,10 +53999,19 @@ mod comment_thread_tests {
     /// message has somewhere to sit instead of being scrolled out of the box.
     #[test]
     fn the_thread_leaves_room_for_the_waiting_line() {
-        let you = vec![ReviewReply { who: "you".into(), text: "why?".into() }];
+        let you = vec![ReviewReply {
+            who: "you".into(),
+            text: "why?".into(),
+        }];
         let answered = vec![
-            ReviewReply { who: "you".into(), text: "why?".into() },
-            ReviewReply { who: "agent".into(), text: "because".into() },
+            ReviewReply {
+                who: "you".into(),
+                text: "why?".into(),
+            },
+            ReviewReply {
+                who: "agent".into(),
+                text: "because".into(),
+            },
         ];
         assert_eq!(rc_thread_rows(&you), rc_thread_rows(&answered[..1]));
         assert!(rc_thread_rows(&you) > rc_thread_rows(&[]));
@@ -48617,7 +54027,10 @@ mod handoff_tests {
 
     #[test]
     fn a_tab_is_named_after_the_session_once_it_has_a_name() {
-        assert_eq!(conv_label(Some("Reading the merge queue"), 1), "Reading the merge\u{2026}");
+        assert_eq!(
+            conv_label(Some("Reading the merge queue"), 1),
+            "Reading the merge\u{2026}"
+        );
         assert_eq!(conv_label(Some("Short one"), 3), "Short one");
     }
 
@@ -48643,7 +54056,11 @@ mod handoff_tests {
     }
 
     fn asked(t: &str) -> AgentMsg {
-        AgentMsg::User { text: t.into(), imgs: Vec::new(), by: Sender::You }
+        AgentMsg::User {
+            text: t.into(),
+            imgs: Vec::new(),
+            by: Sender::You,
+        }
     }
 
     #[test]
@@ -48665,7 +54082,10 @@ mod handoff_tests {
         );
         assert!(a < b && b < c, "oldest first");
         assert!(out.contains("The last answer: last answer"));
-        assert!(!out.contains("first answer"), "only the answer that still stands");
+        assert!(
+            !out.contains("first answer"),
+            "only the answer that still stands"
+        );
     }
 
     fn shot(note: &str) -> AgentMsg {
@@ -48710,13 +54130,22 @@ mod handoff_tests {
     fn a_working_state_nothing_backs_up_stops_counting() {
         let now = now_secs();
         // a turn that said something a minute ago is a turn that is running
-        assert_eq!(live_state(Some(AgentState::Working), now - 60), Some(AgentState::Working));
+        assert_eq!(
+            live_state(Some(AgentState::Working), now - 60),
+            Some(AgentState::Working)
+        );
         // one that has said nothing for half an hour is not
         assert_eq!(live_state(Some(AgentState::Working), now - 1800), None);
         // waiting for an answer prints nothing by definition, and an ending
         // stands until something replaces it
-        assert_eq!(live_state(Some(AgentState::Blocked), now - 1800), Some(AgentState::Blocked));
-        assert_eq!(live_state(Some(AgentState::Done), now - 1800), Some(AgentState::Done));
+        assert_eq!(
+            live_state(Some(AgentState::Blocked), now - 1800),
+            Some(AgentState::Blocked)
+        );
+        assert_eq!(
+            live_state(Some(AgentState::Done), now - 1800),
+            Some(AgentState::Done)
+        );
         assert_eq!(live_state(None, now), None);
     }
 
@@ -48743,8 +54172,16 @@ mod handoff_tests {
         // 2026-11-12 10:05 UTC, read in UTC
         let at = 1_794_477_900;
         assert_eq!(when_label(at, at, 0), "10:05", "today is the clock alone");
-        assert_eq!(when_label(at, at + 2 * 86_400, 0), "Thu 10:05", "this week, the day");
-        assert_eq!(when_label(at, at + 30 * 86_400, 0), "12 Nov 10:05", "older, the date");
+        assert_eq!(
+            when_label(at, at + 2 * 86_400, 0),
+            "Thu 10:05",
+            "this week, the day"
+        );
+        assert_eq!(
+            when_label(at, at + 30 * 86_400, 0),
+            "12 Nov 10:05",
+            "older, the date"
+        );
         assert!(when_label(0, at, 0).is_empty(), "no reading, no label");
         // the step dialog splits the two: a heading per day, a clock per row
         assert_eq!(clock_label(at, 0), "10:05");
@@ -48761,7 +54198,10 @@ mod handoff_tests {
         let now = 1_000_000_000; // 2800 seconds past the hour
         let from = window_from(now);
         assert_eq!(from % 3600, 0, "snapped to an hour");
-        assert!((now - from - 5 * 3600).abs() <= 1800, "five hours, give or take the snap");
+        assert!(
+            (now - from - 5 * 3600).abs() <= 1800,
+            "five hours, give or take the snap"
+        );
     }
 
     #[test]
@@ -48795,7 +54235,10 @@ mod flag_chip_tests {
     fn three_blinks_each_quieter_than_the_last() {
         let peaks: Vec<f32> = [0.1_f32, 0.5, 0.9].iter().map(|t| flag_pulse(*t)).collect();
         assert!(peaks[0] > peaks[1] && peaks[1] > peaks[2], "{peaks:?}");
-        assert!(peaks[2] > 0.2, "the third blink still has to be visible: {peaks:?}");
+        assert!(
+            peaks[2] > 0.2,
+            "the third blink still has to be visible: {peaks:?}"
+        );
         // the troughs between them are dark
         for t in [0.3_f32, 0.7] {
             assert!(flag_pulse(t).abs() < 0.001, "{t} -> {}", flag_pulse(t));
@@ -48831,8 +54274,10 @@ mod kill_tree_tests {
             .args(["-c", "sh -c 'sleep 30 & wait' >/dev/null 2>&1 & echo $!"])
             .output()
             .expect("sh");
-        let pid: u32 =
-            String::from_utf8_lossy(&out.stdout).trim().parse().expect("the detached pid");
+        let pid: u32 = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .expect("the detached pid");
         // the shell has to get as far as forking its background sleep
         let mut tree = Vec::new();
         for _ in 0..100 {
@@ -48843,7 +54288,10 @@ mod kill_tree_tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(tree.first(), Some(&pid), "the root comes first: {tree:?}");
-        assert!(tree.len() >= 2, "the sleep under it is part of the tree: {tree:?}");
+        assert!(
+            tree.len() >= 2,
+            "the sleep under it is part of the tree: {tree:?}"
+        );
 
         // whatever it takes, the tree goes. This one is a background job of a
         // non-interactive shell, so it was handed SIGINT already ignored and
@@ -48880,7 +54328,10 @@ mod thinking_dot_tests {
                 })
                 .unwrap()
         };
-        assert!(lit_at(0) < lit_at(1) && lit_at(1) < lit_at(2), "left to right");
+        assert!(
+            lit_at(0) < lit_at(1) && lit_at(1) < lit_at(2),
+            "left to right"
+        );
 
         // and the beat between passes is a beat, not a pause anyone sits through
         let dark = (0..1000)
@@ -48890,7 +54341,10 @@ mod thinking_dot_tests {
             })
             .count();
         let ms = dark as u64 * THINK_MS / 1000;
-        assert!((40..260).contains(&ms), "the row rests for {ms}ms between passes");
+        assert!(
+            (40..260).contains(&ms),
+            "the row rests for {ms}ms between passes"
+        );
     }
 }
 
@@ -48898,31 +54352,46 @@ mod thinking_dot_tests {
 mod switcher_grid_tests {
     use super::*;
 
-    /// Rows fill a column before the next one is started, the columns come out
-    /// the same height, and the free ones are simply last in that flow.
+    /// Rows fill a column before the next one is started, and the free ones
+    /// are a second grid under the busy one rather than rows in the same flow.
     #[test]
-    fn the_rows_fill_the_columns_in_order() {
-        assert_eq!(switcher_columns(3), vec![vec![0, 1, 2]]);
-        // fifteen is three columns of five. Fourteen in one column was taller
-        // than the window, which is the case that started this
-        let three = switcher_columns(15);
-        assert_eq!(three.len(), 3);
-        assert_eq!(three[0], (0..5).collect::<Vec<_>>());
-        assert_eq!(three[1], (5..10).collect::<Vec<_>>());
-        assert_eq!(three[2], (10..15).collect::<Vec<_>>(), "the free ones end up here");
+    fn the_free_ones_are_a_grid_of_their_own() {
+        // fourteen busy is two columns of seven, which is the case that
+        // started this: one column of fourteen was taller than the window
+        let (busy, free) = switcher_grid(14, 1);
+        assert_eq!(
+            busy,
+            vec![(0..7).collect::<Vec<_>>(), (7..14).collect::<Vec<_>>()]
+        );
+        // the free half keeps a column per busy column, so the one free row is
+        // as wide as the busy row above it rather than the width of the panel
+        assert_eq!(free, vec![vec![14], vec![]]);
+        // the column count comes from the longer half: twenty free slots
+        // don't stack up in one column because only two are in flight
+        let (busy, free) = switcher_grid(2, 20);
+        assert_eq!(busy.len(), 3);
+        assert_eq!(free.len(), 3);
+        assert_eq!(free.concat(), (2..22).collect::<Vec<_>>());
+        // either half can be missing
+        assert_eq!(switcher_grid(3, 0), (vec![vec![0, 1, 2]], vec![]));
+        assert_eq!(switcher_grid(0, 2), (vec![], vec![vec![0, 1]]));
         // nothing matching has no columns at all, which the panel has to
         // survive: it drew itself 16px wide the first time round
-        assert!(switcher_columns(0).is_empty());
+        assert_eq!(switcher_grid(0, 0), (vec![], vec![]));
         assert_eq!(switcher_move(&[], 0, 0, 1), 0);
         assert_eq!(switcher_move(&[], 3, 1, 0), 3);
         // past the cap the columns get taller rather than wider
-        let many = switcher_columns(40);
+        let (many, _) = switcher_grid(40, 0);
         assert_eq!(many.len(), SWITCH_MAX_COLS);
-        assert_eq!(many.iter().map(Vec::len).sum::<usize>(), 40);
-        // and whatever the count, every row is in exactly one column, in order
-        for n in 1..60 {
-            let flat: Vec<usize> = switcher_columns(n).concat();
-            assert_eq!(flat, (0..n).collect::<Vec<_>>(), "{n} rows");
+        assert_eq!(many.concat().len(), 40);
+        // and whatever the counts, every row is drawn once, in order
+        for b in 0..20 {
+            for f in 0..8 {
+                let (busy, free) = switcher_grid(b, f);
+                let mut flat = busy.concat();
+                flat.extend(free.concat());
+                assert_eq!(flat, (0..b + f).collect::<Vec<_>>(), "{b} busy, {f} free");
+            }
         }
     }
 
@@ -48930,25 +54399,27 @@ mod switcher_grid_tests {
     /// so no arrow is ever a dead key.
     #[test]
     fn the_arrows_walk_the_grid_as_drawn() {
-        // three columns of five
-        let cols = switcher_columns(15);
-        // down the first column, and round from its end to its start
+        // two columns of seven, with the one free row under the first of them
+        let (busy, free) = switcher_grid(14, 1);
+        let cols = switcher_nav(&busy, &free);
+        assert_eq!(cols[0].len(), 8, "the free row is the foot of its column");
+        assert_eq!(cols[1].len(), 7, "and an empty free column is not a column");
+        // down the first column, past the rule into the free row, and round
         assert_eq!(switcher_move(&cols, 0, 0, 1), 1);
-        assert_eq!(switcher_move(&cols, 4, 0, 1), 0);
-        assert_eq!(switcher_move(&cols, 0, 0, -1), 4);
+        assert_eq!(switcher_move(&cols, 6, 0, 1), 14);
+        assert_eq!(switcher_move(&cols, 14, 0, 1), 0);
+        assert_eq!(switcher_move(&cols, 0, 0, -1), 14);
         // across to the second column, keeping the row
-        assert_eq!(switcher_move(&cols, 2, 1, 0), 7);
-        assert_eq!(switcher_move(&cols, 7, -1, 0), 2);
+        assert_eq!(switcher_move(&cols, 2, 1, 0), 9);
+        assert_eq!(switcher_move(&cols, 9, -1, 0), 2);
         // and right from the last column wraps to the first
-        assert_eq!(switcher_move(&cols, 12, 1, 0), 2);
-        // a short last column clamps the row rather than falling off it:
-        // eleven rows is six and five
-        let short = switcher_columns(11);
-        assert_eq!(short[1].len(), 5);
-        assert_eq!(switcher_move(&short, 5, 1, 0), 10);
+        assert_eq!(switcher_move(&cols, 9, 1, 0), 2);
+        // a shorter column clamps the row rather than falling off it
+        assert_eq!(switcher_move(&cols, 14, 1, 0), 13);
         // one row is one column, and every arrow holds still on it
-        assert_eq!(switcher_move(&switcher_columns(1), 0, 0, 1), 0);
-        assert_eq!(switcher_move(&switcher_columns(1), 0, 1, 0), 0);
+        let one = switcher_nav(&[vec![0]], &[]);
+        assert_eq!(switcher_move(&one, 0, 0, 1), 0);
+        assert_eq!(switcher_move(&one, 0, 1, 0), 0);
         // a selection that isn't in the grid lands on the first row
         assert_eq!(switcher_move(&cols, 99, 0, 1), 0);
     }

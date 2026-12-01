@@ -111,7 +111,9 @@ fn path() -> Option<PathBuf> {
 /// without re-reading the list on every poll.
 pub fn mtime() -> Option<u64> {
     let m = std::fs::metadata(path()?).ok()?.modified().ok()?;
-    m.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
+    m.duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
 }
 
 pub fn load() -> Vec<Todo> {
@@ -152,7 +154,9 @@ pub fn to_json(list: &[Todo]) -> String {
 }
 
 pub fn from_json(body: &str) -> Vec<Todo> {
-    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(body) else { return Vec::new() };
+    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(body) else {
+        return Vec::new();
+    };
     items
         .iter()
         .filter_map(|v| {
@@ -172,14 +176,38 @@ pub fn from_json(body: &str) -> Vec<Todo> {
                     }
                 });
             Some(Todo {
-                id: v.get("id").and_then(|i| i.as_str()).unwrap_or_default().to_string(),
+                id: v
+                    .get("id")
+                    .and_then(|i| i.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
                 text,
-                details: v.get("details").and_then(|d| d.as_str()).unwrap_or("").to_string(),
-                category: v.get("category").and_then(|c| c.as_str()).unwrap_or("").to_string(),
+                details: v
+                    .get("details")
+                    .and_then(|d| d.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                category: v
+                    .get("category")
+                    .and_then(|c| c.as_str())
+                    .unwrap_or("")
+                    .to_string(),
                 status,
-                link: v.get("link").and_then(|l| l.as_str()).unwrap_or("").to_string(),
-                scope: v.get("scope").and_then(|s| s.as_str()).unwrap_or("").to_string(),
-                client: v.get("client").and_then(|c| c.as_str()).unwrap_or("").to_string(),
+                link: v
+                    .get("link")
+                    .and_then(|l| l.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                scope: v
+                    .get("scope")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                client: v
+                    .get("client")
+                    .and_then(|c| c.as_str())
+                    .unwrap_or("")
+                    .to_string(),
                 // the first version tagged each line with the workspace it was
                 // written in; that reads as a group now
                 group: v
@@ -188,7 +216,11 @@ pub fn from_json(body: &str) -> Vec<Todo> {
                     .and_then(|g| g.as_str())
                     .unwrap_or("")
                     .to_string(),
-                origin: v.get("origin").and_then(|o| o.as_str()).unwrap_or("").to_string(),
+                origin: v
+                    .get("origin")
+                    .and_then(|o| o.as_str())
+                    .unwrap_or("")
+                    .to_string(),
                 created: v.get("created").and_then(|c| c.as_u64()).unwrap_or(0),
             })
         })
@@ -315,9 +347,7 @@ pub fn view(list: &[Todo], query: &str, origin: Option<&str>, open_only: bool) -
         // `origin` narrows the list to one workspace. A line with no origin at
         // all (written before TIDE recorded it) belongs everywhere rather than
         // nowhere — hiding it would look like losing it.
-        .filter(|&i| {
-            origin.is_none_or(|o| list[i].origin.is_empty() || list[i].origin == o)
-        })
+        .filter(|&i| origin.is_none_or(|o| list[i].origin.is_empty() || list[i].origin == o))
         .filter(|&i| {
             q.is_empty()
                 || list[i].text.to_lowercase().contains(&q)
@@ -393,7 +423,10 @@ mod tests {
             slug("Move the team handler next to teams", &[]),
             "move-the-team-handler-next-to"
         );
-        assert_eq!(slug("Fix the CLI --watch flag", &[]), "fix-the-cli-watch-flag");
+        assert_eq!(
+            slug("Fix the CLI --watch flag", &[]),
+            "fix-the-cli-watch-flag"
+        );
     }
 
     #[test]
@@ -408,7 +441,19 @@ mod tests {
         for want in ["flaky-test", "flaky-test-2", "flaky-test-3"] {
             let id = slug("Flaky test", &list);
             assert_eq!(id, want);
-            add(&mut list, id, "Flaky test", "", "", Status::Todo, "", "", "", "", "");
+            add(
+                &mut list,
+                id,
+                "Flaky test",
+                "",
+                "",
+                Status::Todo,
+                "",
+                "",
+                "",
+                "",
+                "",
+            );
         }
     }
 
@@ -441,7 +486,10 @@ mod tests {
     #[test]
     fn the_view_puts_open_first_and_newest_on_top() {
         let list = sample();
-        let ids: Vec<&str> = view(&list, "", None, false).iter().map(|&i| list[i].id.as_str()).collect();
+        let ids: Vec<&str> = view(&list, "", None, false)
+            .iter()
+            .map(|&i| list[i].id.as_str())
+            .collect();
         assert_eq!(ids, ["c", "a", "b"]);
     }
 
@@ -451,12 +499,18 @@ mod tests {
     fn open_only_drops_what_is_finished() {
         let mut list = sample();
         list[1].group = "shipped".into();
-        let ids: Vec<&str> =
-            view(&list, "", None, true).iter().map(|&i| list[i].id.as_str()).collect();
+        let ids: Vec<&str> = view(&list, "", None, true)
+            .iter()
+            .map(|&i| list[i].id.as_str())
+            .collect();
         assert_eq!(ids, ["c", "a"]);
         let open_groups = grouped(&list, "", None, true);
         let names: Vec<&str> = open_groups.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, [""], "the group that held only the done line is gone");
+        assert_eq!(
+            names,
+            [""],
+            "the group that held only the done line is gone"
+        );
         // and the filter still applies on top of it
         assert!(view(&list, "changelog", None, true).is_empty());
     }
@@ -466,27 +520,39 @@ mod tests {
     #[test]
     fn the_filter_matches_text_or_scope() {
         let list = sample();
-        let by_text: Vec<&str> = view(&list, "proxy", None, false).iter().map(|&i| list[i].id.as_str()).collect();
+        let by_text: Vec<&str> = view(&list, "proxy", None, false)
+            .iter()
+            .map(|&i| list[i].id.as_str())
+            .collect();
         assert_eq!(by_text, ["a"]);
         // what an agent wrote into the details is searchable too
         let mut with_details = list.clone();
         with_details[1].details = "the 6.4 backport needs it".into();
-        let by_details: Vec<&str> =
-            view(&with_details, "backport", None, false).iter().map(|&i| with_details[i].id.as_str()).collect();
+        let by_details: Vec<&str> = view(&with_details, "backport", None, false)
+            .iter()
+            .map(|&i| with_details[i].id.as_str())
+            .collect();
         assert_eq!(by_details, ["b"]);
-        let by_scope: Vec<&str> = view(&list, "sdk", None, false).iter().map(|&i| list[i].id.as_str()).collect();
+        let by_scope: Vec<&str> = view(&list, "sdk", None, false)
+            .iter()
+            .map(|&i| list[i].id.as_str())
+            .collect();
         assert_eq!(by_scope, ["c"]);
         let mut with_client = list.clone();
         with_client[1].client = "Acme".into();
-        let by_client: Vec<&str> =
-            view(&with_client, "acme", None, false).iter().map(|&i| with_client[i].id.as_str()).collect();
+        let by_client: Vec<&str> = view(&with_client, "acme", None, false)
+            .iter()
+            .map(|&i| with_client[i].id.as_str())
+            .collect();
         assert_eq!(by_client, ["b"]);
         // and the workspace it came out of, which nobody types but everybody
         // wants back later
         let mut with_origin = list.clone();
         with_origin[2].origin = "wby-next4".into();
-        let by_origin: Vec<&str> =
-            view(&with_origin, "next4", None, false).iter().map(|&i| with_origin[i].id.as_str()).collect();
+        let by_origin: Vec<&str> = view(&with_origin, "next4", None, false)
+            .iter()
+            .map(|&i| with_origin[i].id.as_str())
+            .collect();
         assert_eq!(by_origin, ["c"]);
         assert!(view(&list, "nothing here", None, false).is_empty());
     }
@@ -515,9 +581,24 @@ mod tests {
         assert_eq!(added.category, "fix");
         assert_eq!(added.client, "Acme");
         assert_eq!(added.group, "license flags");
-        assert_eq!(added.origin, "wby-next4", "where it was written, recorded for you");
+        assert_eq!(
+            added.origin, "wby-next4",
+            "where it was written, recorded for you"
+        );
         assert!(
-            !add(&mut list, "e".into(), "  ", "", "", Status::Todo, "", "", "", "", ""),
+            !add(
+                &mut list,
+                "e".into(),
+                "  ",
+                "",
+                "",
+                Status::Todo,
+                "",
+                "",
+                "",
+                "",
+                ""
+            ),
             "blank isn't a task"
         );
         assert_eq!(open_count(&list), 3);
@@ -529,7 +610,11 @@ mod tests {
         assert_eq!(list.last().unwrap().status, Status::Done);
         assert_eq!(open_count(&list), 2);
         advance(&mut list, "d");
-        assert_eq!(list.last().unwrap().status, Status::Todo, "and around again");
+        assert_eq!(
+            list.last().unwrap().status,
+            Status::Todo,
+            "and around again"
+        );
         set_status(&mut list, "d", Status::Done);
         remove(&mut list, "a");
         assert_eq!(clear_done(&mut list), 2, "the ticked ones go");
@@ -541,7 +626,10 @@ mod tests {
     fn the_view_leads_with_what_is_under_way() {
         let mut list = sample();
         set_status(&mut list, "a", Status::Doing);
-        let ids: Vec<&str> = view(&list, "", None, false).iter().map(|&i| list[i].id.as_str()).collect();
+        let ids: Vec<&str> = view(&list, "", None, false)
+            .iter()
+            .map(|&i| list[i].id.as_str())
+            .collect();
         assert_eq!(ids, ["a", "c", "b"]);
     }
 
@@ -578,11 +666,19 @@ mod tests {
         let mut list = sample();
         list[0].origin = "wby-next4".into();
         list[1].origin = "wby-next12".into();
-        let here: Vec<&str> =
-            view(&list, "", Some("wby-next4"), false).iter().map(|&i| list[i].id.as_str()).collect();
-        assert_eq!(here, ["c", "a"], "this workspace's, plus the one with no origin");
-        let there: Vec<&str> =
-            view(&list, "", Some("wby-next12"), false).iter().map(|&i| list[i].id.as_str()).collect();
+        let here: Vec<&str> = view(&list, "", Some("wby-next4"), false)
+            .iter()
+            .map(|&i| list[i].id.as_str())
+            .collect();
+        assert_eq!(
+            here,
+            ["c", "a"],
+            "this workspace's, plus the one with no origin"
+        );
+        let there: Vec<&str> = view(&list, "", Some("wby-next12"), false)
+            .iter()
+            .map(|&i| list[i].id.as_str())
+            .collect();
         assert_eq!(there, ["c", "b"]);
     }
 

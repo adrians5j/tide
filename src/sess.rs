@@ -69,7 +69,11 @@ pub fn remember(id: &str, why: &str) {
 
 /// The write, without the disk.
 pub fn put(list: &mut Vec<Spawned>, id: &str, why: &str) {
-    let row = Spawned { id: id.to_string(), why: why.to_string(), when: now() };
+    let row = Spawned {
+        id: id.to_string(),
+        why: why.to_string(),
+        when: now(),
+    };
     match list.iter_mut().find(|s| s.id == id) {
         Some(slot) => *slot = row,
         None => list.push(row),
@@ -127,7 +131,9 @@ pub fn to_json(list: &[Spawned]) -> String {
 }
 
 pub fn from_json(body: &str) -> Vec<Spawned> {
-    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(body) else { return Vec::new() };
+    let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(body) else {
+        return Vec::new();
+    };
     items
         .iter()
         .filter_map(|v| {
@@ -137,7 +143,11 @@ pub fn from_json(body: &str) -> Vec<Spawned> {
             }
             Some(Spawned {
                 id,
-                why: v.get("why").and_then(|w| w.as_str()).unwrap_or_default().to_string(),
+                why: v
+                    .get("why")
+                    .and_then(|w| w.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
                 when: v.get("when").and_then(|w| w.as_u64()).unwrap_or(0),
             })
         })
@@ -155,8 +165,14 @@ mod tests {
         let mut list = Vec::new();
         put(&mut list, "abc123", "footprint");
         put(&mut list, "def456", "code rabbit");
-        assert_eq!(why(&list, "abc123", "Branch review against origin/next").as_deref(), Some("footprint"));
-        assert_eq!(why(&list, "def456", "whatever the adapter called it").as_deref(), Some("code rabbit"));
+        assert_eq!(
+            why(&list, "abc123", "Branch review against origin/next").as_deref(),
+            Some("footprint")
+        );
+        assert_eq!(
+            why(&list, "def456", "whatever the adapter called it").as_deref(),
+            Some("code rabbit")
+        );
         // one of yours, with nothing in its title to suggest otherwise
         assert!(why(&list, "ghi789", "Gym location race condition fix").is_none());
     }
@@ -176,7 +192,11 @@ mod tests {
     fn the_oldest_rows_are_the_ones_dropped() {
         let mut list = Vec::new();
         for i in 0..KEEP + 5 {
-            list.push(Spawned { id: format!("s{i}"), why: "footprint".into(), when: i as u64 });
+            list.push(Spawned {
+                id: format!("s{i}"),
+                why: "footprint".into(),
+                when: i as u64,
+            });
         }
         put(&mut list, "newest", "code style");
         assert_eq!(list.len(), KEEP);
@@ -219,8 +239,16 @@ mod tests {
     #[test]
     fn the_list_survives_the_round_trip() {
         let list = vec![
-            Spawned { id: "abc".into(), why: "footprint".into(), when: 100 },
-            Spawned { id: "def".into(), why: String::new(), when: 200 },
+            Spawned {
+                id: "abc".into(),
+                why: "footprint".into(),
+                when: 100,
+            },
+            Spawned {
+                id: "def".into(),
+                why: String::new(),
+                when: 200,
+            },
         ];
         assert_eq!(from_json(&to_json(&list)), list);
         assert!(from_json("not json").is_empty());
