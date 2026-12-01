@@ -28269,25 +28269,6 @@ impl Storm {
                         })
                         .child(
                             div()
-                                .id("card-diff")
-                                .flex_shrink_0()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded_md()
-                                .cursor_pointer()
-                                .text_size(px(11.))
-                                .border_1()
-                                .border_color(rgb(BORDER))
-                                .text_color(rgb(MUTED))
-                                .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
-                                .child("diff")
-                                .tooltip(tip("Open this file in the diff window  (⌘D)"))
-                                .on_click(cx.listener(|this, _e, window, cx| {
-                                    this.diff_stop_file(window, cx)
-                                })),
-                        )
-                        .child(
-                            div()
                                 .id("card-clarify")
                                 .flex_shrink_0()
                                 .px_2()
