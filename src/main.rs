@@ -41013,12 +41013,6 @@ impl Workspace {
         out
     }
 
-    /// The columns the switcher draws, as positions into `filtered`.
-    fn switcher_grid(&self, filtered: &[usize], cx: &App) -> Vec<Vec<usize>> {
-        let free: Vec<bool> = filtered.iter().map(|&i| self.ws_is_free(i, cx)).collect();
-        switcher_columns(&free)
-    }
-
     /// True when nobody is on this workspace: it's a slot to claim, not work in
     /// progress. Free ones sort to the end of the switcher — they're what you
     /// scan for when you want somewhere to start, and clutter otherwise.
@@ -41067,7 +41061,7 @@ impl Workspace {
                     "left" => (-1, 0),
                     _ => (1, 0),
                 };
-                let cols = self.switcher_grid(&filtered, cx);
+                let cols = switcher_columns(filtered.len());
                 self.switcher_sel = switcher_move(&cols, self.switcher_sel, dx, dy);
                 cx.notify();
             }
@@ -42059,17 +42053,16 @@ impl Render for Workspace {
             }
             let win = window.viewport_size();
             let filtered = self.switcher_matches(cx);
-            // busy workspaces down one column at a time, free ones in a column
-            // of their own: fourteen in flight was a list taller than the window
-            let cols = self.switcher_grid(&filtered, cx);
-            let has_free = filtered.iter().any(|&i| self.ws_is_free(i, cx));
-            let busy_cols = cols.len().saturating_sub(usize::from(has_free));
+            // down one column at a time, free ones last: fourteen in flight
+            // was a list taller than the window
+            let cols = switcher_columns(filtered.len());
+            // which rows are free, so the rule knows where they start
+            let free: Vec<bool> = filtered.iter().map(|&i| self.ws_is_free(i, cx)).collect();
+            let any_busy = free.first().is_some_and(|f| !*f);
             // never narrower than one column: a filter that matches nothing has
             // no columns at all, and the panel drew as a blue thread down the
             // middle of the window
-            let w = (busy_cols as f32 * SWITCH_COL_W
-                + if has_free { SWITCH_FREE_W + 17.0 } else { 0.0 }
-                + 16.0)
+            let w = (cols.len() as f32 * SWITCH_COL_W + 16.0)
                 .max(SWITCH_COL_W)
                 .min(f32::from(win.width) - 48.0);
             // The panel is anchored (fixed top, so the input never moves under the
@@ -42332,26 +42325,24 @@ impl Render for Workspace {
                         .into_any_element(),
                 );
             }
-            // the rows dealt out, with a rule standing between what is in
-            // flight and what is free to claim
+            // the rows dealt out, with a rule across the column where the
+            // free ones start
             let mut rows: Vec<Option<AnyElement>> = rows.into_iter().map(Some).collect();
             let mut grid = div().flex().flex_row().items_start().gap_0().px_2().pb_2();
-            for (c, col) in cols.iter().enumerate() {
-                let is_free_col = has_free && c + 1 == cols.len();
-                if is_free_col && c > 0 {
-                    grid = grid.child(div().w(px(1.)).self_stretch().my_1().mx_2().bg(rgb(SEPARATOR)));
-                }
-                let mut column = div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .px_1()
-                    .when(is_free_col, |d| d.flex_shrink_0().w(px(SWITCH_FREE_W - 16.0)))
-                    // busy columns share what the panel has, so a panel the
-                    // window has capped gives three narrower columns rather
-                    // than three that run off the end of it
-                    .when(!is_free_col, |d| d.flex_1().min_w(px(0.)));
+            for col in &cols {
+                // the columns share what the panel has, so a panel the window
+                // has capped gives three narrower columns rather than three
+                // that run off the end of it
+                let mut column =
+                    div().flex().flex_col().gap_1().px_1().flex_1().min_w(px(0.));
+                let mut ruled = false;
                 for pos in col {
+                    // what is in flight above, what is free to claim below
+                    if any_busy && !ruled && free.get(*pos).copied().unwrap_or(false) {
+                        ruled = true;
+                        column = column
+                            .child(div().h(px(1.)).self_stretch().my_1().bg(rgb(SEPARATOR)));
+                    }
                     if let Some(row) = rows.get_mut(*pos).and_then(Option::take) {
                         column = column.child(row);
                     }
@@ -42493,35 +42484,28 @@ impl Render for Workspace {
 /// TIDE opens in, and a count that doesn't move means the list a workspace is
 /// in doesn't change shape as the window is resized.
 const SWITCH_COL_ROWS: usize = 7;
-/// Busy columns at most, so the panel can't grow wider than a laptop screen.
+/// Columns at most, so the panel can't grow wider than a laptop screen.
 /// Past this the columns get taller and the list scrolls, as it used to.
 const SWITCH_MAX_COLS: usize = 3;
-/// How wide a column of busy workspaces wants to be, and the narrower free
-/// column. A free row has no branch chips and no pull request number on it.
+/// How wide a column wants to be.
 ///
-/// The busy ones are what the panel asks for, not what it gets: the panel is
-/// capped at the window, and the columns share whatever is left, so three
-/// columns on a small screen are three narrow ones rather than three that
-/// hang off the edge.
+/// It is what the panel asks for, not what it gets: the panel is capped at the
+/// window, and the columns share whatever is left, so three columns on a small
+/// screen are three narrow ones rather than three that hang off the edge.
 const SWITCH_COL_W: f32 = 500.0;
-const SWITCH_FREE_W: f32 = 250.0;
 
-/// How the switcher lays its rows out: the busy ones down one column at a
-/// time, then the free ones in a column of their own.
+/// How the switcher lays `n` rows out: down one column at a time, balanced so
+/// the columns come out the same height.
 ///
-/// `free` is one flag per row, in the order the switcher lists them, which
-/// already has the free ones last. The result holds positions into that list,
-/// so the only thing the caller has to know is which column is which.
-fn switcher_columns(free: &[bool]) -> Vec<Vec<usize>> {
-    let busy = free.iter().take_while(|f| !**f).count();
-    let cols = busy.div_ceil(SWITCH_COL_ROWS).clamp(1, SWITCH_MAX_COLS);
-    let per = busy.div_ceil(cols).max(1);
+/// The free workspaces are already last in the list the caller hands over, so
+/// they fall to the bottom of the flow without this knowing which is which.
+/// The result holds positions into that list.
+fn switcher_columns(n: usize) -> Vec<Vec<usize>> {
+    let cols = n.div_ceil(SWITCH_COL_ROWS).clamp(1, SWITCH_MAX_COLS);
+    let per = n.div_ceil(cols).max(1);
     let mut out: Vec<Vec<usize>> =
-        (0..cols).map(|c| (c * per..((c + 1) * per).min(busy)).collect::<Vec<_>>()).collect();
+        (0..cols).map(|c| (c * per..((c + 1) * per).min(n)).collect::<Vec<_>>()).collect();
     out.retain(|c| !c.is_empty());
-    if busy < free.len() {
-        out.push((busy..free.len()).collect());
-    }
     out
 }
 
@@ -48914,52 +48898,57 @@ mod thinking_dot_tests {
 mod switcher_grid_tests {
     use super::*;
 
-    fn flags(busy: usize, free: usize) -> Vec<bool> {
-        (0..busy + free).map(|i| i >= busy).collect()
-    }
-
-    /// Busy workspaces fill a column before starting the next, and the free
-    /// ones get a column to themselves however many columns came before.
+    /// Rows fill a column before the next one is started, the columns come out
+    /// the same height, and the free ones are simply last in that flow.
     #[test]
-    fn the_free_ones_get_their_own_column() {
-        assert_eq!(switcher_columns(&flags(3, 0)), vec![vec![0, 1, 2]]);
-        // fourteen busy is two columns of seven, which is the case that
-        // started this: one column of fourteen was taller than the window
-        let two = switcher_columns(&flags(14, 1));
-        assert_eq!(two.len(), 3);
-        assert_eq!(two[0], (0..7).collect::<Vec<_>>());
-        assert_eq!(two[1], (7..14).collect::<Vec<_>>());
-        assert_eq!(two[2], vec![14], "the free one, on its own");
-        // and with nothing busy the free column is the only one
-        assert_eq!(switcher_columns(&flags(0, 2)), vec![vec![0, 1]]);
+    fn the_rows_fill_the_columns_in_order() {
+        assert_eq!(switcher_columns(3), vec![vec![0, 1, 2]]);
+        // fifteen is three columns of five. Fourteen in one column was taller
+        // than the window, which is the case that started this
+        let three = switcher_columns(15);
+        assert_eq!(three.len(), 3);
+        assert_eq!(three[0], (0..5).collect::<Vec<_>>());
+        assert_eq!(three[1], (5..10).collect::<Vec<_>>());
+        assert_eq!(three[2], (10..15).collect::<Vec<_>>(), "the free ones end up here");
         // nothing matching has no columns at all, which the panel has to
         // survive: it drew itself 16px wide the first time round
-        assert!(switcher_columns(&flags(0, 0)).is_empty());
+        assert!(switcher_columns(0).is_empty());
         assert_eq!(switcher_move(&[], 0, 0, 1), 0);
         assert_eq!(switcher_move(&[], 3, 1, 0), 3);
         // past the cap the columns get taller rather than wider
-        let many = switcher_columns(&flags(40, 0));
+        let many = switcher_columns(40);
         assert_eq!(many.len(), SWITCH_MAX_COLS);
         assert_eq!(many.iter().map(Vec::len).sum::<usize>(), 40);
+        // and whatever the count, every row is in exactly one column, in order
+        for n in 1..60 {
+            let flat: Vec<usize> = switcher_columns(n).concat();
+            assert_eq!(flat, (0..n).collect::<Vec<_>>(), "{n} rows");
+        }
     }
 
     /// Up and down stay in a column, left and right change column. Both wrap,
     /// so no arrow is ever a dead key.
     #[test]
     fn the_arrows_walk_the_grid_as_drawn() {
-        let cols = switcher_columns(&flags(14, 1));
+        // three columns of five
+        let cols = switcher_columns(15);
         // down the first column, and round from its end to its start
         assert_eq!(switcher_move(&cols, 0, 0, 1), 1);
-        assert_eq!(switcher_move(&cols, 6, 0, 1), 0);
-        assert_eq!(switcher_move(&cols, 0, 0, -1), 6);
+        assert_eq!(switcher_move(&cols, 4, 0, 1), 0);
+        assert_eq!(switcher_move(&cols, 0, 0, -1), 4);
         // across to the second column, keeping the row
-        assert_eq!(switcher_move(&cols, 2, 1, 0), 9);
-        assert_eq!(switcher_move(&cols, 9, -1, 0), 2);
-        // into the free column, which is one row long, so the row clamps
-        assert_eq!(switcher_move(&cols, 11, 1, 0), 14);
+        assert_eq!(switcher_move(&cols, 2, 1, 0), 7);
+        assert_eq!(switcher_move(&cols, 7, -1, 0), 2);
         // and right from the last column wraps to the first
-        assert_eq!(switcher_move(&cols, 14, 1, 0), 0);
-        assert_eq!(switcher_move(&cols, 14, 0, 1), 14, "a column of one holds still");
+        assert_eq!(switcher_move(&cols, 12, 1, 0), 2);
+        // a short last column clamps the row rather than falling off it:
+        // eleven rows is six and five
+        let short = switcher_columns(11);
+        assert_eq!(short[1].len(), 5);
+        assert_eq!(switcher_move(&short, 5, 1, 0), 10);
+        // one row is one column, and every arrow holds still on it
+        assert_eq!(switcher_move(&switcher_columns(1), 0, 0, 1), 0);
+        assert_eq!(switcher_move(&switcher_columns(1), 0, 1, 0), 0);
         // a selection that isn't in the grid lands on the first row
         assert_eq!(switcher_move(&cols, 99, 0, 1), 0);
     }
