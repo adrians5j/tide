@@ -42933,7 +42933,7 @@ impl Storm {
         // reading that starts on slide one skips the part written to be read
         // when you only read one part.
         if pos < lead {
-            return self.brief_stage_wrap(pos, Self::brief_stage_tldr(&brief.tldr));
+            return self.brief_stage_wrap(pos, self.brief_stage_tldr(&brief.tldr, cx));
         }
         let ix = pos - lead;
         let Some(slide) = brief.slides.get(ix) else {
@@ -42980,7 +42980,7 @@ impl Storm {
 
     /// The opening card: the short version, at the size the slides are read
     /// at rather than the size the deck squeezes it to.
-    fn brief_stage_tldr(lines: &[String]) -> Div {
+    fn brief_stage_tldr(&self, lines: &[String], cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
@@ -43002,6 +43002,13 @@ impl Storm {
                         .min_w(px(0.))
                         .child(md_text(&tldr_md(lines), 17., TEXT)),
                 ),
+            )
+            // the way to the lines, at the top of the reading rather than
+            // only at the end of it: the short version is often all you want
+            // of the brief, and the code is what you wanted it for
+            .children(
+                self.brief_tour_button("brief-tldr-tour", cx)
+                    .map(|b| div().flex().flex_row().items_center().gap_2().child(b)),
             )
     }
 
@@ -43342,33 +43349,6 @@ impl Storm {
     /// want next is the code, and a brief deliberately has no line numbers in
     /// it, so the tour is the door out of here.
     fn brief_end(&self, cx: &mut Context<Self>) -> Div {
-        let brief = self.tabs.get(self.active).and_then(|t| t.brief.clone());
-        let pr = brief.as_ref().and_then(|b| b.pr);
-        let base = self.pr_base.clone();
-        // there is a tour of this change already, so the button walks it
-        // rather than asking for another one
-        let has_tour = pr.is_some_and(|p| self.tour_of(p).is_some());
-        // one is being written right now: the button stops looking like a
-        // button, the way Merge does while GitHub is merging, so the second
-        // press has nowhere to land
-        let building = pr.and_then(|p| self.pr_reading_building(p)).is_some();
-        let button = move |key: &'static str, label: &'static str, lit: u32| {
-            div()
-                .id(key)
-                .flex_shrink_0()
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .text_size(px(12.))
-                .border_1()
-                .border_color(rgb(if building { BG } else { BORDER }))
-                .text_color(rgb(if building { LINE_NUMBER } else { MUTED }))
-                .when(!building, |d| {
-                    d.cursor_pointer()
-                        .hover(move |s| s.bg(rgb(HOVER)).text_color(rgb(lit)))
-                })
-                .child(label)
-        };
         div()
             .pt_8()
             .pl(px(40.))
@@ -43381,33 +43361,62 @@ impl Storm {
                     .text_color(rgb(LINE_NUMBER))
                     .child("end of the brief"),
             )
-            .when_some(pr, |d, p| {
-                let tour_base = base.clone();
-                d.child(
-                    div().flex().flex_row().items_center().gap_2().child(
-                        button(
-                            "brief-end-tour",
-                            if building {
-                                "Code tour…"
-                            } else {
-                                "Code tour"
-                            },
-                            TOUR_MARK,
-                        )
-                        .tooltip(tip(if building {
-                            "The agent is building it now"
-                        } else if has_tour {
-                            "Walk the tour of this change, stop by stop"
-                        } else {
-                            "Ask for a tour of this change: the same code, \
-                                 walked stop by stop"
-                        }))
-                        .on_click(cx.listener(move |this, _e, _w, cx| {
-                            this.walk_pr_tour(p, tour_base.clone(), cx)
-                        })),
-                    ),
+            .children(
+                self.brief_tour_button("brief-end-tour", cx)
+                    .map(|b| div().flex().flex_row().items_center().gap_2().child(b)),
+            )
+    }
+
+    /// The door out of the brief and into the code. A brief names no line on
+    /// purpose, so when you want the lines this is the way to them: it walks
+    /// the tour of this change when there is one, and asks for one when there
+    /// isn't.
+    ///
+    /// It takes its own id because it is drawn in two places, at the end of
+    /// the deck and on the card that opens a presentation, and an element id
+    /// has to be unique in a frame.
+    fn brief_tour_button(&self, key: &'static str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pr = self.tabs.get(self.active)?.brief.as_ref()?.pr?;
+        let base = self.pr_base.clone();
+        // there is a tour of this change already, so the button walks it
+        // rather than asking for another one
+        let has_tour = self.tour_of(pr).is_some();
+        // one is being written right now: the button stops looking like a
+        // button, the way Merge does while GitHub is merging, so the second
+        // press has nowhere to land
+        let building = self.pr_reading_building(pr).is_some();
+        Some(
+            div()
+                .id(key)
+                .flex_shrink_0()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .text_size(px(12.))
+                .border_1()
+                .border_color(rgb(if building { BG } else { BORDER }))
+                .text_color(rgb(if building { LINE_NUMBER } else { MUTED }))
+                .when(!building, |d| {
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TOUR_MARK)))
+                })
+                .child(if building {
+                    "Code tour\u{2026}"
+                } else {
+                    "Code tour"
+                })
+                .tooltip(tip(if building {
+                    "The agent is building it now"
+                } else if has_tour {
+                    "Walk the tour of this change, stop by stop"
+                } else {
+                    "Ask for a tour of this change: the same code, walked stop by stop"
+                }))
+                .on_click(
+                    cx.listener(move |this, _e, _w, cx| this.walk_pr_tour(pr, base.clone(), cx)),
                 )
-            })
+                .into_any_element(),
+        )
     }
 
     /// What has been asked under this slide and what came back. The answers
