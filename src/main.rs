@@ -6532,20 +6532,34 @@ fn brief_read_carried(old: &Brief, fresh: &[Slide]) -> HashSet<usize> {
         .collect()
 }
 
+/// The TL;DR as a markdown list, which is how both readings of it draw the
+/// lines: hand-laying a dot beside a text box has to get the flex sizing
+/// exactly right, and the markdown renderer already has.
+fn tldr_md(lines: &[String]) -> String {
+    lines
+        .iter()
+        .map(|l| format!("- {l}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Where a step in the presentation lands, and which slide it leaves behind to
-/// be marked read. `None` when it leaves none.
+/// be marked read. Both are positions over `total`, where the first `lead` of
+/// them are the TL;DR rather than slides; the slide left behind is numbered
+/// from the slides.
 ///
 /// Going forward always leaves one behind, including at the end of the deck
 /// where there is nowhere to land. Reaching the end of the last slide is what
 /// reading it means, and there is no sixth slide to step onto to say so.
-/// Going back leaves nothing: you are going back to read it again.
-fn brief_step_to(at: usize, n: usize, by: i32) -> (usize, Option<usize>) {
-    if n == 0 {
+/// Nothing is left behind by going back, which is going back to read it
+/// again, or by stepping off the TL;DR, which is not a slide.
+fn brief_step_to(at: usize, total: usize, lead: usize, by: i32) -> (usize, Option<usize>) {
+    if total == 0 {
         return (0, None);
     }
-    let at = at.min(n - 1);
-    let to = (at as i32 + by).clamp(0, n as i32 - 1) as usize;
-    (to, (by > 0).then_some(at))
+    let at = at.min(total - 1);
+    let to = (at as i32 + by).clamp(0, total as i32 - 1) as usize;
+    (to, (by > 0 && at >= lead).then(|| at - lead))
 }
 
 /// How a brief is written and posted.
@@ -11169,8 +11183,10 @@ struct Storm {
     /// A slide gets the whole pane, which is room the deck never has, and
     /// moving on is what marks the one behind you read.
     brief_present: bool,
-    /// Which slide the presentation is on.
-    brief_at: usize,
+    /// Where the presentation is: the TL;DR is position zero when there is
+    /// one, and the slides follow it. The same numbering the deck's children
+    /// have, so going in and out of the mode keeps your place.
+    brief_pos: usize,
     /// The presentation's own scroll, so a slide with a diagram and a thread
     /// under it can still be read, and so moving on starts at the top.
     brief_stage: gpui::ScrollHandle,
@@ -11878,7 +11894,7 @@ impl Storm {
             pkg_names: HashMap::new(),
             brief_scroll: gpui::ScrollHandle::new(),
             brief_present: false,
-            brief_at: 0,
+            brief_pos: 0,
             brief_stage: gpui::ScrollHandle::new(),
             reading: None,
             reading_key: None,
@@ -35031,6 +35047,12 @@ impl Storm {
     /// key that only worked once the tour was already on screen, and the only
     /// way to get it there was through the brief.
     fn act_walk_next(&mut self, _: &WalkNext, window: &mut Window, cx: &mut Context<Self>) {
+        // presenting a brief, these are its keys: they step whatever is being
+        // read, and opening a tour over the top of it is not that
+        if self.brief_presented() {
+            self.brief_step(1, cx);
+            return;
+        }
         if self.walk.is_none() && self.tour.is_some() {
             self.open_tour(false, cx);
             return;
@@ -35039,6 +35061,10 @@ impl Storm {
     }
 
     fn act_walk_prev(&mut self, _: &WalkPrev, window: &mut Window, cx: &mut Context<Self>) {
+        if self.brief_presented() {
+            self.brief_step(-1, cx);
+            return;
+        }
         self.step_walk(-1, window, cx);
     }
 
@@ -35332,7 +35358,7 @@ impl Storm {
         let path = PathBuf::from(&name);
         self.brief_seen.clear(); // a new deck reveals itself again
         self.brief_unfold.clear();
-        self.brief_at = 0;
+        self.brief_pos = 0;
         self.brief_ask_at = None;
         // what was asked under these slides before TIDE was last closed. The
         // live map wins where both have a thread: it is this run's
@@ -35389,27 +35415,23 @@ impl Storm {
         )
     }
 
-    /// Switch between the scrolling deck and one slide at a time.
+    /// Switch between the scrolling deck and one card at a time.
     ///
-    /// The mode changes and the place doesn't: going in starts on the slide
-    /// the deck was showing, and coming out scrolls the deck to the slide you
-    /// were on.
+    /// The mode changes and the place doesn't. A position is the same thing in
+    /// both readings — the deck's children are the TL;DR and then the slides,
+    /// in that order — so going in starts on what the deck was showing and
+    /// coming out scrolls the deck back to it.
     fn brief_presenting(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.brief_present == on {
             return;
         }
-        let lead = self.brief_lead();
-        let n = self.brief_len();
+        let total = self.brief_lead() + self.brief_len();
         self.brief_present = on;
         if on {
-            self.brief_at = self
-                .brief_scroll
-                .top_item()
-                .saturating_sub(lead)
-                .min(n.saturating_sub(1));
+            self.brief_pos = self.brief_scroll.top_item().min(total.saturating_sub(1));
             self.brief_stage.set_offset(gpui::point(px(0.), px(0.)));
         } else {
-            self.brief_scroll.scroll_to_item(self.brief_at + lead);
+            self.brief_scroll.scroll_to_item(self.brief_pos);
         }
         self.md_focus_pending = true;
         cx.notify();
@@ -35422,19 +35444,26 @@ impl Storm {
     /// last slide has nowhere to step, so pressing on at the end of it is what
     /// marks that one instead.
     fn brief_step(&mut self, by: i32, cx: &mut Context<Self>) {
-        let n = self.brief_len();
-        if n == 0 {
+        let lead = self.brief_lead();
+        let total = lead + self.brief_len();
+        if total == 0 {
             return;
         }
-        let (to, behind) = brief_step_to(self.brief_at, n, by);
+        let (to, behind) = brief_step_to(self.brief_pos, total, lead, by);
         if let Some(ix) = behind {
             self.mark_slide_read(ix, true, cx);
         }
-        if to != self.brief_at {
-            self.brief_at = to;
+        if to != self.brief_pos {
+            self.brief_pos = to;
             self.brief_stage.set_offset(gpui::point(px(0.), px(0.)));
         }
         cx.notify();
+    }
+
+    /// True while a brief is the tab on screen and has the pane to itself.
+    /// What ⌥[ and ⌥] mean depends on it: they walk whatever is being read.
+    fn brief_presented(&self) -> bool {
+        self.brief_present && self.brief_len() > 0
     }
 
     /// The brief's keys. The arrows only mean anything while a slide has the
@@ -42736,7 +42765,7 @@ impl Storm {
                         .child(if on { "Deck" } else { "Present" })
                         .tooltip(tip(match on {
                             true => "Back to the deck, on this slide  \u{b7}  esc",
-                            false => "One slide at a time  \u{b7}  p, then \u{2190} \u{2192}",
+                            false => "One slide at a time  \u{b7}  p, then \u{2325}[ and \u{2325}]",
                         }))
                         .on_click(
                             cx.listener(move |this, _e, _w, cx| this.brief_presenting(!on, cx)),
@@ -42897,8 +42926,16 @@ impl Storm {
     /// it, so the gutter the deck needs for a number and a checkbox is room
     /// the prose gets instead.
     fn brief_stage_view(&self, brief: &Brief, pr: u64, cx: &mut Context<Self>) -> AnyElement {
+        let lead = usize::from(!brief.tldr.is_empty());
         let n = brief.slides.len();
-        let ix = self.brief_at.min(n.saturating_sub(1));
+        let pos = self.brief_pos.min((lead + n).saturating_sub(1));
+        // the TL;DR opens the presentation the way it opens the deck. A
+        // reading that starts on slide one skips the part written to be read
+        // when you only read one part.
+        if pos < lead {
+            return self.brief_stage_wrap(pos, Self::brief_stage_tldr(&brief.tldr));
+        }
+        let ix = pos - lead;
         let Some(slide) = brief.slides.get(ix) else {
             return div().into_any_element();
         };
@@ -42938,8 +42975,41 @@ impl Storm {
         if ix + 1 == n {
             body = body.child(self.brief_end(cx));
         }
+        self.brief_stage_wrap(pos, body)
+    }
+
+    /// The opening card: the short version, at the size the slides are read
+    /// at rather than the size the deck squeezes it to.
+    fn brief_stage_tldr(lines: &[String]) -> Div {
         div()
-            .id(("brief-stage", ix))
+            .flex()
+            .flex_col()
+            .gap_5()
+            .max_w(px(860.))
+            .child(
+                div()
+                    .max_w(px(820.))
+                    .min_w(px(0.))
+                    .text_size(px(30.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(TEXT))
+                    .child("The short of it"),
+            )
+            .child(
+                div().pl_3().border_l_2().border_color(rgb(ACCENT)).child(
+                    div()
+                        .max_w(px(760.))
+                        .min_w(px(0.))
+                        .child(md_text(&tldr_md(lines), 17., TEXT)),
+                ),
+            )
+    }
+
+    /// The scrolling box every card is read in, and the fade that plays when
+    /// the card under it changes.
+    fn brief_stage_wrap(&self, pos: usize, body: Div) -> AnyElement {
+        div()
+            .id(("brief-stage", pos))
             .flex()
             .flex_col()
             .flex_grow(1.0)
@@ -42950,7 +43020,7 @@ impl Storm {
             .pt(px(40.))
             .pb(px(80.))
             .child(body.with_animation(
-                ("brief-stage-in", ix),
+                ("brief-stage-in", pos),
                 Animation::new(Duration::from_millis(260)).with_easing(gpui::ease_out_quint()),
                 |d, t| d.pt(px(14. * (1. - t))).opacity(t),
             ))
@@ -42967,13 +43037,18 @@ impl Storm {
     fn brief_progress(&self, brief: &Brief) -> Div {
         let n = brief.slides.len();
         if self.brief_present && n > 0 {
-            let at = self.brief_at.min(n - 1);
+            let lead = usize::from(!brief.tldr.is_empty());
+            let total = lead + n;
+            let pos = self.brief_pos.min(total - 1);
             return Self::brief_bar(
-                (at + 1) * 100 / n,
-                format!("{:02} / {:02}", at + 1, n),
-                match brief.slides.get(at + 1) {
-                    Some(s) => format!("next  \u{b7}  {}", s.title),
-                    None => "end of the brief".to_string(),
+                (pos + 1) * 100 / total,
+                match pos >= lead {
+                    true => format!("{:02} / {:02}", pos + 1 - lead, n),
+                    false => "the short of it".to_string(),
+                },
+                match brief.slides.get((pos + 1).saturating_sub(lead)) {
+                    Some(s) if pos + 1 < total => format!("next  \u{b7}  {}", s.title),
+                    _ => "end of the brief".to_string(),
                 },
             );
         }
@@ -43055,11 +43130,7 @@ impl Storm {
         if lines.is_empty() {
             return None;
         }
-        let body: String = lines
-            .iter()
-            .map(|l| format!("- {l}"))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let body = tldr_md(lines);
         Some(
             div()
                 .flex_shrink_0()
@@ -53662,22 +53733,44 @@ mod brief_present_tests {
     /// you were on.
     #[test]
     fn stepping_on_leaves_the_slide_behind_read() {
-        assert_eq!(brief_step_to(0, 5, 1), (1, Some(0)));
-        assert_eq!(brief_step_to(3, 5, 1), (4, Some(3)));
+        // five slides and no TL;DR: position and slide are the same number
+        assert_eq!(brief_step_to(0, 5, 0, 1), (1, Some(0)));
+        assert_eq!(brief_step_to(3, 5, 0, 1), (4, Some(3)));
         // the end of the last slide is the end of the deck: there is nothing
         // to step onto, and the tick has to happen anyway
-        assert_eq!(brief_step_to(4, 5, 1), (4, Some(4)));
+        assert_eq!(brief_step_to(4, 5, 0, 1), (4, Some(4)));
         // going back is going back to read it again, so it ticks nothing
-        assert_eq!(brief_step_to(3, 5, -1), (2, None));
-        assert_eq!(brief_step_to(0, 5, -1), (0, None));
+        assert_eq!(brief_step_to(3, 5, 0, -1), (2, None));
+        assert_eq!(brief_step_to(0, 5, 0, -1), (0, None));
         // one slide: every press stays on it, and forward still ticks it
-        assert_eq!(brief_step_to(0, 1, 1), (0, Some(0)));
-        assert_eq!(brief_step_to(0, 1, -1), (0, None));
+        assert_eq!(brief_step_to(0, 1, 0, 1), (0, Some(0)));
+        assert_eq!(brief_step_to(0, 1, 0, -1), (0, None));
         // a position left over from a longer deck lands inside this one
-        assert_eq!(brief_step_to(9, 3, 1), (2, Some(2)));
-        assert_eq!(brief_step_to(9, 3, -1), (1, None));
+        assert_eq!(brief_step_to(9, 3, 0, 1), (2, Some(2)));
+        assert_eq!(brief_step_to(9, 3, 0, -1), (1, None));
         // and an empty deck has nowhere to be
-        assert_eq!(brief_step_to(0, 0, 1), (0, None));
+        assert_eq!(brief_step_to(0, 0, 0, 1), (0, None));
+    }
+
+    /// With a TL;DR in front of them the slides sit one position further on,
+    /// and the card itself is not a slide: stepping off it ticks nothing.
+    #[test]
+    fn the_short_version_opens_the_presentation() {
+        // six positions: the TL;DR, then five slides
+        assert_eq!(brief_step_to(0, 6, 1, 1), (1, None));
+        assert_eq!(
+            brief_step_to(1, 6, 1, 1),
+            (2, Some(0)),
+            "slide one is position one"
+        );
+        assert_eq!(
+            brief_step_to(5, 6, 1, 1),
+            (5, Some(4)),
+            "the last slide, ticked in place"
+        );
+        // back onto it, and nowhere before it
+        assert_eq!(brief_step_to(1, 6, 1, -1), (0, None));
+        assert_eq!(brief_step_to(0, 6, 1, -1), (0, None));
     }
 }
 
