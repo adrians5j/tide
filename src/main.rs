@@ -42902,43 +42902,29 @@ impl Storm {
         let Some(slide) = brief.slides.get(ix) else {
             return div().into_any_element();
         };
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap_5()
-            .w_full()
-            .max_w(px(820.))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_baseline()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .font_family("Menlo")
-                            .text_size(px(13.))
-                            .text_color(rgb(LINE_NUMBER))
-                            .child(format!("{:02}", ix + 1)),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(0.))
-                            .text_size(px(30.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(TEXT))
-                            .child(slide.title.clone()),
-                    ),
-            );
+        // The slide carries no number of its own: the bar along the bottom
+        // already says which of how many this is, and a gutter for it costs
+        // the width this mode exists to give the words.
+        let mut body = div().flex().flex_col().gap_5().max_w(px(860.)).child(
+            div()
+                .max_w(px(820.))
+                .min_w(px(0.))
+                .text_size(px(30.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(TEXT))
+                .child(slide.title.clone()),
+        );
         if !slide.text.trim().is_empty() {
-            // wider and a size up on the deck: the whole point of the mode is
-            // that the slide is not sharing the pane with four others
-            body = body.child(div().max_w(px(760.)).min_w(px(0.)).child(md_text(
-                &slide.text,
-                17.,
-                TEXT,
-            )));
+            // the cap and the column go on separate nodes, the way the deck
+            // does it: a flex item that is itself the capped box shrinks to
+            // its minimum width, and the prose comes out one letter per line
+            body = body.child(
+                div().child(div().max_w(px(760.)).min_w(px(0.)).child(md_text(
+                    &slide.text,
+                    17.,
+                    TEXT,
+                ))),
+            );
         }
         if let Some(dia) = slide.dia.clone() {
             body = body.child(self.brief_diagram(ix, &dia, cx));
@@ -42956,7 +42942,6 @@ impl Storm {
             .id(("brief-stage", ix))
             .flex()
             .flex_col()
-            .items_center()
             .flex_grow(1.0)
             .min_h(px(0.))
             .overflow_y_scroll()
