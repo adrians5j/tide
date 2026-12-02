@@ -6532,6 +6532,22 @@ fn brief_read_carried(old: &Brief, fresh: &[Slide]) -> HashSet<usize> {
         .collect()
 }
 
+/// Where a step in the presentation lands, and which slide it leaves behind to
+/// be marked read. `None` when it leaves none.
+///
+/// Going forward always leaves one behind, including at the end of the deck
+/// where there is nowhere to land. Reaching the end of the last slide is what
+/// reading it means, and there is no sixth slide to step onto to say so.
+/// Going back leaves nothing: you are going back to read it again.
+fn brief_step_to(at: usize, n: usize, by: i32) -> (usize, Option<usize>) {
+    if n == 0 {
+        return (0, None);
+    }
+    let at = at.min(n - 1);
+    let to = (at as i32 + by).clamp(0, n as i32 - 1) as usize;
+    (to, (by > 0).then_some(at))
+}
+
 /// How a brief is written and posted.
 fn brief_spec(number: u64) -> String {
     format!(
@@ -11149,6 +11165,15 @@ struct Storm {
     /// The deck's scroll, so the strip along the bottom can say which slide
     /// you are on and jump to another one.
     brief_scroll: gpui::ScrollHandle,
+    /// Reading the brief one slide at a time instead of as a scrolling deck.
+    /// A slide gets the whole pane, which is room the deck never has, and
+    /// moving on is what marks the one behind you read.
+    brief_present: bool,
+    /// Which slide the presentation is on.
+    brief_at: usize,
+    /// The presentation's own scroll, so a slide with a diagram and a thread
+    /// under it can still be read, and so moving on starts at the top.
+    brief_stage: gpui::ScrollHandle,
     /// What there is to read about the branch's pull request. The brief lives
     /// on disk, so this is worked out when the pull request or the commit
     /// under it moves, not on every frame.
@@ -11852,6 +11877,9 @@ impl Storm {
             card_thread: gpui::ScrollHandle::new(),
             pkg_names: HashMap::new(),
             brief_scroll: gpui::ScrollHandle::new(),
+            brief_present: false,
+            brief_at: 0,
+            brief_stage: gpui::ScrollHandle::new(),
             reading: None,
             reading_key: None,
             brief_ask_focus: cx.focus_handle(),
@@ -35304,6 +35332,7 @@ impl Storm {
         let path = PathBuf::from(&name);
         self.brief_seen.clear(); // a new deck reveals itself again
         self.brief_unfold.clear();
+        self.brief_at = 0;
         self.brief_ask_at = None;
         // what was asked under these slides before TIDE was last closed. The
         // live map wins where both have a thread: it is this run's
@@ -35341,6 +35370,100 @@ impl Storm {
     /// Click a box that names a file: open it, at its line when it gave one.
     /// Mark a slide read, or put it back. Kept with the brief on disk: a deck
     /// you have worked through once should say so when you open it again.
+    /// How many slides the brief on screen has.
+    fn brief_len(&self) -> usize {
+        self.tabs
+            .get(self.active)
+            .and_then(|t| t.brief.as_ref())
+            .map_or(0, |b| b.slides.len())
+    }
+
+    /// The deck's first child is the TL;DR when there is one, so the slide at
+    /// the top of the view is one row further down than its own number.
+    fn brief_lead(&self) -> usize {
+        usize::from(
+            self.tabs
+                .get(self.active)
+                .and_then(|t| t.brief.as_ref())
+                .is_some_and(|b| !b.tldr.is_empty()),
+        )
+    }
+
+    /// Switch between the scrolling deck and one slide at a time.
+    ///
+    /// The mode changes and the place doesn't: going in starts on the slide
+    /// the deck was showing, and coming out scrolls the deck to the slide you
+    /// were on.
+    fn brief_presenting(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.brief_present == on {
+            return;
+        }
+        let lead = self.brief_lead();
+        let n = self.brief_len();
+        self.brief_present = on;
+        if on {
+            self.brief_at = self
+                .brief_scroll
+                .top_item()
+                .saturating_sub(lead)
+                .min(n.saturating_sub(1));
+            self.brief_stage.set_offset(gpui::point(px(0.), px(0.)));
+        } else {
+            self.brief_scroll.scroll_to_item(self.brief_at + lead);
+        }
+        self.md_focus_pending = true;
+        cx.notify();
+    }
+
+    /// Move the presentation one slide.
+    ///
+    /// Leaving a slide is what marks it read. There is no tick on screen in
+    /// this mode, and moving on is the thing a tick was standing in for. The
+    /// last slide has nowhere to step, so pressing on at the end of it is what
+    /// marks that one instead.
+    fn brief_step(&mut self, by: i32, cx: &mut Context<Self>) {
+        let n = self.brief_len();
+        if n == 0 {
+            return;
+        }
+        let (to, behind) = brief_step_to(self.brief_at, n, by);
+        if let Some(ix) = behind {
+            self.mark_slide_read(ix, true, cx);
+        }
+        if to != self.brief_at {
+            self.brief_at = to;
+            self.brief_stage.set_offset(gpui::point(px(0.), px(0.)));
+        }
+        cx.notify();
+    }
+
+    /// The brief's keys. The arrows only mean anything while a slide has the
+    /// pane to itself; over the deck they stay the scroll they are everywhere
+    /// else, since this runs after the bindings have had the keystroke.
+    fn brief_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        // a question being typed under a slide is typing, whatever the mode
+        if self.brief_ask_live {
+            return;
+        }
+        let m = &ev.keystroke.modifiers;
+        if m.platform || m.control || m.alt {
+            return;
+        }
+        let key = ev.keystroke.key.as_str();
+        if !self.brief_present {
+            if key == "p" {
+                self.brief_presenting(true, cx);
+            }
+            return;
+        }
+        match key {
+            "right" | "down" | "space" | "enter" => self.brief_step(1, cx),
+            "left" | "up" => self.brief_step(-1, cx),
+            "escape" | "p" => self.brief_presenting(false, cx),
+            _ => {}
+        }
+    }
+
     fn mark_slide_read(&mut self, ix: usize, on: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;
@@ -42594,6 +42717,32 @@ impl Storm {
                 )
             })
             .children(cost)
+            // one slide at a time, with the pane to itself
+            .when(n > 0, |d| {
+                let on = self.brief_present;
+                d.child(
+                    div()
+                        .id("brief-present")
+                        .flex_shrink_0()
+                        .px_1p5()
+                        .py(px(1.))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_size(px(11.))
+                        .border_1()
+                        .border_color(rgb(if on { ACCENT } else { BORDER }))
+                        .text_color(rgb(if on { ACCENT } else { MUTED }))
+                        .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                        .child(if on { "Deck" } else { "Present" })
+                        .tooltip(tip(match on {
+                            true => "Back to the deck, on this slide  \u{b7}  esc",
+                            false => "One slide at a time  \u{b7}  p, then \u{2190} \u{2192}",
+                        }))
+                        .on_click(
+                            cx.listener(move |this, _e, _w, cx| this.brief_presenting(!on, cx)),
+                        ),
+                )
+            })
             // a brief is a snapshot of a branch the same way a tour is, and goes
             // out of date the same way
             .when_some(pr, |d, p| {
@@ -42669,6 +42818,7 @@ impl Storm {
                     }),
             );
 
+        let presenting = self.brief_present && n > 0;
         let mut deck = div()
             .id("brief-deck")
             .flex()
@@ -42680,13 +42830,15 @@ impl Storm {
             // the last slide gets to sit in the middle of the window like every
             // other one, rather than pinned to the bottom edge
             .pb(px(340.));
-        // the main points before the deck that makes them, for the reading
-        // where you want the answer and not the walk to it
-        if let Some(tldr) = Self::brief_tldr(&brief.tldr) {
-            deck = deck.child(tldr);
-        }
-        for (ix, slide) in brief.slides.iter().enumerate() {
-            deck = deck.child(self.brief_slide(ix, slide, n, pr.unwrap_or(0), me.clone(), cx));
+        if !presenting {
+            // the main points before the deck that makes them, for the reading
+            // where you want the answer and not the walk to it
+            if let Some(tldr) = Self::brief_tldr(&brief.tldr) {
+                deck = deck.child(tldr);
+            }
+            for (ix, slide) in brief.slides.iter().enumerate() {
+                deck = deck.child(self.brief_slide(ix, slide, n, pr.unwrap_or(0), me.clone(), cx));
+            }
         }
 
         div()
@@ -42710,8 +42862,12 @@ impl Storm {
                     cx.notify();
                 }),
             )
+            .on_key_down(cx.listener(Self::brief_key))
             .child(head)
-            .child(progress)
+            // presenting, the bar along the bottom is the only one worth
+            // having: it says where you are, and where you are is how much
+            // of the deck you have read
+            .children((!presenting).then_some(progress))
             // the deck scrolls, so it says so: the same thumb the diff pane
             // draws, over a column that is otherwise five slides of prose
             // with nothing to say how much of it there is
@@ -42722,18 +42878,120 @@ impl Storm {
                     .flex_col()
                     .flex_grow(1.0)
                     .min_h(px(0.))
-                    .child(deck)
-                    .child(v_scrollbar(&self.brief_scroll)),
+                    .child(match presenting {
+                        true => self.brief_stage_view(&brief, pr.unwrap_or(0), cx),
+                        false => deck.into_any_element(),
+                    })
+                    .child(v_scrollbar(match presenting {
+                        true => &self.brief_stage,
+                        false => &self.brief_scroll,
+                    })),
             )
             .child(self.brief_progress(&brief))
+            .into_any_element()
+    }
+
+    /// One slide with the pane to itself.
+    ///
+    /// No tick and no fold: in this mode moving on is what says you have read
+    /// it, so the gutter the deck needs for a number and a checkbox is room
+    /// the prose gets instead.
+    fn brief_stage_view(&self, brief: &Brief, pr: u64, cx: &mut Context<Self>) -> AnyElement {
+        let n = brief.slides.len();
+        let ix = self.brief_at.min(n.saturating_sub(1));
+        let Some(slide) = brief.slides.get(ix) else {
+            return div().into_any_element();
+        };
+        let mut body = div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .w_full()
+            .max_w(px(820.))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_baseline()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_family("Menlo")
+                            .text_size(px(13.))
+                            .text_color(rgb(LINE_NUMBER))
+                            .child(format!("{:02}", ix + 1)),
+                    )
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .text_size(px(30.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(TEXT))
+                            .child(slide.title.clone()),
+                    ),
+            );
+        if !slide.text.trim().is_empty() {
+            // wider and a size up on the deck: the whole point of the mode is
+            // that the slide is not sharing the pane with four others
+            body = body.child(div().max_w(px(760.)).min_w(px(0.)).child(md_text(
+                &slide.text,
+                17.,
+                TEXT,
+            )));
+        }
+        if let Some(dia) = slide.dia.clone() {
+            body = body.child(self.brief_diagram(ix, &dia, cx));
+        }
+        if !slide.files.is_empty() {
+            body = body.child(self.brief_files(ix, &slide.files, cx));
+        }
+        body = body
+            .children(self.brief_thread(pr, ix, cx))
+            .child(self.brief_ask_row(ix, cx));
+        if ix + 1 == n {
+            body = body.child(self.brief_end(cx));
+        }
+        div()
+            .id(("brief-stage", ix))
+            .flex()
+            .flex_col()
+            .items_center()
+            .flex_grow(1.0)
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .track_scroll(&self.brief_stage)
+            .px_8()
+            .pt(px(40.))
+            .pb(px(80.))
+            .child(body.with_animation(
+                ("brief-stage-in", ix),
+                Animation::new(Duration::from_millis(260)).with_easing(gpui::ease_out_quint()),
+                |d, t| d.pt(px(14. * (1. - t))).opacity(t),
+            ))
             .into_any_element()
     }
 
     /// Where you are in the deck, along the bottom: the same cell bar the tour
     /// draws over its map, filled by how far down the deck you have scrolled.
     /// Under it, the number and the title of the slide at the top of the view.
+    ///
+    /// Presenting, the same bar counts slides rather than scroll, and the line
+    /// under it names what is coming rather than what is already on screen in
+    /// thirty-point type.
     fn brief_progress(&self, brief: &Brief) -> Div {
         let n = brief.slides.len();
+        if self.brief_present && n > 0 {
+            let at = self.brief_at.min(n - 1);
+            return Self::brief_bar(
+                (at + 1) * 100 / n,
+                format!("{:02} / {:02}", at + 1, n),
+                match brief.slides.get(at + 1) {
+                    Some(s) => format!("next  \u{b7}  {}", s.title),
+                    None => "end of the brief".to_string(),
+                },
+            );
+        }
         // the TL;DR is the deck's first child but not its first slide, so the
         // counter would read 02 while slide one is on screen
         let lead = usize::from(!brief.tldr.is_empty());
@@ -42756,6 +43014,11 @@ impl Storm {
         } else {
             (off / max * 100.0).round() as usize
         };
+        Self::brief_bar(pct, format!("{:02} / {:02}", at + 1, n), title)
+    }
+
+    /// The bar and the line under it, which both readings of the deck share.
+    fn brief_bar(pct: usize, count: String, say: String) -> Div {
         div()
             .flex_shrink_0()
             .flex()
@@ -42779,14 +43042,14 @@ impl Storm {
                             .flex_shrink_0()
                             .font_family("Menlo")
                             .text_color(rgb(LINE_NUMBER))
-                            .child(format!("{:02} / {:02}", at + 1, n)),
+                            .child(count),
                     )
                     .child(
                         div()
                             .min_w(px(0.))
                             .truncate()
                             .text_color(rgb(MUTED))
-                            .child(title),
+                            .child(say),
                     ),
             )
     }
@@ -53402,6 +53665,34 @@ mod tour_store_tests {
         let back = thread_from_json(&v);
         assert!(back.waiting());
         assert_eq!(back.turns.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod brief_present_tests {
+    use super::*;
+
+    /// Moving on is the tick: there is no checkbox on a slide that has the
+    /// pane to itself, and going forward is what says you have read the one
+    /// you were on.
+    #[test]
+    fn stepping_on_leaves_the_slide_behind_read() {
+        assert_eq!(brief_step_to(0, 5, 1), (1, Some(0)));
+        assert_eq!(brief_step_to(3, 5, 1), (4, Some(3)));
+        // the end of the last slide is the end of the deck: there is nothing
+        // to step onto, and the tick has to happen anyway
+        assert_eq!(brief_step_to(4, 5, 1), (4, Some(4)));
+        // going back is going back to read it again, so it ticks nothing
+        assert_eq!(brief_step_to(3, 5, -1), (2, None));
+        assert_eq!(brief_step_to(0, 5, -1), (0, None));
+        // one slide: every press stays on it, and forward still ticks it
+        assert_eq!(brief_step_to(0, 1, 1), (0, Some(0)));
+        assert_eq!(brief_step_to(0, 1, -1), (0, None));
+        // a position left over from a longer deck lands inside this one
+        assert_eq!(brief_step_to(9, 3, 1), (2, Some(2)));
+        assert_eq!(brief_step_to(9, 3, -1), (1, None));
+        // and an empty deck has nowhere to be
+        assert_eq!(brief_step_to(0, 0, 1), (0, None));
     }
 }
 
