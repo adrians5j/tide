@@ -19701,32 +19701,15 @@ impl Storm {
                     }
                 }
             }
-            // and the space the tour card needs under the stop it is about,
-            // the thread pinned to those lines included
+            // and the space the tour card needs above the stop it is about,
+            // so you read the card and then the code it is about, rather than
+            // the code first and the card at the far end of it
             if let Some((p, start, end)) = here.as_ref().filter(|(p, _, _)| p == &tab.path) {
-                let said = self
-                    .walk
-                    .as_ref()
-                    .and_then(|w| w.stops.get(w.at))
-                    .map(|s| s.said.clone())
-                    .unwrap_or_default();
-                let turns: Vec<ReviewReply> = self
-                    .review
-                    .iter()
-                    .find(|c| &c.path == p && c.line == *start && c.end == *end)
-                    .map(|c| {
-                        let mut v = vec![ReviewReply {
-                            who: "you".into(),
-                            text: c.text.clone(),
-                        }];
-                        v.extend(c.replies.iter().cloned());
-                        v
-                    })
-                    .unwrap_or_default();
-                let h = self.tour_gap(&(p.clone(), *start, *end), &said, &turns);
-                match gaps.iter_mut().find(|(l, _)| l == end) {
+                let h = self.tour_card_gap(p, *start, *end);
+                let above = start.saturating_sub(1);
+                match gaps.iter_mut().find(|(l, _)| *l == above) {
                     Some(g) => g.1 += h,
-                    None => gaps.push((*end, h)),
+                    None => gaps.push((above, h)),
                 }
             }
             gaps.sort_by_key(|(l, _)| *l);
@@ -30640,18 +30623,19 @@ impl Storm {
 }
 
 impl Storm {
-    /// Where the tour card sits: `(left, top, width)` in window space, directly
-    /// under the stop's last line. `None` when the stop's file isn't the one on
-    /// screen, or its lines are scrolled out of view — the strip then carries
-    /// the description instead.
+    /// Where the tour card sits: `(left, top, width)` in window space, in the
+    /// space the editor has parted above the stop's first line. `None` when the
+    /// stop's file isn't the one on screen, or that space is scrolled out of
+    /// view — the strip then carries the description instead.
     fn tour_card_at(&self, cx: &App) -> Option<(f32, f32, f32)> {
         let w = self.walk.as_ref()?;
-        let (path, _, end) = w.here.as_ref()?;
+        let (path, start, end) = w.here.as_ref()?;
         let tab = self.tabs.get(self.active)?;
         if &tab.path != path {
             return None;
         }
-        let (x, y, avail, h) = tab.editor.read(cx).line_screen_rect(*end)?;
+        let gap = self.tour_card_gap(path, *start, *end);
+        let (x, y, avail) = tab.editor.read(cx).gap_screen_rect(*start, gap)?;
         // dragged width wins, inside what the pane can actually show. A card
         // carrying a before/after takes the whole pane: that block is two
         // columns of code side by side, and 760px leaves each of them a
@@ -30663,13 +30647,14 @@ impl Storm {
         };
         let want = self.card_width.unwrap_or(full);
         let width = (avail - RC_BOX_PAD * 2.0).clamp(280.0, want.max(280.0));
-        Some((x + RC_BOX_PAD, y + h + TOUR_CARD_VPAD, width))
+        Some((x + RC_BOX_PAD, y + TOUR_CARD_VPAD, width))
     }
 
     /// The description, where you're actually looking: pinned to the code it is
-    /// about, in the space the editor carved out under the stop. The strip at
-    /// the bottom of the window is for where you are in the tour; this is for
-    /// what you're meant to see here.
+    /// about, in the space the editor carved out above the stop. You read it
+    /// and then read on into the lines it is about. The strip at the bottom of
+    /// the window is for where you are in the tour; this is for what you're
+    /// meant to see here.
     fn render_tour_card(
         &mut self,
         window: &Window,
@@ -31688,6 +31673,33 @@ impl Storm {
     /// the lines rather than on top of them: what the card measured the last
     /// time it was drawn for this stop, and an estimate from its prose until
     /// a measurement arrives.
+    /// How much space the card about `start..=end` needs, with the stop's own
+    /// words and the thread pinned to those lines looked up for it. The editor
+    /// parts the file by this and the card is drawn in what it opens, so both
+    /// readings of the height come from here.
+    fn tour_card_gap(&self, path: &Path, start: usize, end: usize) -> f32 {
+        let said = self
+            .walk
+            .as_ref()
+            .and_then(|w| w.stops.get(w.at))
+            .map(|s| s.said.clone())
+            .unwrap_or_default();
+        let turns: Vec<ReviewReply> = self
+            .review
+            .iter()
+            .find(|c| c.path.as_path() == path && c.line == start && c.end == end)
+            .map(|c| {
+                let mut v = vec![ReviewReply {
+                    who: "you".into(),
+                    text: c.text.clone(),
+                }];
+                v.extend(c.replies.iter().cloned());
+                v
+            })
+            .unwrap_or_default();
+        self.tour_gap(&(path.to_path_buf(), start, end), &said, &turns)
+    }
+
     fn tour_gap(&self, key: &(PathBuf, usize, usize), said: &str, turns: &[ReviewReply]) -> f32 {
         if self.card_min {
             return TOUR_CARD_MIN_H + TOUR_CARD_VPAD * 2.0;
@@ -35924,23 +35936,10 @@ impl Storm {
         self.card_grow = 0.0;
         self.sync_comment_gutters(cx); // the card's gap goes in before the scroll
         if stop.line > 0 {
-            // the card is drawn under the span, so the scroll has to leave it
-            // room: without this a long stop puts its own text off the bottom
-            let turns: Vec<ReviewReply> = self
-                .review
-                .iter()
-                .find(|c| c.path == p && c.line == stop.line && c.end == stop.end.max(stop.line))
-                .map(|c| {
-                    let mut v = vec![ReviewReply {
-                        who: "you".into(),
-                        text: c.text.clone(),
-                    }];
-                    v.extend(c.replies.iter().cloned());
-                    v
-                })
-                .unwrap_or_default();
+            // the card is drawn above the span, so the scroll has to leave it
+            // room: without this a long stop puts its own text off the top
             let (a, b) = (stop.line, stop.end.max(stop.line));
-            let room = self.tour_gap(&(p.clone(), a, b), &stop.said, &turns);
+            let room = self.tour_card_gap(&p, a, b);
             if let Some(tab) = self.tabs.get(self.active) {
                 tab.editor.update(cx, |e, cx| e.reveal_span(a, b, room, cx));
             }

@@ -276,8 +276,10 @@ pub struct Editor {
     /// text.
     pub tour_span: Option<(usize, usize)>,
     /// Blocks of empty space inserted *after* a logical line: `(line, height)`.
-    /// The workspace parks review-comment UI in them, and the text below moves
-    /// down instead of being covered (GitHub-style inline forms).
+    /// The workspace parks review-comment UI and the tour card in them, and the
+    /// text below moves down instead of being covered (GitHub-style inline
+    /// forms). Line 0 is the space above the file's first line, which is where
+    /// a card that belongs over its lines rather than under them goes.
     pub inline_gaps: Vec<(usize, f32)>,
 
     // LSP
@@ -563,19 +565,22 @@ impl Editor {
         cx.notify();
     }
 
-    /// 1-based line of the cursor (for "copy reference").
-    /// Visual row a logical line starts on.
-    fn line_vi(&self, line1: usize) -> usize {
+    /// The visual row a gap recorded against logical line `line` sits above:
+    /// the first row of the line after it, so a wrapped line keeps its gap
+    /// under all of its rows. Line 0 is the top of the file.
+    fn gap_vi(&self, line: usize) -> usize {
         let starts = self.line_starts();
-        let off = starts.get(line1.saturating_sub(1)).copied().unwrap_or(0);
-        self.voffset(off)
+        match starts.get(line) {
+            Some(off) => self.voffset(*off),
+            None => self.vlines.len(),
+        }
     }
 
     /// Pixels of inserted gap sitting above visual row `vi`.
     fn gap_above(&self, vi: usize) -> f32 {
         self.inline_gaps
             .iter()
-            .filter(|(line, _)| self.line_vi(*line) < vi)
+            .filter(|(line, _)| self.gap_vi(*line) <= vi)
             .map(|(_, h)| *h)
             .sum()
     }
@@ -591,18 +596,42 @@ impl Editor {
     /// against a line even though the editor paints its own text.
     pub fn line_screen_rect(&self, line1: usize) -> Option<(f32, f32, f32, f32)> {
         let bounds = self.last_bounds?;
+        let (x, y, w) = self.line_point(line1)?;
+        let (top, bottom) = (f32::from(bounds.top()), f32::from(bounds.bottom()));
+        if y < top - LINE_HEIGHT || y > bottom - LINE_HEIGHT {
+            return None; // off-screen (or so close to the edge there's no room)
+        }
+        Some((x, y, w, LINE_HEIGHT))
+    }
+
+    /// Window-space `(x, y, width)` of a logical line's first visual row, with
+    /// no check that it is anywhere near the window.
+    fn line_point(&self, line1: usize) -> Option<(f32, f32, f32)> {
+        let bounds = self.last_bounds?;
         let starts = self.line_starts();
         let off = *starts.get(line1.saturating_sub(1))?;
         let vi = self.voffset(off);
         let y = f32::from(bounds.top()) + (vi as f32) * LINE_HEIGHT + self.gap_above(vi)
             - f32::from(self.scroll_y);
-        let (top, bottom) = (f32::from(bounds.top()), f32::from(bounds.bottom()));
-        if y < top - LINE_HEIGHT || y > bottom - LINE_HEIGHT {
-            return None; // off-screen (or so close to the edge there's no room)
-        }
         let x = f32::from(bounds.left()) + f32::from(self.last_gutter_width);
         let w = (f32::from(bounds.size.width) - f32::from(self.last_gutter_width) - 8.0).max(120.0);
-        Some((x, y, w, LINE_HEIGHT))
+        Some((x, y, w))
+    }
+
+    /// Window-space `(x, y, width)` of the top of the `h`-pixel gap inserted
+    /// above logical line `line1`, for a widget that is drawn in it. `None`
+    /// once that top edge leaves the pane: the widget is painted over the
+    /// window rather than clipped by the editor, so it goes away instead of
+    /// spilling over the tab bar.
+    pub fn gap_screen_rect(&self, line1: usize, h: f32) -> Option<(f32, f32, f32)> {
+        let bounds = self.last_bounds?;
+        let (x, y, w) = self.line_point(line1)?;
+        let y = y - h;
+        let (top, bottom) = (f32::from(bounds.top()), f32::from(bounds.bottom()));
+        if y < top || y > bottom - LINE_HEIGHT {
+            return None;
+        }
+        Some((x, y, w))
     }
 
     /// Where inline notes should start: just past the longest line currently on
@@ -746,11 +775,10 @@ impl Editor {
         cx.notify();
     }
 
-    /// Jump to a 1-based line and column, centering it in the viewport.
-    /// Bring `line1..=end1` into view with `room` pixels free underneath it —
-    /// the tour's card is drawn below the span's last line, and centring the
-    /// first line leaves the card, and the step's own text, off the bottom of
-    /// the window. The caret goes to the start of the span, as `goto` does.
+    /// Bring `line1..=end1` into view with `room` pixels free above it, where
+    /// the editor has parted the file for the tour's card. Centring the span
+    /// alone would push the card, and with it the step's own text, off the top
+    /// of the window. The caret goes to the start of the span, as `goto` does.
     pub fn reveal_span(&mut self, line1: usize, end1: usize, room: f32, cx: &mut Context<Self>) {
         if self.vlines.last().map(|v| v.end) != Some(self.content.len()) {
             self.reflow();
@@ -767,14 +795,17 @@ impl Editor {
         cx.notify();
     }
 
-    /// Where the scroll has to be for `a..=b` plus `room` below it to sit in
-    /// the window: centred when the whole block fits, and otherwise with the
-    /// start near the top, which is the half you can still do something with.
+    /// Where the scroll has to be for `a..=b` plus the `room` above it to sit
+    /// in the window: centred when the whole block fits, and otherwise with the
+    /// room itself near the top, so the card is what you land on and the code
+    /// runs on below it.
     fn scroll_for(&self, a: usize, b: usize, room: f32) -> f32 {
         let vh = self
             .last_bounds
             .map(|f| f32::from(f.size.height))
             .unwrap_or(600.);
+        // `top` is where the room starts, since the gap is inserted above `a`,
+        // and `bottom` is the end of line `b` with that gap counted in
         let top = self.voffset(a) as f32 * LINE_HEIGHT;
         let bottom = (self.voffset(b) + 1) as f32 * LINE_HEIGHT + room;
         let block = (bottom - top).max(LINE_HEIGHT);
@@ -2039,23 +2070,23 @@ impl Element for EditorElement {
         let vlines = wrap_lines(&content, &line_starts, cols);
         let vtotal = vlines.len();
 
-        // inserted gaps (review-comment UI), as (visual row it follows, height):
-        // every row below one is pushed down by its height
+        // inserted gaps (review-comment UI, the tour card), as (visual row the
+        // gap sits above, height): that row and every one below it is pushed
+        // down by its height
         let mut gaps: Vec<(usize, f32)> = editor
             .inline_gaps
             .iter()
             .map(|(line, h)| {
-                let off = line_starts
-                    .get(line.saturating_sub(1))
-                    .copied()
-                    .unwrap_or(0);
-                let vi = vlines.iter().position(|v| off <= v.end).unwrap_or(0);
+                let vi = match line_starts.get(*line) {
+                    Some(off) => vlines.iter().position(|v| *off <= v.end).unwrap_or(vtotal),
+                    None => vtotal,
+                };
                 (vi, *h)
             })
             .collect();
         gaps.sort_by_key(|(vi, _)| *vi);
         let gap_above =
-            |vi: usize| -> f32 { gaps.iter().filter(|(g, _)| *g < vi).map(|(_, h)| *h).sum() };
+            |vi: usize| -> f32 { gaps.iter().filter(|(g, _)| *g <= vi).map(|(_, h)| *h).sum() };
 
         // visible visual-row range
         let first = (f32::from(scroll_y) / LINE_HEIGHT).floor().max(0.) as usize;
@@ -2742,11 +2773,11 @@ impl Editor {
         let mut gaps: Vec<(usize, f32)> = self
             .inline_gaps
             .iter()
-            .map(|(l, h)| (self.line_vi(*l), *h))
+            .map(|(l, h)| (self.gap_vi(*l), *h))
             .collect();
         gaps.sort_by_key(|(vi, _)| *vi);
         for (gvi, h) in gaps {
-            let gap_top = (gvi + 1) as f32 * LINE_HEIGHT;
+            let gap_top = gvi as f32 * LINE_HEIGHT;
             if rel_y >= gap_top + h {
                 rel_y -= h; // fully below this gap
             } else if rel_y >= gap_top {
