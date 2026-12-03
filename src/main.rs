@@ -45637,6 +45637,15 @@ impl Workspace {
     }
 
     /// Project indices matching the type-to-filter query (name or branch).
+    /// How many of the matching workspaces are in each band, in band order.
+    fn switcher_bands(&self, filtered: &[usize], cx: &App) -> [usize; 3] {
+        let mut counts = [0usize; 3];
+        for &i in filtered {
+            counts[self.ws_band(i, cx)] += 1;
+        }
+        counts
+    }
+
     fn switcher_matches(&self, cx: &App) -> Vec<usize> {
         // (the ordering this returns is what switcher_columns lays out)
         let q = self.switcher_query.text.to_lowercase();
@@ -45657,9 +45666,20 @@ impl Workspace {
                     || s.branch.to_lowercase().contains(&q)
             })
             .collect::<Vec<_>>();
-        // free ones last, order otherwise untouched (a stable sort)
-        out.sort_by_key(|&i| self.ws_is_free(i, cx));
+        // in flight, then parked, then free, order otherwise untouched (a
+        // stable sort)
+        out.sort_by_key(|&i| self.ws_band(i, cx));
         out
+    }
+
+    /// Which band of the switcher a workspace belongs in: 0 is in flight, 1 is
+    /// parked, 2 is free to claim. A free workspace is free whether or not it
+    /// is also paused, which is why this asks in that order.
+    fn ws_band(&self, i: usize, cx: &App) -> usize {
+        if self.ws_is_free(i, cx) {
+            return 2;
+        }
+        usize::from(self.projects[i].read(cx).ws_paused)
     }
 
     /// True when nobody is on this workspace: it's a slot to claim, not work in
@@ -45713,9 +45733,7 @@ impl Workspace {
                     "left" => (-1, 0),
                     _ => (1, 0),
                 };
-                let free = filtered.iter().filter(|&&i| self.ws_is_free(i, cx)).count();
-                let (busy, free) = switcher_grid(filtered.len() - free, free);
-                let cols = switcher_nav(&busy, &free);
+                let cols = switcher_nav(&switcher_grid(self.switcher_bands(&filtered, cx)));
                 self.switcher_sel = switcher_move(&cols, self.switcher_sel, dx, dy);
                 cx.notify();
             }
@@ -46768,14 +46786,13 @@ impl Render for Workspace {
             }
             let win = window.viewport_size();
             let filtered = self.switcher_matches(cx);
-            // down one column at a time, the free ones under their own rule:
+            // down one column at a time, each band under its own rule:
             // fourteen in flight was a list taller than the window
-            let free = filtered.iter().filter(|&&i| self.ws_is_free(i, cx)).count();
-            let (busy_cols, free_cols) = switcher_grid(filtered.len() - free, free);
+            let bands = switcher_grid(self.switcher_bands(&filtered, cx));
             // never narrower than one column: a filter that matches nothing has
             // no columns at all, and the panel drew as a blue thread down the
             // middle of the window
-            let w = (busy_cols.len().max(free_cols.len()) as f32 * SWITCH_COL_W + 16.0)
+            let w = (bands.iter().map(|b| b.len()).max().unwrap_or(0) as f32 * SWITCH_COL_W + 16.0)
                 .max(SWITCH_COL_W)
                 .min(f32::from(win.width) - 48.0);
             // The panel is anchored (fixed top, so the input never moves under the
@@ -47091,17 +47108,17 @@ impl Render for Workspace {
                 }
                 out
             };
+            // in flight, then parked, then free to claim, each under a rule
+            // drawn the full width of the panel rather than per column
             let mut grid = div().flex().flex_col().pb_2();
-            if !busy_cols.is_empty() {
-                grid = grid.child(columns(&busy_cols, &mut rows));
-            }
-            // what is in flight above, what is free to claim below, with the
-            // line drawn the full width of the panel rather than per column
-            if !free_cols.is_empty() {
-                if !busy_cols.is_empty() {
-                    grid = grid.child(div().h(px(1.)).w_full().my_2().bg(rgb(SEPARATOR)));
+            for (band, cols) in bands.iter().enumerate() {
+                if cols.is_empty() {
+                    continue;
                 }
-                grid = grid.child(columns(&free_cols, &mut rows));
+                if !SWITCH_BANDS[band].is_empty() {
+                    grid = grid.child(switcher_rule(SWITCH_BANDS[band]));
+                }
+                grid = grid.child(columns(cols, &mut rows));
             }
             // and say so, rather than leaving an empty box to puzzle over
             if filtered.is_empty() {
@@ -47259,44 +47276,78 @@ fn switcher_deal(n: usize, cols: usize) -> Vec<Vec<usize>> {
         .collect()
 }
 
-/// How the switcher lays its rows out: the busy ones in balanced columns, then
-/// the free ones in the same columns under a rule across the whole panel.
+/// The switcher's three bands, in the order they are drawn, and the word the
+/// rule above each one carries. What is in flight needs no word: it is what
+/// the list is for, and it is at the top.
+const SWITCH_BANDS: [&str; 3] = ["", "paused", "free"];
+
+/// How the switcher lays its rows out: one grid per band, each dealt down the
+/// same columns, with a rule across the whole panel between them.
 ///
-/// Both halves are positions into the switcher's list, which already has the
-/// free ones last. The column count comes from whichever half is longer, so
-/// twenty free slots don't stack up in one column because only two workspaces
-/// happen to be in flight.
-fn switcher_grid(busy: usize, free: usize) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
-    let cols = busy
-        .max(free)
+/// `counts` is how many rows each band has, in band order, and the result is
+/// positions into the switcher's list, which is already sorted into those
+/// bands. The column count comes from the longest band, so twenty free slots
+/// don't stack up in one column because only two workspaces are in flight.
+fn switcher_grid(counts: [usize; 3]) -> [Vec<Vec<usize>>; 3] {
+    let cols = counts
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0)
         .div_ceil(SWITCH_COL_ROWS)
         .clamp(1, SWITCH_MAX_COLS);
-    let top = match busy {
-        0 => Vec::new(),
-        _ => switcher_deal(busy, cols),
-    };
-    let bottom = match free {
-        0 => Vec::new(),
-        _ => switcher_deal(free, cols)
-            .into_iter()
-            .map(|col| col.into_iter().map(|p| p + busy).collect())
-            .collect(),
-    };
-    (top, bottom)
+    let mut out: [Vec<Vec<usize>>; 3] = Default::default();
+    let mut at = 0;
+    for (band, n) in counts.iter().copied().enumerate() {
+        if n > 0 {
+            out[band] = switcher_deal(n, cols)
+                .into_iter()
+                .map(|col| col.into_iter().map(|p| p + at).collect())
+                .collect();
+        }
+        at += n;
+    }
+    out
 }
 
 /// The same grid as one set of columns, which is what the arrow keys walk:
-/// down a column is its busy rows and then its free ones, exactly as drawn.
-fn switcher_nav(top: &[Vec<usize>], bottom: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let mut out: Vec<Vec<usize>> = (0..top.len().max(bottom.len()))
+/// down a column is its rows from every band, in the order they are drawn.
+fn switcher_nav(bands: &[Vec<Vec<usize>>]) -> Vec<Vec<usize>> {
+    let wide = bands.iter().map(|b| b.len()).max().unwrap_or(0);
+    let mut out: Vec<Vec<usize>> = (0..wide)
         .map(|c| {
-            let mut col = top.get(c).cloned().unwrap_or_default();
-            col.extend(bottom.get(c).into_iter().flatten().copied());
-            col
+            bands
+                .iter()
+                .filter_map(|b| b.get(c))
+                .flatten()
+                .copied()
+                .collect()
         })
         .collect();
     out.retain(|c| !c.is_empty());
     out
+}
+
+/// The rule between two bands, with the name of the one under it sitting in
+/// the middle of the line.
+fn switcher_rule(label: &'static str) -> Div {
+    let line = || div().h(px(1.)).flex_1().bg(rgb(SEPARATOR));
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .my_2()
+        .px_3()
+        .child(line())
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(10.))
+                .text_color(rgb(MUTED))
+                .child(label),
+        )
+        .child(line())
 }
 
 /// Where an arrow key lands, as a position into the switcher's list.
@@ -54819,45 +54870,62 @@ mod thinking_dot_tests {
 mod switcher_grid_tests {
     use super::*;
 
-    /// Rows fill a column before the next one is started, and the free ones
-    /// are a second grid under the busy one rather than rows in the same flow.
+    /// Rows fill a column before the next one is started, and each band is a
+    /// grid of its own under the one above rather than rows in the same flow.
     #[test]
-    fn the_free_ones_are_a_grid_of_their_own() {
-        // fourteen busy is two columns of seven, which is the case that
+    fn every_band_is_a_grid_of_its_own() {
+        // fourteen in flight is two columns of seven, which is the case that
         // started this: one column of fourteen was taller than the window
-        let (busy, free) = switcher_grid(14, 1);
+        let [live, paused, free] = switcher_grid([14, 0, 1]);
         assert_eq!(
-            busy,
+            live,
             vec![(0..7).collect::<Vec<_>>(), (7..14).collect::<Vec<_>>()]
         );
-        // the free half keeps a column per busy column, so the one free row is
+        assert!(
+            paused.is_empty(),
+            "a band with nothing in it has no columns"
+        );
+        // the free band keeps a column per busy column, so the one free row is
         // as wide as the busy row above it rather than the width of the panel
         assert_eq!(free, vec![vec![14], vec![]]);
-        // the column count comes from the longer half: twenty free slots
+        // the column count comes from the longest band: twenty free slots
         // don't stack up in one column because only two are in flight
-        let (busy, free) = switcher_grid(2, 20);
-        assert_eq!(busy.len(), 3);
+        let [live, _, free] = switcher_grid([2, 0, 20]);
+        assert_eq!(live.len(), 3);
         assert_eq!(free.len(), 3);
         assert_eq!(free.concat(), (2..22).collect::<Vec<_>>());
-        // either half can be missing
-        assert_eq!(switcher_grid(3, 0), (vec![vec![0, 1, 2]], vec![]));
-        assert_eq!(switcher_grid(0, 2), (vec![], vec![vec![0, 1]]));
+        // the parked ones sit between the two, numbered after the live ones
+        let [live, paused, free] = switcher_grid([1, 2, 1]);
+        assert_eq!(
+            (live.concat(), paused.concat(), free.concat()),
+            (vec![0], vec![1, 2], vec![3])
+        );
+        // any band can be missing
+        assert_eq!(switcher_grid([3, 0, 0])[0], vec![vec![0, 1, 2]]);
+        assert_eq!(switcher_grid([0, 0, 2])[2], vec![vec![0, 1]]);
         // nothing matching has no columns at all, which the panel has to
         // survive: it drew itself 16px wide the first time round
-        assert_eq!(switcher_grid(0, 0), (vec![], vec![]));
+        assert!(switcher_grid([0, 0, 0]).iter().all(|b| b.is_empty()));
         assert_eq!(switcher_move(&[], 0, 0, 1), 0);
         assert_eq!(switcher_move(&[], 3, 1, 0), 3);
         // past the cap the columns get taller rather than wider
-        let (many, _) = switcher_grid(40, 0);
-        assert_eq!(many.len(), SWITCH_MAX_COLS);
-        assert_eq!(many.concat().len(), 40);
+        let many = switcher_grid([40, 0, 0]);
+        assert_eq!(many[0].len(), SWITCH_MAX_COLS);
+        assert_eq!(many[0].concat().len(), 40);
         // and whatever the counts, every row is drawn once, in order
-        for b in 0..20 {
-            for f in 0..8 {
-                let (busy, free) = switcher_grid(b, f);
-                let mut flat = busy.concat();
-                flat.extend(free.concat());
-                assert_eq!(flat, (0..b + f).collect::<Vec<_>>(), "{b} busy, {f} free");
+        for a in 0..12 {
+            for p in 0..5 {
+                for f in 0..8 {
+                    let flat: Vec<usize> = switcher_grid([a, p, f])
+                        .iter()
+                        .flat_map(|b| b.concat())
+                        .collect();
+                    assert_eq!(
+                        flat,
+                        (0..a + p + f).collect::<Vec<_>>(),
+                        "{a} live, {p} paused, {f} free"
+                    );
+                }
             }
         }
     }
@@ -54867,8 +54935,7 @@ mod switcher_grid_tests {
     #[test]
     fn the_arrows_walk_the_grid_as_drawn() {
         // two columns of seven, with the one free row under the first of them
-        let (busy, free) = switcher_grid(14, 1);
-        let cols = switcher_nav(&busy, &free);
+        let cols = switcher_nav(&switcher_grid([14, 0, 1]));
         assert_eq!(cols[0].len(), 8, "the free row is the foot of its column");
         assert_eq!(cols[1].len(), 7, "and an empty free column is not a column");
         // down the first column, past the rule into the free row, and round
@@ -54884,7 +54951,7 @@ mod switcher_grid_tests {
         // a shorter column clamps the row rather than falling off it
         assert_eq!(switcher_move(&cols, 14, 1, 0), 13);
         // one row is one column, and every arrow holds still on it
-        let one = switcher_nav(&[vec![0]], &[]);
+        let one = switcher_nav(&[vec![vec![0]]]);
         assert_eq!(switcher_move(&one, 0, 0, 1), 0);
         assert_eq!(switcher_move(&one, 0, 1, 0), 0);
         // a selection that isn't in the grid lands on the first row
