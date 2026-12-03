@@ -103,6 +103,11 @@ fn now() -> u64 {
 }
 
 fn path() -> Option<PathBuf> {
+    // one list for every workspace. `TIDE_TODO_FILE` moves it, which is how
+    // the tests write a list without touching the real one
+    if let Ok(p) = std::env::var("TIDE_TODO_FILE") {
+        return (!p.is_empty()).then(|| PathBuf::from(p));
+    }
     let home = std::env::var("HOME").ok()?;
     Some(PathBuf::from(home).join(".config/tide/todos.json"))
 }

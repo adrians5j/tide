@@ -4643,6 +4643,94 @@ fn spend_color(weighted: u64) -> u32 {
 /// seeded from the system clock and mixed so successive calls differ.
 /// A category as the list stores it: one of TIDE's conventional-commit keys,
 /// or empty for anything it doesn't recognise.
+/// Put a batch of agent edits on the todo list. An item with an id changes
+/// that task and touches only the fields the call carried; one without files a
+/// new task, under `group` when it named none of its own. `origin` is the
+/// folder it was written in.
+///
+/// It runs on whichever thread took the call, so the answer can say what
+/// happened and the next read of the list already has it.
+fn apply_todo_edits(
+    list: &mut Vec<todo::Todo>,
+    edits: Vec<rpc::NewTodo>,
+    group: &str,
+    origin: &str,
+) -> rpc::TodoDone {
+    let mut done = rpc::TodoDone::default();
+    for t in edits {
+        // an id says which line this is about; without one it's a new task,
+        // which is what makes an unknown id worth reporting rather than
+        // quietly filing as a duplicate
+        if !t.id.is_empty() {
+            if !list.iter().any(|x| x.id == t.id) {
+                done.unknown.push(t.id);
+                continue;
+            }
+            if t.delete {
+                todo::remove(list, &t.id);
+                done.removed += 1;
+                continue;
+            }
+            if let Some(cur) = list.iter_mut().find(|x| x.id == t.id) {
+                // only what the request actually carried
+                if let Some(v) = t.text.filter(|v| !v.is_empty()) {
+                    cur.text = v;
+                }
+                if let Some(v) = t.details {
+                    cur.details = v;
+                }
+                if let Some(v) = t.category {
+                    cur.category = category_key(&v).to_string();
+                }
+                if let Some(s) = t.status.as_deref().and_then(todo::Status::parse) {
+                    cur.status = s;
+                }
+                if let Some(v) = t.link {
+                    cur.link = v;
+                }
+                if let Some(v) = t.scope {
+                    cur.scope = v;
+                }
+                if let Some(v) = t.client {
+                    cur.client = v;
+                }
+                if let Some(v) = t.group.filter(|v| !v.is_empty()) {
+                    cur.group = v;
+                }
+                done.edited += 1;
+            }
+            continue;
+        }
+        let in_group = t
+            .group
+            .filter(|g| !g.is_empty())
+            .unwrap_or_else(|| group.to_string());
+        let status = t
+            .status
+            .as_deref()
+            .and_then(todo::Status::parse)
+            .unwrap_or(todo::Status::Todo);
+        let text = t.text.unwrap_or_default();
+        // the id is read back to you in the pane and quoted in answers, so it
+        // is made of the words it is about
+        let id = todo::slug(&text, list);
+        done.added += todo::add(
+            list,
+            id,
+            &text,
+            &t.details.unwrap_or_default(),
+            category_key(&t.category.unwrap_or_default()),
+            status,
+            &t.link.unwrap_or_default(),
+            &t.scope.unwrap_or_default(),
+            &t.client.unwrap_or_default(),
+            &in_group,
+            origin,
+        ) as usize;
+    }
+    done
+}
+
 fn category_key(raw: &str) -> &'static str {
     TITLE_TYPES
         .iter()
@@ -13172,87 +13260,19 @@ impl Storm {
     /// together, so anything that didn't name a group gets this workspace's
     /// title (its folder when it has no title) — that's the grouping you'd have
     /// typed yourself.
-    fn file_agent_todos(&mut self, filed: Vec<rpc::NewTodo>, cx: &mut Context<Self>) {
-        let fallback = self
-            .ws_title
-            .clone()
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| self.folder_name());
-        let origin = self.folder_name();
-        self.todos = todo::load(); // another workspace may have written since
+    /// Say what a `/todo` call did. The call itself has already written it, so
+    /// this re-reads the list and reports: the pane is showing a copy that is
+    /// one write behind, and the mtime it watches only ticks by the second.
+    fn note_agent_todos(&mut self, done: Vec<rpc::TodoDone>, cx: &mut Context<Self>) {
+        self.todos = todo::load();
+        self.todo_mtime = todo::mtime();
         let (mut added, mut edited, mut removed, mut unknown) = (0, 0, 0, 0);
-        for t in filed {
-            // an id says which line this is about; without one it's a new task,
-            // which is what makes an unknown id worth reporting rather than
-            // quietly filing as a duplicate
-            if !t.id.is_empty() {
-                if !self.todos.iter().any(|x| x.id == t.id) {
-                    unknown += 1;
-                    continue;
-                }
-                if t.delete {
-                    todo::remove(&mut self.todos, &t.id);
-                    removed += 1;
-                    continue;
-                }
-                if let Some(cur) = self.todos.iter_mut().find(|x| x.id == t.id) {
-                    // only what the request actually carried
-                    if let Some(v) = t.text.filter(|v| !v.is_empty()) {
-                        cur.text = v;
-                    }
-                    if let Some(v) = t.details {
-                        cur.details = v;
-                    }
-                    if let Some(v) = t.category {
-                        cur.category = category_key(&v).to_string();
-                    }
-                    if let Some(s) = t.status.as_deref().and_then(todo::Status::parse) {
-                        cur.status = s;
-                    }
-                    if let Some(v) = t.link {
-                        cur.link = v;
-                    }
-                    if let Some(v) = t.scope {
-                        cur.scope = v;
-                    }
-                    if let Some(v) = t.client {
-                        cur.client = v;
-                    }
-                    if let Some(v) = t.group.filter(|v| !v.is_empty()) {
-                        cur.group = v;
-                    }
-                    edited += 1;
-                }
-                continue;
-            }
-            let group = t
-                .group
-                .filter(|g| !g.is_empty())
-                .unwrap_or_else(|| fallback.clone());
-            let status = t
-                .status
-                .as_deref()
-                .and_then(todo::Status::parse)
-                .unwrap_or(todo::Status::Todo);
-            let text = t.text.unwrap_or_default();
-            // the id is read back to you in the pane and quoted in answers,
-            // so it is made of the words it is about
-            let id = todo::slug(&text, &self.todos);
-            added += todo::add(
-                &mut self.todos,
-                id,
-                &text,
-                &t.details.unwrap_or_default(),
-                category_key(&t.category.unwrap_or_default()),
-                status,
-                &t.link.unwrap_or_default(),
-                &t.scope.unwrap_or_default(),
-                &t.client.unwrap_or_default(),
-                &group,
-                &origin,
-            ) as usize;
+        for d in &done {
+            added += d.added;
+            edited += d.edited;
+            removed += d.removed;
+            unknown += d.unknown.len();
         }
-        self.save_todos();
         let mut parts = Vec::new();
         if added > 0 {
             parts.push(format!("filed {added}"));
@@ -13405,7 +13425,7 @@ impl Storm {
                         .map(|s| s.drain_todos())
                         .unwrap_or_default();
                     if !filed.is_empty() {
-                        this.file_agent_todos(filed, cx);
+                        this.note_agent_todos(filed, cx);
                     }
                     let shots = this
                         .agent_rpc
@@ -33152,7 +33172,8 @@ impl Storm {
          \"scope\":\"api\"}],\"group\":\"license gated flags\"}'\n\
          `text` is the one-line version and is all that is required. Put the \
          reasoning in `details` — what was decided, what to watch out for, what \
-         you would have said in the answer. `category` is one of the type words \
+         you would have said in the answer. It is read as markdown and keeps its \
+         line breaks, so a few short paragraphs are fine. `category` is one of the type words \
          above, `status` is todo, doing or done, and `link`, `scope` and \
          `client` are optional. Send a batch in one call and give it a `group` so the list \
          keeps it together; TIDE groups it under this workspace's title if you \
@@ -33166,9 +33187,11 @@ impl Storm {
          \x20 curl -s -X POST \"$TIDE_RPC/todo\" -H \"X-Tide-Token: $TIDE_TOKEN\" \\\n\
          \x20   -d '{\"todos\":[{\"id\":\"drop-the-wcp-shim\",\"status\":\"done\"}]}'\n\
          Without an `id` every post files a new task, so an edit that leaves it \
-         out silently becomes a duplicate. An `id` TIDE doesn't know is dropped \
-         rather than filed as something new. Read the list back if you want to \
-         be sure a change landed.\n\
+         out silently becomes a duplicate. The answer says what the call did:\n\
+         \x20 {\"ok\":true,\"filed\":1,\"updated\":2,\"removed\":0,\"unknown\":[\"wrong-id\"]}\n\
+         An id under `unknown` is not on the list and nothing was done with it. \
+         The list is written before the call answers, so a read straight after \
+         shows the change, and a batch of edits lands as one call.\n\
          An id is the description in one word, so it says which line it \
          is: name it in your answer when you file something or finish \
          it (\"it is on the list as drop-the-wcp-shim\") and TIDE makes \

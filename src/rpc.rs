@@ -149,6 +149,20 @@ pub struct NewTodo {
     pub group: Option<String>,
 }
 
+/// What a `/todo` call did. The edit is already written to the list by the
+/// time this exists: the window takes it to say so, and the call answers with
+/// the same numbers.
+#[derive(Clone, Debug, Default)]
+pub struct TodoDone {
+    pub added: usize,
+    pub edited: usize,
+    pub removed: usize,
+    /// Ids the call named that are not on the list. Nothing was done with
+    /// these, and saying which ones is the only way the caller can tell a typo
+    /// from a task somebody else has since removed.
+    pub unknown: Vec<String>,
+}
+
 /// One stop on a code tour: where to stand, and what to understand there.
 pub struct TourStep {
     /// The file as the agent wrote it — repo-relative, absolute, or with the
@@ -316,8 +330,8 @@ pub struct Server {
     titles: Arc<Mutex<Vec<Title>>>,
     /// Viewed-state batches posted to `/viewed`, applied to the PR pane.
     viewed: Arc<Mutex<Vec<Viewed>>>,
-    /// Tasks posted to `/todo`.
-    todos: Arc<Mutex<Vec<NewTodo>>>,
+    /// What `/todo` calls have done to the list, for the window to report.
+    todos: Arc<Mutex<Vec<TodoDone>>>,
     /// Screenshots posted to `/shot`.
     shots: Arc<Mutex<Vec<Shot>>>,
     /// Summaries posted to `/summary`.
@@ -353,7 +367,7 @@ impl Server {
         let titles = Arc::new(Mutex::new(Vec::new()));
         let viewed = Arc::new(Mutex::new(Vec::new()));
         let info = Arc::new(Mutex::new("{}".to_string()));
-        let todos = Arc::new(Mutex::new(Vec::new()));
+        let todos: Arc<Mutex<Vec<TodoDone>>> = Arc::new(Mutex::new(Vec::new()));
         let shots = Arc::new(Mutex::new(Vec::new()));
         let summaries = Arc::new(Mutex::new(Vec::new()));
         let tours = Arc::new(Mutex::new(Vec::new()));
@@ -505,8 +519,8 @@ impl Server {
             .unwrap_or_default()
     }
 
-    /// Tasks filed on the todo list since the last call.
-    pub fn drain_todos(&self) -> Vec<NewTodo> {
+    /// What the todo list has had done to it since the last call.
+    pub fn drain_todos(&self) -> Vec<TodoDone> {
         self.todos
             .lock()
             .map(|mut q| std::mem::take(&mut *q))
@@ -548,7 +562,7 @@ fn handle(
     titles: &Mutex<Vec<Title>>,
     viewed: &Mutex<Vec<Viewed>>,
     info: &Mutex<String>,
-    todos: &Mutex<Vec<NewTodo>>,
+    todos: &Mutex<Vec<TodoDone>>,
     shots: &Mutex<Vec<Shot>>,
     summaries: &Mutex<Vec<Summary>>,
     tours: &Mutex<Vec<Tour>>,
@@ -789,7 +803,10 @@ fn handle(
         );
         return;
     }
-    // things to come back to: one task, or a batch of them under one group
+    // things to come back to: one task, or a batch of them under one group.
+    // The list is written here rather than handed to the window, because an
+    // agent reads it back in the next breath: a queue the window drains four
+    // times a second answers "ok" to a change that has not happened yet
     if path == "/todo" {
         let items = parse_todos(&body);
         if items.is_empty() {
@@ -801,16 +818,25 @@ fn handle(
             );
             return;
         }
+        let (group, origin) = workspace_names(info);
+        let mut list = crate::todo::load();
+        let done = crate::apply_todo_edits(&mut list, items, &group, &origin);
+        crate::todo::save(&list);
+        let body = format!(
+            "{{\"ok\":true,\"filed\":{},\"updated\":{},\"removed\":{},\"unknown\":{}}}",
+            done.added,
+            done.edited,
+            done.removed,
+            serde_json::json!(done.unknown)
+        );
         if let Ok(mut q) = todos.lock() {
-            for t in items {
-                if q.len() > 256 {
-                    q.remove(0);
-                }
-                q.push(t);
+            if q.len() > 64 {
+                q.remove(0);
             }
+            q.push(done);
         }
         dirty.store(true, Ordering::Relaxed);
-        respond(&mut stream, 200, "{\"ok\":true}");
+        respond(&mut stream, 200, &body);
         return;
     }
     // "which workspace am I in?" — the folder on disk, TIDE's title for it, and
@@ -887,6 +913,31 @@ fn handle(
 
 /// Request line + headers + body. Only what these three routes need: no
 /// chunked encoding, no keep-alive, 8 KiB body cap.
+/// `(group, origin)` for tasks filed through `/todo`: the workspace's title,
+/// falling back to its folder, and the folder itself. Both come from what the
+/// window last published on `/workspace`, so a task filed before the first
+/// poll lands without them rather than under a wrong name.
+fn workspace_names(info: &Mutex<String>) -> (String, String) {
+    let v = info
+        .lock()
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let get = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let folder = get("folder");
+    let title = get("title");
+    match title.is_empty() {
+        true => (folder.clone(), folder),
+        false => (title, folder),
+    }
+}
+
 fn read_request(stream: &mut TcpStream) -> Option<(String, String, Vec<(String, String)>, String)> {
     let mut reader = BufReader::new(stream.try_clone().ok()?);
     let mut line = String::new();
@@ -1064,6 +1115,16 @@ fn parse_todos(body: &str) -> Vec<NewTodo> {
             s.trim().to_string()
         })
     };
+    let opt_lines = |v: Option<&serde_json::Value>, cap: usize| -> Option<String> {
+        v.and_then(|x| x.as_str()).map(|s| {
+            let s: String = s
+                .chars()
+                .filter(|c| *c == '\n' || !c.is_control())
+                .take(cap)
+                .collect();
+            s.trim().to_string()
+        })
+    };
     let shared_group = opt(v.get("group"), 80);
     let one = |item: &serde_json::Value, fallback: &Option<String>| -> Option<NewTodo> {
         // a bare string in the array is just the text
@@ -1093,7 +1154,9 @@ fn parse_todos(body: &str) -> Vec<NewTodo> {
                 .and_then(|d| d.as_bool())
                 .unwrap_or(false),
             text,
-            details: opt(item.get("details").or_else(|| item.get("body")), 4000),
+            // the one field that is read as markdown, so it is the one that
+            // keeps its line breaks
+            details: opt_lines(item.get("details").or_else(|| item.get("body")), 4000),
             category: opt(item.get("category"), 20).map(|s| s.to_lowercase()),
             status: opt(item.get("status"), 20).map(|s| s.to_lowercase()),
             link: opt(item.get("link"), 500),
@@ -2762,35 +2825,54 @@ mod tests {
         assert!(s.drain_tours().is_empty());
     }
 
-    /// A batch an agent backlogs out of one session: one call, one group.
+    /// Point the todo list at a file of this test's own: the real one lives in
+    /// `~/.config/tide` and no test has any business writing it. The lock
+    /// keeps the tests that do this one at a time, since the variable is the
+    /// whole process's.
+    fn todo_file(name: &str) -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let p = std::env::temp_dir().join(format!("tide-test-{name}-todos.json"));
+        let _ = std::fs::remove_file(&p);
+        std::env::set_var("TIDE_TODO_FILE", &p);
+        guard
+    }
+
+    /// A batch an agent backlogs out of one session: one call, one group. The
+    /// list is written by the call itself, so it reads back straight after.
     #[test]
-    fn queues_filed_todos() {
+    fn files_todos_on_the_call() {
+        let _lock = todo_file("filing");
         let s = Server::start("tok".into()).unwrap();
         let body =
             "{\"todos\":[{\"text\":\"drop the shim\",\"category\":\"refactor\",\"scope\":\"api\"},\
                     \"chase the flaky test\"],\"group\":\"license flags\"}";
-        assert!(post(s.port, "/todo", Some("tok"), body).starts_with("HTTP/1.1 200"));
-        let filed = s.drain_todos();
-        assert_eq!(filed.len(), 2);
-        assert_eq!(filed[0].text.as_deref(), Some("drop the shim"));
-        assert_eq!(filed[0].category.as_deref(), Some("refactor"));
-        assert_eq!(filed[0].scope.as_deref(), Some("api"));
-        // fields the request never mentioned stay unsaid, so an edit can tell
-        // them apart from ones it was asked to clear
-        assert_eq!(filed[0].link, None);
-        assert!(filed[0].id.is_empty(), "no id means a new task");
-        // a bare string in the array is just the text, and both take the batch's
-        // group
-        assert_eq!(filed[1].text.as_deref(), Some("chase the flaky test"));
-        assert!(filed
-            .iter()
-            .all(|t| t.group.as_deref() == Some("license flags")));
+        let resp = post(s.port, "/todo", Some("tok"), body);
+        assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
+        assert!(resp.contains("\"filed\":2"), "{resp}");
+        // on the list already, which is the whole point: an agent reads it
+        // back in the next breath
+        let list = crate::todo::load();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].text, "drop the shim");
+        assert_eq!(list[0].category, "refactor");
+        assert_eq!(list[0].scope, "api");
+        assert!(list[0].link.is_empty(), "a field nobody sent stays empty");
+        // a bare string in the array is just the text, and both take the
+        // batch's group
+        assert_eq!(list[1].text, "chase the flaky test");
+        assert!(list.iter().all(|t| t.group == "license flags"));
+        // and the window hears what happened, for the line it shows
+        let said = s.drain_todos();
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].added, 2);
+        assert!(s.drain_todos().is_empty());
         // one task on its own works too
         assert!(
             post(s.port, "/todo", Some("tok"), "{\"text\":\"ask mate\"}")
                 .starts_with("HTTP/1.1 200")
         );
-        assert_eq!(s.drain_todos()[0].text.as_deref(), Some("ask mate"));
+        assert_eq!(crate::todo::load().len(), 3);
         // and the list reads back, so an agent can see what's on it
         let resp = get(s.port, "/todo", Some("tok"));
         assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
@@ -2802,31 +2884,47 @@ mod tests {
         // nothing to file is a bad request, not an empty batch
         assert!(post(s.port, "/todo", Some("tok"), "{\"todos\":[]}").starts_with("HTTP/1.1 400"));
         assert!(post(s.port, "/todo", Some("tok"), "{\"text\":\"  \"}").starts_with("HTTP/1.1 400"));
-        assert!(s.drain_todos().is_empty());
+        assert_eq!(
+            crate::todo::load().len(),
+            3,
+            "a refused call writes nothing"
+        );
     }
 
     /// The same path edits: an `id` says which task, and only the fields the
-    /// request carries are touched.
+    /// request carries are touched. A batch of them lands in one call.
     #[test]
-    fn queues_an_edit_and_a_delete() {
+    fn edits_and_deletes_on_the_call() {
+        let _lock = todo_file("editing");
         let s = Server::start("tok".into()).unwrap();
-        let body = "{\"todos\":[{\"id\":\"58w65\",\"status\":\"done\"},                    {\"id\":\"eg3m7\",\"delete\":true}],\"group\":\"batch group\"}";
+        let body = "{\"todos\":[{\"text\":\"one\"},{\"text\":\"two\"}],\"group\":\"g\"}";
         assert!(post(s.port, "/todo", Some("tok"), body).starts_with("HTTP/1.1 200"));
-        let q = s.drain_todos();
-        assert_eq!(q.len(), 2);
-        assert_eq!(q[0].id, "58w65");
-        assert_eq!(q[0].status.as_deref(), Some("done"));
-        assert_eq!(q[0].text, None, "an edit needn't repeat the text");
-        // the batch's group belongs to the batch's own tasks, not to whatever
-        // it edits — an edit keeps the group it already has
-        assert_eq!(q[0].group, None);
-        assert!(q[1].delete);
-        // an id alone is enough to be worth queueing, where text alone would be
-        // a new task
-        assert!(
-            post(s.port, "/todo", Some("tok"), "{\"id\":\"58w65\"}").starts_with("HTTP/1.1 200")
+        let list = crate::todo::load();
+        let (a, b) = (list[0].id.clone(), list[1].id.clone());
+        let _ = s.drain_todos();
+        // two edits and a delete in one call: the batch was the shape that
+        // looked like it did nothing, because the answer came before the work
+        let body = format!(
+            "{{\"todos\":[{{\"id\":\"{a}\",\"status\":\"done\",\"details\":\"first\\nsecond\"}},\
+             {{\"id\":\"{b}\",\"delete\":true}},{{\"id\":\"nope\",\"status\":\"done\"}}]}}"
         );
-        assert_eq!(s.drain_todos()[0].id, "58w65");
+        let resp = post(s.port, "/todo", Some("tok"), &body);
+        assert!(resp.contains("\"updated\":1"), "{resp}");
+        assert!(resp.contains("\"removed\":1"), "{resp}");
+        assert!(resp.contains("\"unknown\":[\"nope\"]"), "{resp}");
+        let list = crate::todo::load();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, a);
+        assert!(list[0].done());
+        // details are read as markdown, so the lines survive the trip
+        assert_eq!(list[0].details, "first\nsecond");
+        assert_eq!(list[0].text, "one", "an edit needn't repeat the text");
+        // the batch's group belongs to the batch's own tasks, not to whatever
+        // it edits: an edit keeps the group it already has
+        assert_eq!(list[0].group, "g");
+        let said = s.drain_todos();
+        assert_eq!((said[0].edited, said[0].removed), (1, 1));
+        assert_eq!(said[0].unknown, vec!["nope".to_string()]);
     }
 
     /// The subtitle moves on its own: a call may say where the work is without
