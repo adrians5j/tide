@@ -7729,6 +7729,7 @@ enum Cmd {
     WipPush,
     OpenPr,
     CreatePr,
+    MergePr,
     Build,
     InstallBuild,
     BuildPreview,
@@ -7787,6 +7788,7 @@ const PALETTE: &[(Cmd, &str, &str, &str)] = &[
     (Cmd::WipPush, "WIP Commit & Push", IC_PUSH, ""),
     (Cmd::OpenPr, "Open Pull Request", IC_PR, ""),
     (Cmd::CreatePr, "Create Pull Request", IC_PR, ""),
+    (Cmd::MergePr, "Merge Pull Request", IC_PR, ""),
     (Cmd::MyPrs, "My Pull Requests", IC_PR, "⌘⇧P"),
     (Cmd::OpenPrNumber, "Open PR by Number", IC_PR, ""),
     (Cmd::MyPrsWeb, "My Pull Requests on GitHub", IC_PR, ""),
@@ -11358,6 +11360,13 @@ struct Storm {
     /// The open merge confirmation: merging is not undoable, so it is shown
     /// against the full list of files it would land rather than a second click.
     merge_confirm: Option<MergeConfirm>,
+    /// A pull request to put the merge dialog over as soon as its body is
+    /// read: the dialog is built from the body, and the palette's Merge can be
+    /// run from a workspace that never opened the PR.
+    merge_when_read: Option<u64>,
+    /// The dialog claims the keyboard from `render`, since it is opened from
+    /// places that have no `Window` to focus with.
+    merge_focus_pending: bool,
     merge_focus: FocusHandle,
     /// Which branches of this repo the reviewers have read, by branch name.
     /// Kept in memory because the merge button asks it on every frame it
@@ -11978,6 +11987,8 @@ impl Storm {
             ws_title,
             ws_subtitle,
             merge_confirm: None,
+            merge_when_read: None,
+            merge_focus_pending: false,
             reviewed: HashMap::new(),
             merge_focus: cx.focus_handle(),
             prnum_open: false,
@@ -17426,6 +17437,7 @@ impl Storm {
                     this.pr_syncing.remove(&n);
                 }
                 let Some((name, text, meta)) = doc else {
+                    this.merge_when_read = None; // nothing to merge from
                     this.show_flash(
                         &match number {
                             Some(n) => format!("Couldn't read #{n}"),
@@ -17436,7 +17448,12 @@ impl Storm {
                     cx.notify();
                     return;
                 };
+                let got = meta.number;
                 this.show_pr_doc(name, text, meta, cx);
+                if this.merge_when_read == Some(got) {
+                    this.merge_when_read = None;
+                    this.open_merge_confirm(got, cx);
+                }
             })
             .ok();
         })
@@ -17627,7 +17644,7 @@ impl Storm {
         self.reviewed.get(branch.trim())
     }
 
-    fn open_merge_confirm(&mut self, number: u64, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_merge_confirm(&mut self, number: u64, cx: &mut Context<Self>) {
         // the tab for *this* PR. `find_map` took the first tab holding any PR
         // and then checked its number, so with two PR tabs open the merge
         // button on the second one did nothing at all.
@@ -17652,7 +17669,7 @@ impl Storm {
                 && r.oid != self.head_oid
         });
         self.show_flash("Reading what it would merge…", cx);
-        window.focus(&self.merge_focus, cx);
+        self.merge_focus_pending = true;
         cx.spawn(async move |this, cx| {
             let files = cx
                 .background_executor()
@@ -17674,6 +17691,41 @@ impl Storm {
             .ok();
         })
         .detach();
+    }
+
+    /// The pull request of the branch you are on, while it is still open.
+    /// What the topbar's link is built from, so it costs nothing to ask.
+    fn branch_pr(&self) -> Option<u64> {
+        let (n, _, _, _, _, state) = self.pr_link.as_ref()?;
+        matches!(state, PrState::Open | PrState::Draft).then_some(*n)
+    }
+
+    /// Merge this branch's pull request from wherever you are. The Merge
+    /// button is inside the PR, which means opening it and finding the button;
+    /// this opens the same dialog, which still says whether the reviewers have
+    /// read the branch and still asks before anything lands.
+    fn merge_branch_pr(&mut self, cx: &mut Context<Self>) {
+        let Some(n) = self.branch_pr() else {
+            self.show_flash("This branch has no open pull request", cx);
+            return;
+        };
+        if self.pr_merging.is_some() {
+            self.show_flash("GitHub is already merging a pull request", cx);
+            return;
+        }
+        // the dialog is built from the PR's body, so it needs one that has
+        // been read. An open tab has it; otherwise read it and ask after
+        let have = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.pr.as_ref())
+            .any(|d| d.number == n && !d.loading);
+        if have {
+            self.open_merge_confirm(n, cx);
+            return;
+        }
+        self.merge_when_read = Some(n);
+        self.open_pr_number(Some(n), cx);
     }
 
     fn merge_confirm_key(
@@ -19015,14 +19067,22 @@ impl Storm {
         let admin = self.app_url();
         let mut scored: Vec<(i32, usize, (Cmd, String, &'static str, &'static str))> = Vec::new();
         for &(c, label, icon, hint) in PALETTE {
-            // Open Admin: wby-next* only, and show the target URL in the label
-            let label = if c == Cmd::OpenAdmin {
-                match &admin {
+            // two commands are only worth offering sometimes, and say in
+            // their label what they would act on
+            let label = match c {
+                // Open Admin: wby-next* only, and show the target URL in the label
+                Cmd::OpenAdmin => match &admin {
                     Some(u) => format!("Open the Local App ({u})"),
                     None => continue,
-                }
-            } else {
-                label.to_string()
+                },
+                // Merge: only while this branch has a pull request open, and
+                // say which one, since merging is the one thing you want to be
+                // sure about before you press return
+                Cmd::MergePr => match self.branch_pr() {
+                    Some(n) => format!("Merge Pull Request  (#{n})"),
+                    None => continue,
+                },
+                _ => label.to_string(),
             };
             if let Some(s) = fuzzy_score(&self.palette_query.text, &label) {
                 scored.push((
@@ -19051,6 +19111,7 @@ impl Storm {
             Cmd::WipPush => self.run_command("wipp".into(), cx),
             Cmd::OpenPr => self.run_command("pro".into(), cx),
             Cmd::CreatePr => self.open_pr_create_prompt(window, cx),
+            Cmd::MergePr => self.merge_branch_pr(cx),
             // `yb` builds; `yyb` installs first (`y && yb`)
             Cmd::Build => self.run_command("yb".into(), cx),
             Cmd::InstallBuild => self.run_command("yyb".into(), cx),
@@ -20900,6 +20961,12 @@ impl Render for Storm {
         // of the sentence goes
         if std::mem::take(&mut self.agent_focus_pending) {
             window.focus(&self.agent_focus, cx);
+        }
+        // the merge dialog, opened from the palette or from a PR body that was
+        // still being read: it answers the return key and esc, so it has to
+        // have the keyboard
+        if std::mem::take(&mut self.merge_focus_pending) {
+            window.focus(&self.merge_focus, cx);
         }
         self.brief_ask_live = self.brief_ask_focus.is_focused(window);
         // the brief is a file on disk and the tour is a list in memory: ask
@@ -44445,7 +44512,7 @@ impl Storm {
                         } else {
                             "Squash-merge this pull request, after a look at what it would land"
                         }))
-                        .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+                        .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _w, cx| {
                             if this.pr_merging.is_some() {
                                 return; // GitHub is already working on it
                             }
@@ -44455,7 +44522,7 @@ impl Storm {
                             if unread && !e.modifiers().alt {
                                 return;
                             }
-                            this.open_merge_confirm(number, window, cx);
+                            this.open_merge_confirm(number, cx);
                         })),
                 )
             })
