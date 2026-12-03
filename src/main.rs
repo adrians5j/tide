@@ -1351,6 +1351,13 @@ fn live_state(state: Option<AgentState>, seen: u64) -> Option<AgentState> {
 /// screen; `done` and `failed` are endings and stand until something replaces
 /// them. A turn sitting inside an open command is exempt: see `waiting_on`.
 const STATE_STALE: u64 = 10 * 60;
+/// The key a report that named no pane is filed under when the workspace has
+/// no terminal to pin it to. No entity ever has id 0.
+const WS_PANE: u64 = 0;
+/// How long a reported `waiting` is believed. A CI run is tens of minutes and
+/// a queued one can be hours; past this the workspace stops claiming a wait
+/// nothing has confirmed.
+const WAIT_STALE: u64 = 4 * 60 * 60;
 
 /// How long a command runs before the pane stops calling it thinking and
 /// starts calling it waiting. Most calls are a grep and are gone inside a
@@ -8689,6 +8696,9 @@ fn agent_color(s: AgentState) -> u32 {
         AgentState::Idle => 0x56c8d8,
         AgentState::Working => ACCENT,
         AgentState::Blocked => 0xe0af68, // amber: it wants something from you
+        // a duller blue than `working`: something is in flight, but it is a CI
+        // run or a deploy somewhere else, not this machine
+        AgentState::Waiting => 0x6c87b0,
         AgentState::Done => GIT_NEW,
         AgentState::Failed => GIT_DELETED,
     }
@@ -8699,6 +8709,7 @@ fn agent_label(s: AgentState) -> &'static str {
         AgentState::Idle => "free",
         AgentState::Working => "working",
         AgentState::Blocked => "needs you",
+        AgentState::Waiting => "waiting",
         AgentState::Done => "done",
         AgentState::Failed => "failed",
     }
@@ -13631,17 +13642,21 @@ impl Storm {
                             this.ws_idle = false;
                             save_ws_idle(&this.root, false);
                         }
-                        // no pane in the report (someone curl'd by hand) → pin it
-                        // on the active pane so it still shows up somewhere
-                        let pane = r.pane.or_else(|| {
-                            this.term_tabs
-                                .get(this.active_term)
-                                .map(|t| t.active.as_u64())
-                        });
-                        if let Some(pane) = pane {
-                            this.agent_states
-                                .insert(pane, (r.state, r.summary, now_secs()));
-                        }
+                        // no pane in the report (someone curl'd by hand, or the
+                        // agent in the pane, which runs without a terminal of
+                        // its own) → pin it on the active pane so it still
+                        // shows up somewhere, and on the workspace itself when
+                        // there is no terminal to pin it to
+                        let pane = r
+                            .pane
+                            .or_else(|| {
+                                this.term_tabs
+                                    .get(this.active_term)
+                                    .map(|t| t.active.as_u64())
+                            })
+                            .unwrap_or(WS_PANE);
+                        this.agent_states
+                            .insert(pane, (r.state, r.summary, now_secs()));
                     }
                     // a pane that is still printing is still working,
                     // whatever the last report said. This is the half the hooks
@@ -13707,13 +13722,27 @@ impl Storm {
 
     /// Reported state of one pane.
     fn pane_state(&self, t: &Entity<Terminal>) -> Option<(AgentState, &str)> {
-        let (state, msg, at) = self.agent_states.get(&t.entity_id().as_u64())?;
+        self.reported_state(t.entity_id().as_u64())
+    }
+
+    /// A reported state, by the pane it was reported for. `WS_PANE` is the
+    /// workspace itself: a report that named no pane and found no terminal to
+    /// stand in for one.
+    fn reported_state(&self, pane: u64) -> Option<(AgentState, &str)> {
+        let (state, msg, at) = self.agent_states.get(&pane)?;
         // "working" is the one state nothing takes back on its own: a hook
         // reports it when a prompt goes in and says "done" when the turn ends,
         // so an agent that was killed, or a terminal that was closed on one,
         // leaves a pane claiming to work for the rest of the day. Ten minutes
         // with no report and nothing printed is not a long turn.
         if *state == AgentState::Working && now_secs().saturating_sub(*at) > STATE_STALE {
+            return None;
+        }
+        // "waiting" is the same promise over a longer wait: the agent says it
+        // is watching a CI run and says again when it lands. A run that has
+        // not landed in four hours is not being waited on any more, whatever
+        // the last report said.
+        if *state == AgentState::Waiting && now_secs().saturating_sub(*at) > WAIT_STALE {
             return None;
         }
         Some((*state, msg.as_str()))
@@ -13793,6 +13822,12 @@ impl Storm {
                 self.convs
                     .iter()
                     .filter_map(|c| conv_live(c).map(|s| (s, waiting_note(&c.msgs, c.busy)))),
+            )
+            // and what was reported about the workspace rather than about a
+            // pane of it
+            .chain(
+                self.reported_state(WS_PANE)
+                    .map(|(s, m)| (s, m.to_string())),
             )
             .max_by_key(|(s, _)| s.priority())
             // nothing live to report → fall back to the persisted idle marker,
@@ -21622,6 +21657,8 @@ impl Storm {
                                                                 (AgentState::Working, false) => format!("The agent is {msg}"),
                                                                 (AgentState::Working, true) => "The agent is working".into(),
                                                                 (AgentState::Blocked, _) => "The agent wants something from you".into(),
+                                                                (AgentState::Waiting, false) => format!("Waiting on {msg}"),
+                                                                (AgentState::Waiting, true) => "Waiting on something outside this workspace".into(),
                                                                 (AgentState::Failed, _) => "The agent stopped on an error".into(),
                                                                 _ => "The agent is done".into(),
                                                             };
@@ -33164,6 +33201,17 @@ impl Storm {
          and the subtitle for someone with no memory of this session: \
          \"fix: identity leak in resolvers\" is findable, \"fix: the bug\" is \
          not.\n\n\
+         When a turn ends with something still running outside this machine, \
+         a CI run you are watching, a deploy, a queue, say so before you stop \
+         talking:\n\
+         \x20 curl -s -X POST \"$TIDE_RPC/agent\" -H \"X-Tide-Token: $TIDE_TOKEN\" \\\n\
+         \x20   -d '{\"state\":\"waiting\",\"summary\":\"next CI, push run 47106144152\"}'\n\
+         The workspace then reads as waiting rather than done, so a glance at \
+         the switcher does not take it for free. Send '{\"state\":\"done\"}' when \
+         the wait is over, and `summary` is the one line TIDE shows beside it, \
+         so name what is being waited on. A wait nothing has confirmed for \
+         four hours stops being believed, which is the only thing that clears \
+         it by itself.\n\n\
          \"todo it\", \"note that down\", \"park it\", \"backlog this\", \"add it to \
          the list\" — all mean one thing: put it on TIDE's todo list, not in a \
          file and not in your answer:\n\
@@ -52109,6 +52157,33 @@ mod briefing_tests {
         );
         // and no line of it ran into the next one
         assert!(!b.contains("post.drafted\",         "), "{b}");
+    }
+
+    /// A workspace parked on a CI run reports it, and the report is the only
+    /// thing that keeps the dot from reading as done, so the line that teaches
+    /// it has to survive the escaping.
+    #[test]
+    fn the_waiting_report_survives_the_escaping() {
+        let b = Storm::tide_briefing_body();
+        if std::env::var("SHOW_BRIEF").is_ok() {
+            let i = b.find("When a turn ends with something still").unwrap();
+            let j = b[i..].find("\"todo it\"").unwrap();
+            println!("{}", &b[i..i + j]);
+        }
+        assert!(
+            b.contains("curl -s -X POST \"$TIDE_RPC/agent\""),
+            "the endpoint"
+        );
+        assert!(
+            b.contains("{\"state\":\"waiting\",\"summary\":\"next CI, push run 47106144152\"}"),
+            "the shape"
+        );
+        assert!(
+            b.contains("'{\"state\":\"done\"}' when"),
+            "how it is cleared"
+        );
+        // and the curl didn't run into the line that follows it
+        assert!(!b.contains("$TIDE_TOKEN\" \\   -d"), "{b}");
     }
 
     /// Local first: `wdev` to look at the work, `wd` only when AWS was asked

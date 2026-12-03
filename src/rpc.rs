@@ -26,6 +26,10 @@ pub enum AgentState {
     Working,
     /// Waiting on the human: a question, a permission prompt, a decision.
     Blocked,
+    /// Parked on something outside this machine: a CI run being watched, a
+    /// deploy, a queue. Nothing is running here and nobody is being asked,
+    /// but the work is not finished either, which is what `done` would say.
+    Waiting,
     Done,
     Failed,
 }
@@ -35,7 +39,8 @@ impl AgentState {
         match s {
             "idle" | "free" => Some(AgentState::Idle),
             "working" | "running" | "start" => Some(AgentState::Working),
-            "blocked" | "needs_input" | "waiting" | "question" => Some(AgentState::Blocked),
+            "blocked" | "needs_input" | "question" => Some(AgentState::Blocked),
+            "waiting" | "watching" | "parked" => Some(AgentState::Waiting),
             "done" | "finished" | "stop" => Some(AgentState::Done),
             "failed" | "error" => Some(AgentState::Failed),
             _ => None,
@@ -51,9 +56,12 @@ impl AgentState {
     /// answer is the one thing that cannot carry on without you.
     pub fn priority(self) -> u8 {
         match self {
-            AgentState::Blocked => 5,
-            AgentState::Working => 4,
-            AgentState::Failed => 3,
+            AgentState::Blocked => 6,
+            AgentState::Working => 5,
+            AgentState::Failed => 4,
+            // over both endings: a workspace watching a CI run is not finished,
+            // and reading its dot as `done` is what makes it look free
+            AgentState::Waiting => 3,
             AgentState::Done => 2,
             AgentState::Idle => 1,
         }
@@ -93,6 +101,43 @@ mod state_tests {
             loudest(&[AgentState::Working, AgentState::Blocked]),
             AgentState::Blocked
         );
+    }
+
+    /// A workspace watching a CI run is not done with it. It sits above both
+    /// endings, since reading that dot as `done` is what made a workspace with
+    /// an hour of CI left to run look free.
+    #[test]
+    fn waiting_sits_between_the_endings_and_the_work() {
+        let loudest = |states: &[AgentState]| *states.iter().max_by_key(|s| s.priority()).unwrap();
+        assert_eq!(
+            loudest(&[AgentState::Done, AgentState::Waiting]),
+            AgentState::Waiting
+        );
+        assert_eq!(
+            loudest(&[AgentState::Idle, AgentState::Waiting]),
+            AgentState::Waiting
+        );
+        // but an error and a question are both louder: one needs reading, the
+        // other needs answering, and the wait will still be there after
+        assert_eq!(
+            loudest(&[AgentState::Waiting, AgentState::Failed]),
+            AgentState::Failed
+        );
+        assert_eq!(
+            loudest(&[AgentState::Waiting, AgentState::Working]),
+            AgentState::Working
+        );
+        assert_eq!(
+            loudest(&[AgentState::Waiting, AgentState::Blocked]),
+            AgentState::Blocked
+        );
+        // the words that mean it, and the ones that still mean the human
+        assert_eq!(AgentState::parse("waiting"), Some(AgentState::Waiting));
+        assert_eq!(AgentState::parse("watching"), Some(AgentState::Waiting));
+        assert_eq!(AgentState::parse("blocked"), Some(AgentState::Blocked));
+        assert_eq!(AgentState::parse("needs_input"), Some(AgentState::Blocked));
+        // and a parked workspace is not a free one
+        assert!(!AgentState::Waiting.is_idle());
     }
 }
 
