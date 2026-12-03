@@ -47205,7 +47205,7 @@ impl Render for Workspace {
             };
             // in flight, then parked, then free to claim, each under a rule
             // drawn the full width of the panel rather than per column
-            let mut grid = div().flex().flex_col().pb_2();
+            let mut grid = div().flex().flex_col().pb_3();
             for (band, cols) in bands.iter().enumerate() {
                 if cols.is_empty() {
                     continue;
@@ -47441,6 +47441,10 @@ fn switcher_nav(bands: &[Vec<Vec<usize>>]) -> Vec<Vec<usize>> {
 
 /// The rule between two bands, with the name of the one under it sitting in
 /// the middle of the line.
+///
+/// The margin is lopsided on purpose: the rule belongs to the band under it,
+/// so the band above gets the wider gap and the three bands read as three
+/// blocks rather than one list with lines in it.
 fn switcher_rule(label: &'static str) -> Div {
     let line = || div().h(px(1.)).flex_1().bg(rgb(SEPARATOR));
     div()
@@ -47448,7 +47452,8 @@ fn switcher_rule(label: &'static str) -> Div {
         .flex_row()
         .items_center()
         .gap_2()
-        .my_2()
+        .mt_5()
+        .mb_2()
         .px_3()
         .child(line())
         .child(
