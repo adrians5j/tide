@@ -47303,6 +47303,12 @@ impl Render for Workspace {
 /// TIDE opens in, and a count that doesn't move means the list a workspace is
 /// in doesn't change shape as the window is resized.
 const SWITCH_COL_ROWS: usize = 7;
+/// How tall the whole panel may get, in rows, before it is dealt another
+/// column. The bands stack, so the rule that keeps one of them short says
+/// nothing about the three of them together: six in flight, six parked and
+/// four free is a column with no end in sight, and what you opened the list
+/// for is somewhere down it.
+const SWITCH_PANEL_ROWS: usize = 10;
 /// Columns at most, so the panel can't grow wider than a laptop screen.
 /// Past this the columns get taller and the list scrolls, as it used to.
 const SWITCH_MAX_COLS: usize = 3;
@@ -47337,13 +47343,7 @@ const SWITCH_BANDS: [&str; 3] = ["", "paused", "free"];
 /// bands. The column count comes from the longest band, so twenty free slots
 /// don't stack up in one column because only two workspaces are in flight.
 fn switcher_grid(counts: [usize; 3]) -> [Vec<Vec<usize>>; 3] {
-    let cols = counts
-        .iter()
-        .copied()
-        .max()
-        .unwrap_or(0)
-        .div_ceil(SWITCH_COL_ROWS)
-        .clamp(1, SWITCH_MAX_COLS);
+    let cols = switcher_cols(counts);
     let mut out: [Vec<Vec<usize>>; 3] = Default::default();
     let mut at = 0;
     for (band, n) in counts.iter().copied().enumerate() {
@@ -47356,6 +47356,22 @@ fn switcher_grid(counts: [usize; 3]) -> [Vec<Vec<usize>>; 3] {
         at += n;
     }
     out
+}
+
+/// How many columns the bands are dealt into: enough that no band has a column
+/// taller than `SWITCH_COL_ROWS`, and enough that the bands stacked on top of
+/// each other come to no more than `SWITCH_PANEL_ROWS`.
+fn switcher_cols(counts: [usize; 3]) -> usize {
+    let tallest = counts
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        .div_ceil(SWITCH_COL_ROWS);
+    let stacked = (1..=SWITCH_MAX_COLS)
+        .find(|&c| counts.iter().map(|n| n.div_ceil(c)).sum::<usize>() <= SWITCH_PANEL_ROWS)
+        .unwrap_or(SWITCH_MAX_COLS);
+    tallest.max(stacked).clamp(1, SWITCH_MAX_COLS)
 }
 
 /// The same grid as one set of columns, which is what the arrow keys walk:
@@ -54969,6 +54985,16 @@ mod switcher_grid_tests {
         assert_eq!(live.len(), 3);
         assert_eq!(free.len(), 3);
         assert_eq!(free.concat(), (2..22).collect::<Vec<_>>());
+        // the bands stack, so the columns come from all three together: six,
+        // six and four is one column nobody can see the end of, and each of
+        // the three on its own is under the per-band limit
+        assert_eq!(switcher_cols([6, 6, 4]), 2);
+        assert_eq!(switcher_cols([3, 2, 2]), 1, "a short list is one column");
+        assert_eq!(
+            switcher_cols([8, 0, 0]),
+            2,
+            "and a band of its own still is"
+        );
         // the parked ones sit between the two, numbered after the live ones
         let [live, paused, free] = switcher_grid([1, 2, 1]);
         assert_eq!(
