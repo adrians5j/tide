@@ -7835,6 +7835,7 @@ enum Cmd {
     NewBranch,
     Commit,
     ToggleTerminal,
+    ToggleAgentPane,
     FindInFiles,
     GoToFile,
     GoToLine,
@@ -7900,6 +7901,7 @@ const PALETTE: &[(Cmd, &str, &str, &str)] = &[
     (Cmd::GitPopup, "Branches & Git Actions", IC_BRANCH, "⌥B"),
     (Cmd::ShowDiff, "Show Diff", IC_PR, "⌘D"),
     (Cmd::ToggleTerminal, "Toggle Terminal", IC_TERMINAL, "⌥F12"),
+    (Cmd::ToggleAgentPane, "Toggle Agent Pane", IC_AGENT, "⌘⇧A"),
     (Cmd::FindInFiles, "Find in Files", IC_SEARCH, "⌘⇧F"),
     (Cmd::GoToFile, "Go to File", IC_FILES, "⌘⇧O"),
     (Cmd::GoToLine, "Go to Line", IC_HOME, "⌘L"),
@@ -14056,9 +14058,7 @@ impl Storm {
     /// True when the terminal strip is actually on screen: it's toggled on, it
     /// has a tab, and the agent hasn't folded it away.
     fn terminal_visible(&self) -> bool {
-        self.show_terminal
-            && !self.term_tabs.is_empty()
-            && !(AGENT_PANEL && self.agent_open && self.term_folded)
+        self.show_terminal && !self.term_tabs.is_empty() && !self.term_folded
     }
 
     /// Put the terminal strip back under the agent and focus it, starting one
@@ -15385,17 +15385,16 @@ impl Storm {
             }
             return;
         }
-        self.show_terminal = !self.show_terminal;
-        if self.show_terminal {
-            self.ensure_terminal(cx);
-            if let Some(t) = self.active_terminal() {
-                let fh = t.read(cx).focus_handle.clone();
-                window.focus(&fh, cx);
-            }
-        } else {
+        // with the agent pane hidden the strip is the centre column's own, so
+        // the key is a plain show/hide — and `reveal_terminal` unfolds it, or a
+        // strip folded away under the agent would stay invisible after a toggle
+        if self.terminal_visible() {
+            self.show_terminal = false;
             self.focus_active(window, cx);
+            cx.notify();
+        } else {
+            self.reveal_terminal(window, cx);
         }
-        cx.notify();
     }
 
     /// Which tab holds the browser, if one is open. There is only ever one:
@@ -19178,6 +19177,15 @@ impl Storm {
             Cmd::NewBranch => self.open_branch_prompt(window, cx),
             Cmd::Commit => self.act_goto_commit(&GotoCommit, window, cx),
             Cmd::ToggleTerminal => self.toggle_terminal(window, cx),
+            // from the palette the pane is never focused, so "toggle" has to
+            // mean the pane, not the keyboard: hide it when it is up
+            Cmd::ToggleAgentPane => {
+                if self.agent_open {
+                    self.hide_agent(window, cx);
+                } else {
+                    self.focus_agent(window, cx);
+                }
+            }
             Cmd::FindInFiles => self.act_find_in_files(&FindInFiles, window, cx),
             Cmd::GoToFile => self.act_open_finder(&OpenFinder, window, cx),
             Cmd::GoToLine => self.act_goto(&GotoLine, window, cx),
@@ -22435,11 +22443,27 @@ impl Storm {
             // push the docks to the bottom-left corner: the terminal used to
             // have a bar of its own on the right, 44px of chrome for one icon
             .child(div().flex_grow(1.0))
+            .when(AGENT_PANEL, |d| {
+                d.child(activity_icon(
+                    "act-agent",
+                    IC_AGENT,
+                    "Agent  (⌘⇧A)",
+                    self.agent_open,
+                    0,
+                    cx.listener(|this, _ev, window, cx| {
+                        if this.agent_open {
+                            this.hide_agent(window, cx);
+                        } else {
+                            this.focus_agent(window, cx);
+                        }
+                    }),
+                ))
+            })
             .child(activity_icon(
                 "act-term",
                 IC_TERMINAL,
                 "Terminal  (⌥F12)",
-                self.show_terminal && !(AGENT_PANEL && self.agent_open && self.term_folded),
+                self.terminal_visible(),
                 0,
                 cx.listener(|this, _ev, window, cx| {
                     this.toggle_terminal(window, cx);
@@ -32113,13 +32137,35 @@ impl Storm {
         self.toggle_agent(window, cx);
     }
 
-    /// ⌘⇧A. The pane is always up, so this is "put me in it" — the toggle it
-    /// used to be only ever got in the way of the surface you work in.
+    /// ⌘⇧A, and both halves of what that key is for. From anywhere else it
+    /// puts you in the pane. From inside the pane it takes the dock off the
+    /// screen, so the window is all code for as long as you want it; the same
+    /// key brings the pane back with the keyboard already in it.
     fn toggle_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !AGENT_PANEL {
             return; // feature parked; flip AGENT_PANEL to re-enable
         }
-        self.focus_agent(window, cx);
+        if self.agent_open && self.agent_focus.is_focused(window) {
+            self.hide_agent(window, cx);
+        } else {
+            self.focus_agent(window, cx);
+        }
+    }
+
+    /// Take the right dock off the screen. Nothing stops: the session keeps
+    /// running, its answers keep arriving, and the agent dot in the topbar
+    /// still says what it is doing. Anything you send from here (a comment, a
+    /// handoff, a question on a tour card) opens the pane again, because the
+    /// answer has to land somewhere you can see it.
+    fn hide_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.agent_open {
+            return;
+        }
+        self.agent_open = false;
+        if self.agent_focus.is_focused(window) {
+            self.focus_active(window, cx); // don't leave the keyboard nowhere
+        }
+        cx.notify();
     }
 
     /// On the panel's first open, pick up where the last session left off: ask
@@ -38038,8 +38084,9 @@ impl Storm {
                             .text_color(rgb(MUTED))
                             .hover(|s| s.text_color(rgb(TEXT)))
                             .child("✕")
+                            .tooltip(tip("Hide the agent pane  (⌘⇧A brings it back)"))
                             .on_click(
-                                cx.listener(|this, _e, window, cx| this.toggle_agent(window, cx)),
+                                cx.listener(|this, _e, window, cx| this.hide_agent(window, cx)),
                             ),
                     ),
             );
