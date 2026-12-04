@@ -15366,35 +15366,37 @@ impl Storm {
 
     fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_tab(self.active, cx); // leaving the editor → auto-save
-        if AGENT_PANEL && self.agent_open {
-            // ⌥F12 while a pane is zoomed means "give me the agent back"
-            if self.term_zoomed {
-                self.term_zoomed = false;
-                self.focus_agent(window, cx);
-                cx.notify();
-                return;
-            }
-            // the dock belongs to the agent; this folds the terminal strip under
-            // it away and back, and never hides the agent along with it
-            if self.terminal_visible() {
-                self.term_folded = true; // fold the strip away; the agent takes the dock
-                self.focus_agent(window, cx);
-                cx.notify();
-            } else {
-                self.reveal_terminal(window, cx);
-            }
+                                        // ⌥F12 while a pane is zoomed means "give me the agent back"
+        if AGENT_PANEL && self.agent_open && self.term_zoomed {
+            self.term_zoomed = false;
+            self.focus_agent(window, cx);
+            cx.notify();
             return;
         }
-        // with the agent pane hidden the strip is the centre column's own, so
-        // the key is a plain show/hide — and `reveal_terminal` unfolds it, or a
-        // strip folded away under the agent would stay invisible after a toggle
         if self.terminal_visible() {
-            self.show_terminal = false;
-            self.focus_active(window, cx);
-            cx.notify();
+            self.hide_terminal(window, cx);
         } else {
             self.reveal_terminal(window, cx);
         }
+    }
+
+    /// Take the terminal strip off the screen. Nothing closes: every shell
+    /// keeps running, and the strip comes back on the tab you left it on. This
+    /// is the other half of ⌥F12, the Terminal icon and the – on the tab bar.
+    ///
+    /// The keyboard goes to the agent when its pane is up and to the editor
+    /// when it is not, so hiding the strip never leaves the keys nowhere.
+    fn hide_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_terminal = false;
+        self.term_folded = false; // off, not folded: one flag says it is hidden
+        if self.term_focused(window, cx) {
+            if AGENT_PANEL && self.agent_open {
+                self.focus_agent(window, cx);
+            } else {
+                self.focus_active(window, cx);
+            }
+        }
+        cx.notify();
     }
 
     /// Which tab holds the browser, if one is open. There is only ever one:
@@ -21246,6 +21248,9 @@ impl Render for Storm {
                         .child(agent),
                 );
         }
+        if AGENT_PANEL {
+            middle = middle.child(self.render_activity_right(cx));
+        }
         let mut root = div()
             .flex()
             .flex_col()
@@ -22321,6 +22326,39 @@ impl Storm {
             )
     }
 
+    /// The right bar: one icon, for the dock beside it. The left bar is where
+    /// you switch its panels on and off, and the agent now works the same way,
+    /// on its own side. It stays put when the pane is hidden, which is the
+    /// whole point: somewhere to click to get the agent back.
+    fn render_activity_right(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w(px(44.))
+            .flex_shrink_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .py_2()
+            .gap_3()
+            .bg(rgb(PANEL_BG))
+            .border_l_1()
+            .border_color(rgb(BORDER))
+            .child(activity_icon(
+                "act-agent",
+                IC_AGENT,
+                "Agent  (⌘⇧A)",
+                self.agent_open,
+                0,
+                cx.listener(|this, _ev, window, cx| {
+                    if this.agent_open {
+                        this.hide_agent(window, cx);
+                    } else {
+                        this.focus_agent(window, cx);
+                    }
+                }),
+            ))
+    }
+
     fn render_activity_left(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let files_active = self.show_left && self.left_view == LeftView::Files;
         let changes_active = self.show_left && self.left_view == LeftView::Changes;
@@ -22443,22 +22481,6 @@ impl Storm {
             // push the docks to the bottom-left corner: the terminal used to
             // have a bar of its own on the right, 44px of chrome for one icon
             .child(div().flex_grow(1.0))
-            .when(AGENT_PANEL, |d| {
-                d.child(activity_icon(
-                    "act-agent",
-                    IC_AGENT,
-                    "Agent  (⌘⇧A)",
-                    self.agent_open,
-                    0,
-                    cx.listener(|this, _ev, window, cx| {
-                        if this.agent_open {
-                            this.hide_agent(window, cx);
-                        } else {
-                            this.focus_agent(window, cx);
-                        }
-                    }),
-                ))
-            })
             .child(activity_icon(
                 "act-term",
                 IC_TERMINAL,
@@ -22859,6 +22881,26 @@ impl Storm {
                 .child("+")
                 .on_click(cx.listener(|this, _e, window, cx| {
                     this.new_terminal(window, cx);
+                })),
+        );
+
+        // – hides the strip, the way the left panel's own – collapses it. The
+        // ✕ on a tab kills that shell; this one keeps every one of them.
+        let bar = bar.child(div().flex_grow(1.0)).child(
+            div()
+                .id("term-hide")
+                .px_3()
+                .h_full()
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .text_size(px(15.))
+                .text_color(rgb(MUTED))
+                .hover(|s| s.text_color(rgb(TEXT)))
+                .child("–")
+                .tooltip(tip("Hide the terminal  (⌥F12) · the shells keep running"))
+                .on_click(cx.listener(|this, _e, window, cx| {
+                    this.hide_terminal(window, cx);
                 })),
         );
 
