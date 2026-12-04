@@ -6279,11 +6279,12 @@ fn stop_diff_side(
     col_w: f32,
     handle: &ScrollHandle,
     id: &'static str,
+    wrap: bool,
 ) -> impl IntoElement {
     let mut area = div()
         .id(id)
         .size_full()
-        .overflow_x_scroll()
+        .when(!wrap, |d| d.overflow_x_scroll())
         .overflow_y_scroll()
         .track_scroll(handle)
         .flex()
@@ -6306,10 +6307,14 @@ fn stop_diff_side(
         let mut line = div()
             .flex()
             .flex_row()
-            .items_center()
             .flex_shrink_0()
-            .h(px(STOP_DIFF_ROW))
-            .w(px(col_w));
+            // wrapped: the row is as tall as the line needs and as wide as the
+            // block, so nothing runs off the edge. Unwrapped: one 18px row per
+            // line, as wide as the longest of them, and you scroll to the rest
+            .when(wrap, |d| d.items_start().min_h(px(STOP_DIFF_ROW)).w_full())
+            .when(!wrap, |d| {
+                d.items_center().h(px(STOP_DIFF_ROW)).w(px(col_w))
+            });
         if let Some(side) = side {
             if tint != 0 {
                 line = line.bg(rgb(tint));
@@ -6331,13 +6336,14 @@ fn stop_diff_side(
                 )
                 .child(
                     div()
-                        .flex_shrink_0()
-                        .h_full()
                         .pr_1()
+                        // the text takes the width that is left and breaks
+                        // inside it; the row above grew to fit it
+                        .when(wrap, |d| d.flex_1().min_w(px(0.)))
                         // a real line of code is wider than half a card, and a
                         // wrapped line in an 18px row paints over the row
                         // under it: it runs off the edge and you scroll to it
-                        .whitespace_nowrap()
+                        .when(!wrap, |d| d.flex_shrink_0().h_full().whitespace_nowrap())
                         .when(plain, |d| d.text_color(rgb(TEXT)))
                         .child(if plain {
                             div().child(side.text.clone()).into_any_element()
@@ -6359,7 +6365,8 @@ fn stop_diff_side(
         .overflow_hidden()
         .child(area)
         .child(v_scrollbar(handle))
-        .child(h_scrollbar(handle))
+        // nothing to scroll sideways to while the lines wrap
+        .when(!wrap, |d| d.child(h_scrollbar(handle)))
 }
 
 /// A question asked under a tour stop, with the stop it was asked under. The
@@ -10697,6 +10704,12 @@ struct Storm {
     /// for a minute, without ending the tour: stepping, the map and the strip
     /// all carry on, and the code under it comes back.
     card_min: bool,
+    /// The before/after block breaks its long lines instead of running them
+    /// off the edge. On by default: a card is a thing you read, and a line you
+    /// have to drag a scrollbar to finish is a line you skip. The checkbox in
+    /// the card header turns it off, which draws the code exactly as the file
+    /// has it, one row per line.
+    stop_wrap: bool,
     /// Pixels the bottom-edge drag has added to the card, on top of whatever
     /// the part being dragged is worth by default. Which part that is depends
     /// on the stop: see `card_grows`.
@@ -11700,6 +11713,7 @@ impl Storm {
             rc_resize: None,
             card_width: None,
             card_min: false,
+            stop_wrap: true,
             card_grow: 0.0,
             card_resize: None,
             card_h: None,
@@ -30875,15 +30889,47 @@ impl Storm {
             )
         };
         let min = self.card_min;
+        let wrap = self.stop_wrap;
         // the drag on the bottom edge, on the one part of the card it is for
         let (grow_said, grow_diff, grow_thread) = match self.card_grows() {
             CardGrows::Said => (self.card_grow, 0.0, 0.0),
             CardGrows::Diff => (0.0, self.card_grow, 0.0),
             CardGrows::Thread => (0.0, 0.0, self.card_grow),
         };
-        // the height the before/after is drawn at
+        // a stop that only adds lines has nothing to read on the left, and an
+        // empty half is width nobody can use: the side carrying the change
+        // takes the whole block
+        let (has_left, has_right) = stop_diff_sides(&changed);
+        let (only_left, only_right) = (!has_right, !has_left);
+        let one_side = only_left || only_right;
+        // each side is sized to its own longest line, and at least half the
+        // card so a short change still fills the width
+        let vis = if one_side {
+            (width - 20.0).max(80.0)
+        } else {
+            ((width - 21.0) / 2.0).max(80.0)
+        };
+        // the height the before/after is drawn at. Wrapped, a line wider than
+        // its half is two or three rows, and counting them is what keeps the
+        // block from opening already scrolled
+        let text_w = (vis - STOP_DIFF_GUTTER - 10.0).max(char_w * 8.0);
+        let rows_h = match self.stop_wrap {
+            false => changed.len() as f32,
+            true => {
+                let tall = |s: &Option<StopSide>| match s {
+                    None => 1.0,
+                    Some(s) => (s.text.chars().count() as f32 * char_w / text_w)
+                        .ceil()
+                        .max(1.0),
+                };
+                changed
+                    .iter()
+                    .map(|r| tall(&r.left).max(tall(&r.right)))
+                    .sum()
+            }
+        };
         let diff_h = STOP_DIFF_H
-            .min(changed.len() as f32 * STOP_DIFF_ROW + 4.0)
+            .min(rows_h * STOP_DIFF_ROW + 4.0)
             .max(STOP_DIFF_MIN_H)
             + grow_diff;
         let w = self.walk.as_ref()?;
@@ -31187,6 +31233,33 @@ impl Storm {
                                     .child(group.clone()),
                             )
                         })
+                        // only worth a control while there is a block to wrap
+                        .when(!changed.is_empty() && !min, |d| {
+                            d.child(
+                                div()
+                                    .id("card-wrap")
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .px_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .text_size(px(10.))
+                                    .text_color(rgb(if wrap { TEXT } else { LINE_NUMBER }))
+                                    .hover(|s| s.bg(rgb(HOVER)))
+                                    .child(check_box(wrap))
+                                    .child("wrap")
+                                    .tooltip(tip("Break the long lines of the before/after. \
+                                         Off draws them as the file has them, one row \
+                                         each, and you scroll sideways"))
+                                    .on_click(cx.listener(|this, _e, _w, cx| {
+                                        this.stop_wrap = !this.stop_wrap;
+                                        cx.notify();
+                                    })),
+                            )
+                        })
                         .child(
                             div()
                                 .id("card-min")
@@ -31401,8 +31474,6 @@ impl Storm {
                 // or three: the card is about a change, and half of a change
                 // is the half that is gone from the screen
                 .when(!changed.is_empty(), |d| {
-                    // each side is sized to its own longest line, and at least
-                    // half the card so a short change still fills the width
                     let widest = |pick: fn(&StopRow) -> &Option<StopSide>| {
                         changed
                             .iter()
@@ -31414,17 +31485,6 @@ impl Storm {
                             })
                             .max()
                             .unwrap_or(0)
-                    };
-                    // a stop that only adds lines has nothing to read on the
-                    // left, and an empty half is width nobody can use: the
-                    // side carrying the change takes the whole block
-                    let (has_left, has_right) = stop_diff_sides(&changed);
-                    let (only_left, only_right) = (!has_right, !has_left);
-                    let one_side = only_left || only_right;
-                    let vis = if one_side {
-                        (width - 20.0).max(80.0)
-                    } else {
-                        ((width - 21.0) / 2.0).max(80.0)
                     };
                     let col = |n: usize| (STOP_DIFF_GUTTER + 8.0 + n as f32 * char_w).max(vis);
                     let (left_h, right_h) =
@@ -31458,6 +31518,7 @@ impl Storm {
                                     col(widest(|r| &r.left)),
                                     &left_h,
                                     "card-diff-left",
+                                    wrap,
                                 ))
                             })
                             .when(!one_side, |d| {
@@ -31470,6 +31531,7 @@ impl Storm {
                                     col(widest(|r| &r.right)),
                                     &right_h,
                                     "card-diff-right",
+                                    wrap,
                                 ))
                             }),
                     )
