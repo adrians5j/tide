@@ -775,6 +775,56 @@ impl Editor {
         cx.notify();
     }
 
+    /// Does this file hold `word` as a whole identifier? The tour card asks
+    /// before it draws an inline-code span as a link: a link that goes
+    /// nowhere is worse than the plain text it replaced.
+    pub fn has_word(&self, word: &str) -> bool {
+        is_word_token(word) && first_word(&self.content, word, 0).is_some()
+    }
+
+    /// Select the occurrence of `word` closest to line `near` (1-based), which
+    /// lights up every other occurrence through the editor's own same-word
+    /// marks. Answers false when the file doesn't have the word, so the caller
+    /// can say so instead of looking broken.
+    ///
+    /// The view only moves when the word is off screen. A card is usually
+    /// sitting above the code being read from, and scrolling it away to show
+    /// a line that was already there is the one thing this must not do.
+    pub fn mark_word(&mut self, word: &str, near: usize, cx: &mut Context<Self>) -> bool {
+        if !is_word_token(word) {
+            return false;
+        }
+        let hits = word_occurrences(&self.content, word);
+        let starts = self.line_starts();
+        let line_of = |off: usize| starts.partition_point(|s| *s <= off);
+        let Some(hit) = hits
+            .into_iter()
+            .min_by_key(|h| line_of(h.start).abs_diff(near.max(1)))
+        else {
+            return false;
+        };
+        self.selected_range = hit.clone();
+        self.selection_reversed = false;
+        self.typing_run = false;
+        self.comp_open = false;
+        if self.vlines.last().map(|v| v.end) != Some(self.content.len()) {
+            self.reflow();
+        }
+        let vi = self.voffset(hit.start);
+        let y = vi as f32 * LINE_HEIGHT + self.gap_above(vi) - f32::from(self.scroll_y);
+        let vh = self
+            .last_bounds
+            .map(|b| f32::from(b.size.height))
+            .unwrap_or(600.);
+        if y < 0.0 || y > vh - LINE_HEIGHT {
+            let top = vi as f32 * LINE_HEIGHT + self.gap_above(vi);
+            self.scroll_y = px((top - vh / 2.0).max(0.));
+        }
+        self.restart_blink(cx);
+        cx.notify();
+        true
+    }
+
     /// Bring `line1..=end1` into view with `room` pixels free above it, where
     /// the editor has parted the file for the tour's card. Centring the span
     /// alone would push the card, and with it the step's own text, off the top
@@ -2584,24 +2634,33 @@ fn is_word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-/// Whole-word occurrences of `word` in `content` (byte ranges), capped.
-fn word_occurrences(content: &str, word: &str) -> Vec<Range<usize>> {
-    let mut out = Vec::new();
+/// The first whole-word occurrence of `word` at or after `from`.
+fn first_word(content: &str, word: &str, from: usize) -> Option<Range<usize>> {
     let bytes = content.as_bytes();
-    let wlen = word.len();
-    let mut start = 0;
-    while let Some(rel) = content[start..].find(word) {
+    let mut start = from;
+    while let Some(rel) = content.get(start..)?.find(word) {
         let i = start + rel;
-        let end = i + wlen;
+        let end = i + word.len();
         let before_ok = i == 0 || !is_word_byte(bytes[i - 1]);
         let after_ok = end >= content.len() || !is_word_byte(bytes[end]);
         if before_ok && after_ok {
-            out.push(i..end);
-            if out.len() >= 1000 {
-                break;
-            }
+            return Some(i..end);
         }
         start = end.max(i + 1);
+    }
+    None
+}
+
+/// Whole-word occurrences of `word` in `content` (byte ranges), capped.
+fn word_occurrences(content: &str, word: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    while let Some(hit) = first_word(content, word, start) {
+        start = hit.end.max(hit.start + 1);
+        out.push(hit);
+        if out.len() >= 1000 {
+            break;
+        }
     }
     out
 }

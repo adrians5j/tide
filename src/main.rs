@@ -238,6 +238,41 @@ fn human_bytes(n: u64) -> String {
     }
 }
 
+/// What a clickable phrase on a tour card points at: another stop of the
+/// tour, or a word in the file the card is sitting in.
+#[derive(Clone, Debug, PartialEq)]
+enum CardJump {
+    Stop(usize),
+    Code(String),
+}
+
+/// The identifier an inline-code span is about, or `None` where the span
+/// isn't one: `prepareTable` is itself, `tables.define()` is `define`,
+/// `SqlSchemaConfig.isManaged()` is `isManaged`, and `""`, `#6387` or a
+/// sentence in backticks are nothing to look for.
+///
+/// The last segment wins because that is the part the code below actually
+/// says: `this.tables` is written `tables` where it is declared.
+fn code_word(span: &str) -> Option<String> {
+    let head = span.trim();
+    // a command, an expression or a sentence in backticks is a quotation, not
+    // a name the file below holds
+    if head.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let head = head.split(['(', '<', '[', '=', ',', ';']).next()?;
+    let word = head
+        .split(['.', ':', '?', '!'])
+        .filter(|p| !p.is_empty())
+        .next_back()?;
+    let ok = word.len() >= 3
+        && word.chars().all(|c| c.is_alphanumeric() || c == '_')
+        && word.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        // a bare number with a letter on it ("6387px") is not an identifier
+        && word.chars().any(|c| c.is_alphabetic());
+    ok.then(|| word.to_string())
+}
+
 /// A file a turn produced, as a chip under the answer knows it: where it is
 /// and how big it is. The name, the icon and what a click does are all read
 /// back off the path.
@@ -3005,7 +3040,7 @@ fn md_links(
             let ranges: Vec<std::ops::Range<usize>> =
                 links.iter().map(|(r, _)| r.clone()).collect();
             let targets: Vec<LinkTarget> = links.iter().map(|(_, t)| t.clone()).collect();
-            let styled = md_styled_links(row, row.heading, Sel::None, &ranges);
+            let styled = md_styled_links(row, row.heading, Sel::None, &ranges, &[]);
             let hover_ranges = ranges.clone();
             let hover_targets = targets.clone();
             let hover_me = me.clone();
@@ -4140,7 +4175,7 @@ fn merged_highlights(
 }
 
 fn md_styled_sel(row: &MdRow, bold: bool, selected: Sel) -> gpui::StyledText {
-    md_styled_links(row, bold, selected, &[])
+    md_styled_links(row, bold, selected, &[], &[])
 }
 
 /// How much of a row is selected: nothing, all of it, or a byte range (the
@@ -4169,11 +4204,16 @@ impl Sel {
 
 /// As `md_styled_sel`, plus `links` drawn underlined in the accent colour — the
 /// file references the transcript makes clickable.
+/// `links` are drawn as links — accent and underlined. `soft` are ranges that
+/// can be clicked but shouldn't look like prose links: an inline-code span
+/// keeps the code colour and gets a thin line under it, so a paragraph full
+/// of identifiers doesn't come out as a paragraph full of blue.
 fn md_styled_links(
     row: &MdRow,
     bold: bool,
     selected: Sel,
     links: &[std::ops::Range<usize>],
+    soft: &[std::ops::Range<usize>],
 ) -> gpui::StyledText {
     let mut hl: Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> = row
         .highlights
@@ -4222,6 +4262,23 @@ fn md_styled_links(
                     underline: Some(gpui::UnderlineStyle {
                         thickness: px(1.),
                         color: Some(rgb(ACCENT).into()),
+                        wavy: false,
+                    }),
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+    for r in soft {
+        if row.text.is_char_boundary(r.start)
+            && row.text.is_char_boundary(r.end.min(row.text.len()))
+        {
+            hl.push((
+                r.start..r.end.min(row.text.len()),
+                gpui::HighlightStyle {
+                    underline: Some(gpui::UnderlineStyle {
+                        thickness: px(1.),
+                        color: Some(rgb(LINE_NUMBER).into()),
                         wavy: false,
                     }),
                     ..Default::default()
@@ -34422,7 +34479,8 @@ impl Storm {
                                 links.iter().map(|(r, _)| r.clone()).collect();
                             let targets: Vec<LinkTarget> =
                                 links.iter().map(|(_, t)| t.clone()).collect();
-                            let styled = md_styled_links(row, row.heading, selected(i), &ranges);
+                            let styled =
+                                md_styled_links(row, row.heading, selected(i), &ranges, &[]);
                             row_layout = Some(styled.layout().clone());
                             let me = cx.entity().downgrade();
                             let linked =
@@ -34732,6 +34790,62 @@ impl Storm {
         }
     }
 
+    /// Every clickable phrase in one row of card prose: a reference to another
+    /// stop, and every inline-code span whose identifier is actually in the
+    /// file under the card.
+    ///
+    /// The second is why this exists. A stop's prose names six things and the
+    /// code below is forty lines; finding `schemaManaged` in it by eye is work
+    /// the card can do for you.
+    fn card_jumps(&self, row: &MdRow, cx: &App) -> Vec<(std::ops::Range<usize>, CardJump)> {
+        let mut out: Vec<(std::ops::Range<usize>, CardJump)> = self
+            .stop_jumps(&row.text)
+            .into_iter()
+            .map(|(r, j)| (r, CardJump::Stop(j)))
+            .collect();
+        // a fenced block is code already; every word in it would be a link
+        if row.fence {
+            return out;
+        }
+        let Some(tab) = self.tabs.get(self.active) else {
+            return out;
+        };
+        let ed = tab.editor.read(cx);
+        for m in &row.mono {
+            let Some(word) = row.text.get(m.clone()).and_then(code_word) else {
+                continue;
+            };
+            if !ed.has_word(&word) {
+                continue; // nothing to show, so nothing to click
+            }
+            if out.iter().any(|(r, _)| r.start < m.end && r.end > m.start) {
+                continue; // already a link to somewhere else
+            }
+            out.push((m.clone(), CardJump::Code(word)));
+        }
+        out.sort_by_key(|(r, _)| r.start);
+        out
+    }
+
+    /// Show `word` in the file under the card: the occurrence nearest this
+    /// stop is selected, which lights up the rest through the editor's own
+    /// same-word marks.
+    fn show_code_word(&mut self, word: &str, cx: &mut Context<Self>) {
+        let near = self
+            .walk
+            .as_ref()
+            .and_then(|w| w.stops.get(w.at))
+            .map(|s| s.line)
+            .unwrap_or(1);
+        let Some(ed) = self.tabs.get(self.active).map(|t| t.editor.clone()) else {
+            return;
+        };
+        if !ed.update(cx, |e, cx| e.mark_word(word, near, cx)) {
+            self.show_flash(&format!("{word} isn't in this file"), cx);
+        }
+        cx.notify();
+    }
+
     /// What a link to another stop says on hover: the number the card gives
     /// that stop and what it is called. "the stop before" is a direction, not
     /// a destination, and the point of following it is to find out which stop
@@ -34795,7 +34909,7 @@ impl Storm {
             // "the stop before" is a destination, so it is drawn as a link.
             // The selection highlight rides on the same styled text, so a row
             // can be both read and dragged over
-            let jumps = self.stop_jumps(&row.text);
+            let jumps = self.card_jumps(row, cx);
             let mut layout: Option<gpui::TextLayout> = None;
             let inner = match (md_row_text(row, selected(i)), jumps.is_empty()) {
                 (Some(t), true) => {
@@ -34805,12 +34919,27 @@ impl Storm {
                 (Some(_), false) => {
                     let ranges: Vec<std::ops::Range<usize>> =
                         jumps.iter().map(|(r, _)| r.clone()).collect();
-                    let targets: Vec<usize> = jumps.iter().map(|(_, j)| *j).collect();
-                    let styled = md_styled_links(row, row.heading, selected(i), &ranges);
+                    let targets: Vec<CardJump> = jumps.iter().map(|(_, j)| j.clone()).collect();
+                    // a stop reference reads as a link; a code span keeps the
+                    // look of code and takes a thin line under it
+                    let (hard, soft): (Vec<_>, Vec<_>) = jumps
+                        .iter()
+                        .partition(|(_, j)| matches!(j, CardJump::Stop(_)));
+                    let pick = |v: Vec<&(std::ops::Range<usize>, CardJump)>| {
+                        v.into_iter().map(|(r, _)| r.clone()).collect::<Vec<_>>()
+                    };
+                    let (hard, soft) = (pick(hard), pick(soft));
+                    let styled = md_styled_links(row, row.heading, selected(i), &hard, &soft);
                     layout = Some(styled.layout().clone());
                     let me = cx.entity().downgrade();
-                    // which stop the phrase lands on, read before the click
-                    let tips: Vec<String> = targets.iter().map(|j| self.stop_tip(*j)).collect();
+                    // what the phrase lands on, read before the click
+                    let tips: Vec<String> = targets
+                        .iter()
+                        .map(|j| match j {
+                            CardJump::Stop(j) => self.stop_tip(*j),
+                            CardJump::Code(w) => format!("Show {w} in the code below"),
+                        })
+                        .collect();
                     // the hover position comes back as a character index, and
                     // a link is a range of bytes
                     let tip_ranges: Vec<std::ops::Range<usize>> = ranges
@@ -34828,8 +34957,16 @@ impl Storm {
                                 Some(cx.new(|_| TooltipView { text: text.into() }).into())
                             })
                             .on_click(ranges, move |ix, window, cx| {
-                                if let (Some(&j), Some(me)) = (targets.get(ix), me.upgrade()) {
-                                    me.update(cx, |this, cx| this.goto_walk_stop(j, window, cx));
+                                let (Some(j), Some(me)) = (targets.get(ix), me.upgrade()) else {
+                                    return;
+                                };
+                                match j.clone() {
+                                    CardJump::Stop(j) => {
+                                        me.update(cx, |this, cx| this.goto_walk_stop(j, window, cx))
+                                    }
+                                    CardJump::Code(w) => {
+                                        me.update(cx, |this, cx| this.show_code_word(&w, cx))
+                                    }
                                 }
                             })
                             .into_any_element();
@@ -50647,6 +50784,45 @@ mod highlight_merge_tests {
         let out = merged_highlights(vec![(0..4, style(0x111111)), (4..8, style(0x111111))]);
         assert_eq!(out.len(), 1);
         assert_eq!((out[0].0.start, out[0].0.end), (0, 8));
+    }
+}
+
+#[cfg(test)]
+mod code_word_tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_identifier_is_itself() {
+        assert_eq!(code_word("prepareTable").as_deref(), Some("prepareTable"));
+        assert_eq!(code_word("schemaManaged").as_deref(), Some("schemaManaged"));
+        assert_eq!(
+            code_word("BASE_TABLE_NAME").as_deref(),
+            Some("BASE_TABLE_NAME")
+        );
+    }
+
+    /// The last segment is the one the code below actually writes.
+    #[test]
+    fn a_call_is_the_method_it_calls() {
+        assert_eq!(code_word("tables.define()").as_deref(), Some("define"));
+        assert_eq!(
+            code_word("SqlSchemaConfig.isManaged()").as_deref(),
+            Some("isManaged")
+        );
+        assert_eq!(code_word("this.tables").as_deref(), Some("tables"));
+        assert_eq!(
+            code_word("schemaConfig?.isManaged()").as_deref(),
+            Some("isManaged")
+        );
+    }
+
+    #[test]
+    fn a_span_that_is_not_a_name_is_not_a_link() {
+        assert_eq!(code_word("\"\""), None);
+        assert_eq!(code_word("#6387"), None);
+        assert_eq!(code_word("=== true"), None);
+        assert_eq!(code_word("id"), None, "two letters turn up by accident");
+        assert_eq!(code_word("npm run build"), None);
     }
 }
 
