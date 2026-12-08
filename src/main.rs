@@ -244,6 +244,10 @@ fn human_bytes(n: u64) -> String {
 enum CardJump {
     Stop(usize),
     Code(String),
+    /// A file named in the prose, at a line when it gave one. The same
+    /// reference the agent pane makes a link of, so a path on a card behaves
+    /// the way a path in an answer does.
+    File(String, usize),
 }
 
 /// The identifier an inline-code span is about, or `None` where the span
@@ -34807,6 +34811,17 @@ impl Storm {
         if row.fence {
             return out;
         }
+        // `createWebinyApiHandler.ts:86` is a destination, on a card as much
+        // as in an answer
+        for r in file_refs(&row.text) {
+            if out
+                .iter()
+                .any(|(o, _)| o.start < r.range.end && o.end > r.range.start)
+            {
+                continue;
+            }
+            out.push((r.range, CardJump::File(r.path, r.line)));
+        }
         let Some(tab) = self.tabs.get(self.active) else {
             return out;
         };
@@ -34922,9 +34937,11 @@ impl Storm {
                     let targets: Vec<CardJump> = jumps.iter().map(|(_, j)| j.clone()).collect();
                     // a stop reference reads as a link; a code span keeps the
                     // look of code and takes a thin line under it
+                    // a stop and a file are places to go, and look like
+                    // links; a name in the code below is marked in place
                     let (hard, soft): (Vec<_>, Vec<_>) = jumps
                         .iter()
-                        .partition(|(_, j)| matches!(j, CardJump::Stop(_)));
+                        .partition(|(_, j)| !matches!(j, CardJump::Code(_)));
                     let pick = |v: Vec<&(std::ops::Range<usize>, CardJump)>| {
                         v.into_iter().map(|(r, _)| r.clone()).collect::<Vec<_>>()
                     };
@@ -34938,6 +34955,8 @@ impl Storm {
                         .map(|j| match j {
                             CardJump::Stop(j) => self.stop_tip(*j),
                             CardJump::Code(w) => format!("Show {w} in the code below"),
+                            CardJump::File(p, 0) => format!("Open {p}"),
+                            CardJump::File(p, l) => format!("Open {p} at line {l}"),
                         })
                         .collect();
                     // the hover position comes back as a character index, and
@@ -34967,6 +34986,9 @@ impl Storm {
                                     CardJump::Code(w) => {
                                         me.update(cx, |this, cx| this.show_code_word(&w, cx))
                                     }
+                                    CardJump::File(p, l) => me.update(cx, |this, cx| {
+                                        this.open_file_ref(&p, l, window, cx)
+                                    }),
                                 }
                             })
                             .into_any_element();
