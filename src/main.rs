@@ -189,6 +189,10 @@ enum AgentMsg {
     /// is a tab you opened beside the last one rather than a reset of it — the
     /// conversation it came from is still there, one click along the strip.
     Fresh { tab: bool },
+    /// Files the turn made: a video it recorded, a document it wrote, a
+    /// picture it rendered. Drawn as chips under the answer, so getting at
+    /// what the agent produced is a click rather than another prompt.
+    Files(Vec<Material>),
     /// A tool call the agent ran: title (for Bash, the command itself), latest
     /// status, what the adapter said about it (a description before it runs, the
     /// output after), and when it started, so a long one can show its age.
@@ -199,6 +203,117 @@ enum AgentMsg {
         detail: String,
         started: std::time::Instant,
     },
+}
+
+/// The glyph a material's chip wears, read off its extension: a play arrow
+/// for something you watch, a picture for something you look at, a page for
+/// something you read.
+fn material_icon(p: &Path) -> &'static str {
+    match ext_of(p).as_str() {
+        "mp4" | "mov" | "webm" | "m4v" => IC_RUN,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" => IC_BROWSER,
+        "zip" => IC_FOLDER,
+        _ => IC_FILES,
+    }
+}
+
+/// A path's extension, lowercased, or "" where it has none.
+fn ext_of(p: &Path) -> String {
+    p.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// `6 B`, `812 KB`, `2.4 MB`. A chip has room for one number, and the one
+/// worth printing is the one that says "this is a video" or "this is a note".
+fn human_bytes(n: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    const GB: u64 = MB * 1024;
+    match n {
+        0..KB => format!("{n} B"),
+        KB..MB => format!("{} KB", n.div_ceil(KB)),
+        MB..GB => format!("{:.1} MB", n as f64 / MB as f64),
+        _ => format!("{:.1} GB", n as f64 / GB as f64),
+    }
+}
+
+/// A file a turn produced, as a chip under the answer knows it: where it is
+/// and how big it is. The name, the icon and what a click does are all read
+/// back off the path.
+#[derive(Clone, Debug, PartialEq)]
+struct Material {
+    path: PathBuf,
+    bytes: u64,
+}
+
+/// What TIDE calls material: something an agent makes for you to look at,
+/// rather than code it edits. A chip is only worth drawing for a thing you
+/// would otherwise have to ask for a second time.
+const MATERIAL_EXTS: &[&str] = &[
+    "mp4", "mov", "webm", "m4v", "gif", "png", "jpg", "jpeg", "webp", "svg", "pdf", "md", "csv",
+    "html", "zip", "log", "txt",
+];
+
+/// A material old enough that this turn plainly didn't make it. A path named
+/// in passing ("as README.md says") is not an attachment.
+const MATERIAL_FRESH: u64 = 24 * 60 * 60;
+
+/// Most chips a turn can hang on its answer. A turn that touched thirty
+/// pictures made a directory, not an attachment.
+const MATERIAL_MAX: usize = 8;
+
+/// Every path-shaped run in `text` that ends in a material extension.
+///
+/// Deliberately loose about where a path can sit — inside quotes, in a shell
+/// command, after `file://`, in a markdown link, wrapped in backticks — and
+/// strict about what counts as one: it has to end in an extension from
+/// `MATERIAL_EXTS`. Shell variables are left in; the caller expands them,
+/// because only the workspace knows what `$TIDE_TMP` is.
+fn material_paths(text: &str) -> Vec<String> {
+    let edge = |c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '`' | '(' | '[' | '{' | '<' | '=' | ',' | ';'
+            )
+    };
+    let body = |c: char| {
+        c.is_ascii_alphanumeric()
+            || matches!(
+                c,
+                '.' | '_' | '-' | '/' | '$' | '~' | '{' | '}' | '+' | '@' | '%' | ':'
+            )
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut rest = text;
+    let mut lead_ok = true;
+    while !rest.is_empty() {
+        let c = rest.chars().next().unwrap_or(' ');
+        if !lead_ok || !body(c) {
+            lead_ok = edge(c);
+            rest = &rest[c.len_utf8()..];
+            continue;
+        }
+        let end = rest.find(|c: char| !body(c)).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        rest = after;
+        lead_ok = false;
+        let word =
+            word.trim_end_matches(|c| matches!(c, '.' | ',' | ';' | ':' | ')' | ']' | '}' | '\''));
+        // `file:///tmp/x.mp4` and `file://$TIDE_TMP/x.mp4` are the same path
+        let word = word.strip_prefix("file://").unwrap_or(word);
+        let Some(dot) = word.rfind('.') else { continue };
+        let ext = word[dot + 1..].to_ascii_lowercase();
+        if !MATERIAL_EXTS.contains(&ext.as_str()) {
+            continue;
+        }
+        let word = word.to_string();
+        if !out.contains(&word) {
+            out.push(word);
+        }
+    }
+    out
 }
 
 /// A turn TIDE started as a named job: a brief, a tour, both at once, a question
@@ -13323,6 +13438,111 @@ impl Storm {
         cx.notify();
     }
 
+    /// Open a material from its chip. TIDE opens what TIDE draws well — a
+    /// document, a picture — in a tab, and hands everything else to macOS,
+    /// which is where a video has a player and a PDF has a reader.
+    fn open_material(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let ours = matches!(
+            ext_of(&path).as_str(),
+            "md" | "txt" | "csv" | "log" | "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp"
+        );
+        if ours {
+            self.open_file(path, window, cx);
+            return;
+        }
+        let _ = std::process::Command::new("open").arg(&path).spawn();
+    }
+
+    /// Where a path named in a turn actually is. Absolute paths stand; a
+    /// shell variable is expanded from what this workspace handed the agent;
+    /// anything else is tried against the repo and then the scratch directory,
+    /// which are the two places an agent writes.
+    fn material_at(&self, named: &str) -> Option<PathBuf> {
+        let tmp = usage::scratch(&self.root);
+        let home = std::env::var("HOME").unwrap_or_default();
+        let mut p = named.to_string();
+        for (var, to) in [
+            ("$TIDE_TMP", tmp.to_string_lossy().to_string()),
+            ("${TIDE_TMP}", tmp.to_string_lossy().to_string()),
+            ("$TIDE_ROOT", self.root.to_string_lossy().to_string()),
+            ("${TIDE_ROOT}", self.root.to_string_lossy().to_string()),
+            ("$HOME", home.clone()),
+            ("~", home.clone()),
+        ] {
+            if let Some(tail) = p.strip_prefix(var) {
+                p = format!("{to}{tail}");
+                break;
+            }
+        }
+        if p.contains('$') {
+            return None; // a variable only the agent's shell knows
+        }
+        let one = PathBuf::from(&p);
+        let tries = match one.is_absolute() {
+            true => vec![one],
+            false => vec![self.root.join(&one), tmp.join(&one)],
+        };
+        tries.into_iter().find(|t| {
+            !t.components()
+                .any(|c| matches!(c.as_os_str().to_str(), Some(".git") | Some("node_modules")))
+                && t.is_file()
+        })
+    }
+
+    /// The files this turn made, newest mention first, as the chips under the
+    /// answer list them.
+    ///
+    /// The answer's own paths come before the ones that only appear in a
+    /// command: when the agent says "it's at demo.mp4", that is the thing it
+    /// is handing you, and the forty stills it rendered on the way are not.
+    fn turn_materials(&self) -> Vec<Material> {
+        let from = self
+            .agent_msgs
+            .iter()
+            .rposition(|m| matches!(m, AgentMsg::User { .. } | AgentMsg::Fresh { .. }))
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let (mut said, mut ran) = (Vec::new(), Vec::new());
+        for m in &self.agent_msgs[from..] {
+            match m {
+                AgentMsg::Agent(t) => said.extend(material_paths(t)),
+                AgentMsg::Summary { text, .. } => said.extend(material_paths(text)),
+                AgentMsg::Tool { title, detail, .. } => {
+                    ran.extend(material_paths(title));
+                    ran.extend(material_paths(detail));
+                }
+                _ => {}
+            }
+        }
+        let now = std::time::SystemTime::now();
+        let mut out: Vec<Material> = Vec::new();
+        for named in said.into_iter().chain(ran) {
+            if out.len() >= MATERIAL_MAX {
+                break;
+            }
+            let Some(path) = self.material_at(&named) else {
+                continue;
+            };
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            // written while you were reading, not quoted from the repo
+            let fresh = meta
+                .modified()
+                .ok()
+                .and_then(|t| now.duration_since(t).ok())
+                .is_some_and(|d| d.as_secs() <= MATERIAL_FRESH);
+            if !fresh || out.iter().any(|m| m.path == path) {
+                continue;
+            }
+            out.push(Material {
+                path,
+                bytes: meta.len(),
+            });
+        }
+        out
+    }
+
     /// The transcript as the phone renders it: who said it, what kind of thing
     /// it is, and the text. Tool calls are their command line and nothing else
     /// — on a phone the output is noise you can't act on.
@@ -13367,6 +13587,19 @@ impl Storm {
                     "k": "tool",
                     "w": status,
                     "t": title.lines().next().unwrap_or_default(),
+                }),
+                // the names only: the file is on the laptop, and a phone that
+                // can't open it is better told what is waiting than given a
+                // link that goes nowhere
+                AgentMsg::Files(files) => serde_json::json!({
+                    "k": "tool",
+                    "w": "files",
+                    "t": files
+                        .iter()
+                        .filter_map(|f| f.path.file_name())
+                        .map(|n| n.to_string_lossy().to_string())
+                        .collect::<Vec<_>>()
+                        .join("  ·  "),
                 }),
             })
             .collect();
@@ -32850,6 +33083,13 @@ impl Storm {
                 if let Some(what) = turn_step(&self.agent_msgs) {
                     self.note_step(&what);
                 }
+                // and what it made, as chips: a video, a document, a picture.
+                // Asking the agent to hand over a file it already named costs
+                // a turn, and the file is right there on disk
+                let made = self.turn_materials();
+                if !made.is_empty() {
+                    self.agent_msgs.push(AgentMsg::Files(made));
+                }
                 // a merge clicked while the agent was mid-turn is still in the
                 // queue when that turn ends, and its own turn hasn't run yet.
                 // Anything left queued keeps the chips out of service
@@ -33265,6 +33505,10 @@ impl Storm {
          payload at `/tmp/brief.json` or a screenshot at `/tmp/shot.png` is a \
          file the next one overwrites, and that has already happened: two \
          sessions wrote the same brief file and one posted the other's.\n\n\
+         Write the path of anything you make for me to look at — a video, \
+         a picture, a document — in your answer, exactly as it is on \
+         disk. TIDE puts a chip under the turn for each one, and a click \
+         opens it. You never have to hand the same file over twice.\n\n\
          If this repo has a `.codegraph` directory, every question about what \
          the code does or where something lives goes to CodeGraph first, \
          before grep, before find, before opening a file to look around. Not \
@@ -37317,6 +37561,95 @@ impl Storm {
                     .child(rule())
                     .into_any_element();
             }
+            // what the turn made, one chip per file. The name opens it — in a
+            // tab when TIDE draws that kind of file, in whatever macOS uses
+            // otherwise — and the folder beside it shows it in Finder
+            if let AgentMsg::Files(files) = m {
+                let mut row = div()
+                    .px_3()
+                    .py_1()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .text_size(px(11.));
+                for (i, f) in files.iter().enumerate() {
+                    let name = f
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let where_ = f
+                        .path
+                        .parent()
+                        .map(|d| d.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    let (open_p, reveal_p) = (f.path.clone(), f.path.clone());
+                    let key = ix * MATERIAL_MAX + i;
+                    row = row.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .bg(rgb(BG))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .id(("mat-open", key))
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .px_2()
+                                    .py_0p5()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(HOVER)))
+                                    .child(
+                                        div()
+                                            .font_family(ICON_FONT)
+                                            .text_size(px(11.))
+                                            .text_color(rgb(ACCENT))
+                                            .child(material_icon(&open_p)),
+                                    )
+                                    .child(div().text_color(rgb(TEXT)).child(name.clone()))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .text_color(rgb(MUTED))
+                                            .child(human_bytes(f.bytes)),
+                                    )
+                                    .tooltip(tip_owned(format!("Open {name}\n{where_}")))
+                                    .on_click(cx.listener(move |this, _e, window, cx| {
+                                        this.open_material(open_p.clone(), window, cx);
+                                    })),
+                            )
+                            .child(div().w(px(1.)).h(px(16.)).bg(rgb(BORDER)))
+                            .child(
+                                div()
+                                    .id(("mat-reveal", key))
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .cursor_pointer()
+                                    .font_family(ICON_FONT)
+                                    .text_size(px(11.))
+                                    .text_color(rgb(MUTED))
+                                    .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                                    .child(IC_FOLDER)
+                                    .tooltip(tip("Show it in Finder"))
+                                    .on_click(move |_e, _w, _cx| {
+                                        let _ = std::process::Command::new("open")
+                                            .arg("-R")
+                                            .arg(&reveal_p)
+                                            .spawn();
+                                    }),
+                            ),
+                    );
+                }
+                return row.into_any_element();
+            }
             // a tool call opens on a click and shuts on the next one. The
             // whole row is the target: there is nothing else in it to hit
             if let AgentMsg::Tool { id, .. } = m {
@@ -39428,6 +39761,8 @@ fn render_agent_msg(m: &AgentMsg, ix: usize, shot_w: f32, open: bool) -> impl In
         AgentMsg::Reviewing => div().into_any_element(),
         // same: the row has a click on it
         AgentMsg::Fresh { .. } => div().into_any_element(),
+        // same again: every chip in it is a button
+        AgentMsg::Files(_) => div().into_any_element(),
         AgentMsg::Shot {
             note, image, dims, ..
         } => div()
@@ -50316,6 +50651,64 @@ mod highlight_merge_tests {
 }
 
 #[cfg(test)]
+mod material_tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_names_what_it_made() {
+        let t = "I recorded it again. The video is at $TIDE_TMP/demo/out.mp4 and \
+                 the body is in body.md.";
+        assert_eq!(material_paths(t), vec!["$TIDE_TMP/demo/out.mp4", "body.md"]);
+    }
+
+    #[test]
+    fn a_path_in_a_command_counts_too() {
+        let t = "cd \"$TIDE_TMP/demo\" && ffmpeg -i work/stills/011.png 'out/final.mp4'";
+        let got = material_paths(t);
+        assert!(got.contains(&"work/stills/011.png".to_string()), "{got:?}");
+        assert!(got.contains(&"out/final.mp4".to_string()), "{got:?}");
+    }
+
+    #[test]
+    fn only_things_you_look_at_are_materials() {
+        // code is what the editor is for; a chip under the answer is not
+        assert!(material_paths("src/main.rs and package.json changed").is_empty());
+        assert!(material_paths("version 6.4.9 shipped").is_empty());
+        assert!(material_paths("11 files, 3 of them new").is_empty());
+    }
+
+    #[test]
+    fn the_wrappers_round_a_path_are_not_part_of_it() {
+        assert_eq!(
+            material_paths("(see `notes/plan.md`)"),
+            vec!["notes/plan.md"]
+        );
+        assert_eq!(
+            material_paths("open file:///tmp/tide/x/demo.mov."),
+            vec!["/tmp/tide/x/demo.mov"]
+        );
+        // markdown links: the address, not the words in front of it
+        assert_eq!(
+            material_paths("[the video](out/demo.mp4)"),
+            vec!["out/demo.mp4"]
+        );
+    }
+
+    #[test]
+    fn the_same_file_twice_is_one_chip() {
+        let t = "wrote out/demo.mp4, then replaced out/demo.mp4";
+        assert_eq!(material_paths(t), vec!["out/demo.mp4"]);
+    }
+
+    #[test]
+    fn a_size_reads_as_a_size() {
+        assert_eq!(human_bytes(6), "6 B");
+        assert_eq!(human_bytes(2048), "2 KB");
+        assert_eq!(human_bytes(5 * 1024 * 1024), "5.0 MB");
+    }
+}
+
+#[cfg(test)]
 mod file_ref_tests {
     use super::*;
 
@@ -52297,6 +52690,19 @@ mod briefing_tests {
 
     /// The briefing is one long escaped string literal; a stray `\` turns a
     /// curl line into something an agent will run and watch fail. These are
+    /// The chips under a turn only find what the agent names, so the line
+    /// that asks it to name things is worth a test of its own.
+    #[test]
+    fn the_briefing_asks_for_the_path_of_what_it_made() {
+        let b = Storm::tide_briefing_body();
+        let i = b.find("Write the path of anything you make").unwrap();
+        if std::env::var("SHOW_BRIEF").is_ok() {
+            println!("{}", &b[i..i + 240]);
+        }
+        assert!(b[i..].starts_with("Write the path of anything you make for me to look at"));
+        assert!(b[i..i + 300].contains("TIDE puts a chip under the turn for each one"));
+    }
+
     /// the pieces that have to survive the escaping intact.
     #[test]
     fn the_content_planner_lines_survive_the_escaping() {
