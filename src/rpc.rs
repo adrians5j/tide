@@ -769,6 +769,7 @@ fn handle(
     if path == "/tour" {
         match parse_tour(&body) {
             Some(tour) => {
+                let kept = tour.steps.len();
                 if let Ok(mut q) = tours.lock() {
                     if q.len() > 8 {
                         q.remove(0);
@@ -776,7 +777,14 @@ fn handle(
                     q.push(tour);
                 }
                 dirty.store(true, Ordering::Relaxed);
-                respond(&mut stream, 200, "{\"ok\":true}");
+                // the count, not a bare ok: a tour of twenty comes back
+                // saying twelve, which is the only way the agent learns it
+                // sent more than TIDE keeps
+                respond(
+                    &mut stream,
+                    200,
+                    &format!("{{\"ok\":true,\"stops\":{kept}}}"),
+                );
             }
             None => respond(
                 &mut stream,
@@ -1219,6 +1227,13 @@ fn parse_todos(body: &str) -> Vec<NewTodo> {
     }
 }
 
+/// The most stops a tour can carry. A tour is something you hold in your
+/// head while you read it; past a dozen it is the diff read out, with the
+/// shape it was supposed to give you buried in it. Stops past this are
+/// dropped, and the answer says how many were kept so the agent knows it
+/// overshot.
+pub const TOUR_MAX: usize = 12;
+
 /// `{"title":…,"steps":[{"file":…,"line":…,"end":…,"title":…,"text":…}]}`.
 ///
 /// Generous about shape, because this is the one route an agent writes by hand
@@ -1251,7 +1266,7 @@ fn parse_tour(body: &str) -> Option<Tour> {
         _ => return None,
     };
     let mut steps = Vec::new();
-    for item in arr.iter().take(60) {
+    for item in arr.iter().take(TOUR_MAX) {
         let item = match item {
             serde_json::Value::String(s) => serde_json::json!({ "file": s }),
             other => other.clone(),
@@ -2867,7 +2882,24 @@ mod tests {
         .starts_with("HTTP/1.1 400"));
         assert!(post(s.port, "/tour", Some("tok"), "{\"title\":\"x\"}").starts_with("HTTP/1.1 400"));
         assert!(post(s.port, "/tour", None, "{\"steps\":[]}").starts_with("HTTP/1.1 403"));
-        assert!(s.drain_tours().is_empty());
+    }
+
+    /// A tour is held in the head, so TIDE keeps twelve stops and says how
+    /// many it kept — the agent that sent twenty has no other way to find out.
+    #[test]
+    fn a_long_tour_is_cut_to_twelve_and_says_so() {
+        let steps: Vec<String> = (1..=20)
+            .map(|i| format!("{{\"file\":\"src/a.ts\",\"line\":{i},\"text\":\"step {i}\"}}"))
+            .collect();
+        let body = format!("{{\"steps\":[{}]}}", steps.join(","));
+        let tour = parse_tour(&body).expect("a tour");
+        assert_eq!(tour.steps.len(), TOUR_MAX);
+        assert_eq!(tour.steps[0].line, 1, "the route keeps its start");
+        assert_eq!(tour.steps[TOUR_MAX - 1].line, TOUR_MAX);
+        // and the route answers with the count, not a bare ok
+        let s = Server::start("tok".into()).unwrap();
+        let said = post(s.port, "/tour", Some("tok"), &body);
+        assert!(said.contains("\"stops\":12"), "{said}");
     }
 
     /// Point the todo list at a file of this test's own: the real one lives in

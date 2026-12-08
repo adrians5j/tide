@@ -6760,8 +6760,10 @@ fn tour_request(about: Option<&str>, answer: Option<&str>) -> String {
          where every stop is flagged has no flags in it, and I will stop \
          reading them.\n\n\
          Check every file and line before you send it: a stop that lands in the \
-         wrong place costs me more than a missing one. Keep it under fifteen \
-         stops: a tour I can hold in my head, not the diff read out. Then say in one line what the tour covers and stop — don't \
+         wrong place costs me more than a missing one. Twelve stops at most, \
+         and TIDE drops the ones past that: a tour I can hold in my head, not \
+         the diff read out. If the change needs more, that is the useful fact \
+         — cover the route in twelve and say in your reply what you left out. Then say in one line what the tour covers and stop — don't \
          repeat the stops in your reply, they're on screen.\n{source}"
     )
 }
@@ -33972,9 +33974,9 @@ impl Storm {
          matter, and make `text` two or three sentences about what happens \
          there and what it hands on — the code is on screen beside it, so say \
          what can't be read off it. `end` is optional and `\"file\":\"a.ts:67\"` \
-         works instead of a separate `line`. Keep it under fifteen stops; \
-         sixty is the hard cap, and stops whose file isn't in this checkout are \
-         dropped. Check each file and line before you send: a stop that lands \
+         works instead of a separate `line`. Twelve stops is the cap: stops \
+         past the twelfth are dropped, as are stops whose file isn't in this \
+         checkout. The answer says how many were kept. Check each file and line before you send: a stop that lands \
          in the wrong place costs more than a missing one. `{\"steps\":[]}` \
          puts the tour away.\n\n\
          When you point at code, write the file and line as `path/to/file.ts:31` \
