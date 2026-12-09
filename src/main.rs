@@ -1073,6 +1073,45 @@ fn palette_sort<T>(scored: &mut [(i32, usize, T)]) {
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
 }
 
+/// The workspace that was on screen last, as one absolute path.
+///
+/// A restart re-opens the same set of workspaces, because it re-execs with the
+/// same arguments, but it always landed on the first unparked one. With eight
+/// open that is a walk back to where you were, every time.
+fn last_ws_path() -> Option<PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    Some(PathBuf::from(home).join(".config/tide/last-workspace.txt"))
+}
+
+fn save_last_ws(root: &Path) {
+    let Some(p) = last_ws_path() else { return };
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(p, root.to_string_lossy().as_bytes());
+}
+
+/// Which workspace to open on.
+///
+/// The one the last session was looking at, parked or not: parking says the
+/// agent is off, not that you are done reading it, and landing somewhere else
+/// than where you left is the thing this exists to stop. Failing that, the
+/// first unparked one, and failing that the first.
+fn landing_ws(roots: &[PathBuf], parked: &[bool], last: Option<&Path>) -> usize {
+    if let Some(last) = last {
+        if let Some(i) = roots.iter().position(|r| r == last) {
+            return i;
+        }
+    }
+    parked.iter().position(|p| !*p).unwrap_or(0)
+}
+
+fn load_last_ws() -> Option<PathBuf> {
+    let s = std::fs::read_to_string(last_ws_path()?).ok()?;
+    let s = s.trim();
+    (!s.is_empty()).then(|| PathBuf::from(s))
+}
+
 /// File holding the recent-projects list (most-recent first, one path per line).
 fn recents_path() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
@@ -45993,6 +46032,10 @@ impl Render for DragChip {
 struct Workspace {
     projects: Vec<Entity<Storm>>,
     active: usize,
+    /// The root already written to `last-workspace.txt`. Every path that moves
+    /// `active` would otherwise have to remember to save, and one of them
+    /// always forgets: render compares against this instead.
+    active_saved: Option<PathBuf>,
     focus_pending: bool,
     focus: FocusHandle,
     // project-switcher dialog
@@ -46052,6 +46095,7 @@ impl Workspace {
         let mut ws = Self {
             projects: Vec::new(),
             active: 0,
+            active_saved: None,
             focus_pending: true,
             focus: cx.focus_handle(),
             switcher_open: false,
@@ -46087,13 +46131,14 @@ impl Workspace {
         ws.start_remote_poll(cx);
         ws.start_build_poll(cx);
         ws.start_pause_poll(cx);
-        // start on the first workspace that isn't parked; a paused one is only
-        // the landing spot when every workspace is paused
-        ws.active = ws
+        let roots: Vec<PathBuf> = ws
             .projects
             .iter()
-            .position(|p| !p.read(cx).ws_paused)
-            .unwrap_or(0);
+            .map(|p| p.read(cx).root.clone())
+            .collect();
+        let parked: Vec<bool> = ws.projects.iter().map(|p| p.read(cx).ws_paused).collect();
+        ws.active = landing_ws(&roots, &parked, load_last_ws().as_deref());
+        ws.active_saved = roots.get(ws.active).cloned();
         // Every workspace's agent comes up at launch, not when you first look at
         // it. Resuming a session takes long enough that arriving at a workspace
         // and waiting for it is its own chore — the old way meant ⌥Tabbing round
@@ -47459,6 +47504,13 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.active;
+        // one write per actual change, not per frame
+        if let Some(root) = self.projects.get(active).map(|p| p.read(cx).root.clone()) {
+            if self.active_saved.as_ref() != Some(&root) {
+                save_last_ws(&root);
+                self.active_saved = Some(root);
+            }
+        }
         // push the project list into the active view so its dropdown can show it
         // the ▾ dropdown has no path column, so an untitled project shows its
         // folder there rather than a wall of "Untitled" rows
@@ -50996,6 +51048,48 @@ mod highlight_merge_tests {
         let out = merged_highlights(vec![(0..4, style(0x111111)), (4..8, style(0x111111))]);
         assert_eq!(out.len(), 1);
         assert_eq!((out[0].0.start, out[0].0.end), (0, 8));
+    }
+}
+
+#[cfg(test)]
+mod landing_ws_tests {
+    use super::*;
+
+    fn roots(n: usize) -> Vec<PathBuf> {
+        (0..n)
+            .map(|i| PathBuf::from(format!("/dev/w{i}")))
+            .collect()
+    }
+
+    #[test]
+    fn the_one_you_were_on_wins() {
+        let r = roots(4);
+        let parked = vec![false; 4];
+        assert_eq!(landing_ws(&r, &parked, Some(Path::new("/dev/w2"))), 2);
+    }
+
+    /// Parking stops the agent. It does not mean you were finished reading it,
+    /// and a restart that moves you off it is the walk this exists to stop.
+    #[test]
+    fn a_parked_workspace_is_still_where_you_were() {
+        let r = roots(3);
+        let parked = vec![false, false, true];
+        assert_eq!(landing_ws(&r, &parked, Some(Path::new("/dev/w2"))), 2);
+    }
+
+    /// A workspace dropped from the command line, or renamed on disk.
+    #[test]
+    fn a_root_that_is_gone_falls_back_to_the_first_unparked() {
+        let r = roots(3);
+        let parked = vec![true, false, false];
+        assert_eq!(landing_ws(&r, &parked, Some(Path::new("/dev/gone"))), 1);
+        assert_eq!(landing_ws(&r, &parked, None), 1);
+    }
+
+    #[test]
+    fn everything_parked_still_opens_something() {
+        let r = roots(2);
+        assert_eq!(landing_ws(&r, &[true, true], None), 0);
     }
 }
 
