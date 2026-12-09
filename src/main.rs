@@ -33993,7 +33993,17 @@ impl Storm {
          Use simple English. I am not a native speaker, and I read a long \
          sentence twice. Short sentences, one idea in each. The common word \
          rather than the exact rare one. Say it straight: subject, verb, \
-         object. Don't hang a clause in the middle of a sentence. \
+         object, and every sentence needs all three. A fragment with no \
+         verb is the one that costs me the most. \"The SQL does not \
+         change: still the scoped GIN lookup\" makes me build the missing \
+         \"it is\" before the line means anything; \"The SQL does not \
+         change. It is still the scoped GIN lookup\" I read once. The \
+         same goes for a sentence that starts with \"Which is why\" or \
+         \"Because\" and then stops, and for the headline style that \
+         drops the verb, like \"Only the estimate.\" Read each sentence \
+         on its own: if you can't say who or what is doing what, it is a \
+         fragment. \
+         Don't hang a clause in the middle of a sentence. \
          \"The server sends the conversation, now ending in the call and its \
          result, back to the model\" is three turns in one line. \"The \
          server sends the whole conversation back to the model. The last \
@@ -53043,6 +53053,20 @@ mod briefing_tests {
         assert!(
             b.contains("No idioms"),
             "what a non-native reader loses first"
+        );
+        // a fragment is the shape that costs him the most: it reads like a
+        // sentence and then turns out to have nothing doing anything
+        assert!(
+            b.contains("every sentence needs all three"),
+            "subject, verb and object are not optional"
+        );
+        assert!(
+            b.contains("A fragment with no verb"),
+            "the fragment is named"
+        );
+        assert!(
+            b.contains("still the scoped GIN lookup"),
+            "and shown, both broken and fixed"
         );
         // and the guard against simplifying into vagueness
         assert!(
