@@ -34008,6 +34008,17 @@ impl Storm {
          drops the verb, like \"Only the estimate.\" Read each sentence \
          on its own: if you can't say who or what is doing what, it is a \
          fragment. \
+         Don't introduce a thing before you say what it does. \"X is the \
+         method that finds the webhooks\" spends four words getting to a \
+         verb, and the when and the after then have nowhere to go but the \
+         middle of the sentence. Put the verb straight after the subject \
+         and start a second sentence when there is more to say. \"`dispatch` \
+         is the method that, after every entry create, update, publish or \
+         delete, finds the webhooks subscribed to that event and queues \
+         one delivery for each\" is one sentence doing three jobs. \
+         \"`dispatch` runs after every entry create, update, publish or \
+         delete. It finds the webhooks subscribed to that event and queues \
+         one delivery for each\" is the same fact in two. \
          Don't hang a clause in the middle of a sentence. \
          \"The server sends the conversation, now ending in the call and its \
          result, back to the model\" is three turns in one line. \"The \
@@ -53266,6 +53277,16 @@ mod briefing_tests {
         assert!(
             b.contains("still the scoped GIN lookup"),
             "and shown, both broken and fixed"
+        );
+        // the frame that forces the hanging clause: four words before the
+        // subject gets a verb, so the when has nowhere to go but the middle
+        assert!(
+            b.contains("Don't introduce a thing before you say what it does"),
+            "no \"X is the thing that\" wrapper"
+        );
+        assert!(
+            b.contains("Put the verb straight after the subject"),
+            "and what to do instead"
         );
         // and the guard against simplifying into vagueness
         assert!(
