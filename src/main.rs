@@ -9023,10 +9023,12 @@ const STOP_DIFF_GUTTER: f32 = 32.0;
 /// over the file rather than pushing it apart, so this can be generous: twenty
 /// rows is most stops whole.
 const STOP_DIFF_H: f32 = 20.0 * STOP_DIFF_ROW;
-/// How short the block gets before it stops shrinking. A stop that changed two
-/// lines still opens a window on the file you can read around, and a card that
-/// resizes itself to every stop's row count is a card that jumps.
-const STOP_DIFF_MIN_H: f32 = 300.0;
+/// How short the block gets before it stops shrinking. The block only ever
+/// draws the rows that changed, so height past the last row is empty: a
+/// four-row stop under a 300px floor was 224px of nothing. Three rows is the
+/// floor so a one-line change isn't a sliver, and everything above that is
+/// sized to what there is to read.
+const STOP_DIFF_MIN_H: f32 = 3.0 * STOP_DIFF_ROW + 4.0;
 /// Header row, the file line under it, the note box, padding and borders.
 const TOUR_CARD_CHROME: f32 = 87.0;
 /// Air above and below the card, so the code it parts doesn't touch it.
@@ -31792,8 +31794,10 @@ impl Storm {
                             // a definite height, not a cap: inside a column
                             // these rows are shrinkable, and a block left to
                             // size itself came out short and cut its own
-                            // first and last lines in half
-                            .h(px(diff_h + 10.0))
+                            // first and last lines in half. The 10 is the
+                            // horizontal scrollbar's own row, which wrapped
+                            // rows don't have
+                            .h(px(diff_h + if wrap { 0.0 } else { 10.0 }))
                             .rounded_sm()
                             .border_1()
                             .border_color(rgb(BORDER))
@@ -32291,7 +32295,8 @@ impl Storm {
         // A drag on the card isn't in here: this is the estimate the gap uses
         // for one frame, and the card's own measurement carries the drag
         let rows = self.stop_diff.len() as f32 * STOP_DIFF_ROW + 4.0;
-        STOP_DIFF_H.min(rows).max(STOP_DIFF_MIN_H) + 10.0 + 6.0 + 8.0
+        let bar = if self.stop_wrap { 0.0 } else { 10.0 };
+        STOP_DIFF_H.min(rows).max(STOP_DIFF_MIN_H) + bar + 6.0 + 8.0
     }
 
     fn ensure_stop_diff(&mut self) {
@@ -50818,6 +50823,38 @@ mod highlight_merge_tests {
         let out = merged_highlights(vec![(0..4, style(0x111111)), (4..8, style(0x111111))]);
         assert_eq!(out.len(), 1);
         assert_eq!((out[0].0.start, out[0].0.end), (0, 8));
+    }
+}
+
+#[cfg(test)]
+mod stop_diff_height_tests {
+    use super::*;
+
+    /// The block draws the changed rows and nothing else, so every pixel the
+    /// floor adds past the last row is empty. The screenshot that started
+    /// this had four rows in a 300px block: 76px of code and 224px of air.
+    #[test]
+    fn a_short_stop_is_sized_to_its_rows_not_to_a_floor() {
+        let four_rows = 4.0 * STOP_DIFF_ROW + 4.0;
+        assert!(
+            STOP_DIFF_MIN_H < four_rows,
+            "a four-row stop is as tall as four rows, not {STOP_DIFF_MIN_H}"
+        );
+    }
+
+    /// Shrinking is not the only failure. A one-line change in a block one row
+    /// tall reads as a chip, and the point of the block is that it reads like
+    /// the editor.
+    #[test]
+    fn a_one_line_change_still_gets_a_window() {
+        assert!(
+            STOP_DIFF_MIN_H >= 3.0 * STOP_DIFF_ROW,
+            "three rows at least"
+        );
+        assert!(
+            STOP_DIFF_MIN_H < STOP_DIFF_H,
+            "and the floor is under the cap"
+        );
     }
 }
 
