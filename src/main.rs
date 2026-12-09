@@ -34521,6 +34521,15 @@ impl Storm {
                                                 let (path, line) = (path.clone(), *line);
                                                 if let Some(me) = me.upgrade() {
                                                     me.update(cx, |this, cx| {
+                                                        // ⌘-click is a look, not a
+                                                        // visit: no walk is armed and
+                                                        // the tabs stay as they are
+                                                        if window.modifiers().secondary() {
+                                                            this.open_file_ref(
+                                                                &path, line, window, cx,
+                                                            );
+                                                            return;
+                                                        }
                                                         // one click opens the file and
                                                         // arms ⌥] / ⌥[ for the rest of
                                                         // the answer's references
@@ -34972,8 +34981,12 @@ impl Storm {
                         .map(|j| match j {
                             CardJump::Stop(j) => self.stop_tip(*j),
                             CardJump::Code(w) => format!("Show {w} in the code below"),
-                            CardJump::File(p, 0) => format!("Open {p}"),
-                            CardJump::File(p, l) => format!("Open {p} at line {l}"),
+                            CardJump::File(p, 0) => {
+                                format!("Open {p}  ·  ⌘-click for a window to close")
+                            }
+                            CardJump::File(p, l) => {
+                                format!("Open {p} at line {l}  ·  ⌘-click for a window to close")
+                            }
                         })
                         .collect();
                     // the hover position comes back as a character index, and
@@ -36656,6 +36669,38 @@ impl Storm {
     }
 
     /// Open a file reference from the transcript at its line.
+    /// Open `path` in a window of its own, read-only, at `line`.
+    ///
+    /// Sized well under the main window and centred, so it reads as something
+    /// laid on top rather than a second workspace.
+    fn peek_file(&mut self, path: PathBuf, line: usize, cx: &mut Context<Self>) {
+        let rel = self.rel(&path);
+        let (mut w, mut h) = (1100.0_f32, 760.0_f32);
+        if let Some(d) = cx.primary_display() {
+            let b = d.bounds();
+            w = w.min(f32::from(b.size.width) * 0.8);
+            h = h.min(f32::from(b.size.height) * 0.8);
+        }
+        let bounds = Bounds::centered(None, size(px(w), px(h)), cx);
+        let title = match line {
+            0 => rel.clone(),
+            l => format!("{rel}:{l}"),
+        };
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some(title.into()),
+                    ..Default::default()
+                }),
+                focus: true,
+                ..Default::default()
+            },
+            move |_, cx| cx.new(|cx| PeekWindow::new(path, rel, line, cx)),
+        )
+        .ok();
+    }
+
     fn open_file_ref(
         &mut self,
         path: &str,
@@ -36667,6 +36712,13 @@ impl Storm {
             self.show_flash(&format!("Can't find {path} in this project"), cx);
             return;
         };
+        // ⌘-click is the quick look: a window of its own that closes without
+        // leaving a tab behind. Every file reference TIDE draws goes through
+        // here, so the modifier works on all of them
+        if window.modifiers().secondary() {
+            self.peek_file(p, line, cx);
+            return;
+        }
         self.open_file(p, window, cx);
         if line > 0 {
             if let Some(tab) = self.tabs.get(self.active) {
@@ -50155,6 +50207,116 @@ impl Render for MergeWindow {
                     .child(col("Yours", self.ours.clone()))
                     .child(col("Result (editable)", self.result.clone()))
                     .child(col("Theirs", self.theirs.clone())),
+            )
+    }
+}
+
+/// A file opened for a look, in a window of its own.
+///
+/// Following a reference in an answer costs a tab in the main window, and a
+/// tab you opened to read one line is a tab you then have to find and close.
+/// This is the same file, read-only, in a window the titlebar's own ✕ or
+/// Escape gets rid of. The main window's tabs don't move.
+struct PeekWindow {
+    rel: String,
+    line: usize,
+    editor: Entity<Editor>,
+    focus: FocusHandle,
+    focused: bool,
+}
+
+impl PeekWindow {
+    fn new(path: PathBuf, rel: String, line: usize, cx: &mut Context<Self>) -> Self {
+        // no LSP: this buffer is never edited, and a second did_open on a file
+        // the main window already has open is a diagnostic fight nobody asked
+        // for. `load` still highlights it, which is the whole point of reading
+        // it here rather than in a terminal
+        let editor = cx.new(|c| Editor::new(None, c));
+        editor.update(cx, |e, c| {
+            e.load(path, c);
+            if line > 0 {
+                e.goto(line, 1, c);
+            }
+        });
+        Self {
+            rel,
+            line,
+            editor,
+            focus: cx.focus_handle(),
+            focused: false,
+        }
+    }
+}
+
+impl Render for PeekWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.focused {
+            self.focused = true;
+            window.activate_window();
+            window.focus(&self.focus, cx);
+        }
+        let where_at = match self.line {
+            0 => self.rel.clone(),
+            l => format!("{}:{l}", self.rel),
+        };
+        let bar = div()
+            .h(px(30.))
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .bg(rgb(PANEL_BG))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .text_size(px(11.5))
+                    .text_color(rgb(MUTED))
+                    .child(where_at),
+            )
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(LINE_NUMBER))
+                    .child("read only · esc closes"),
+            )
+            .child(
+                div()
+                    .id("peek-close")
+                    .px_2()
+                    .cursor_pointer()
+                    .text_color(rgb(MUTED))
+                    .hover(|s| s.text_color(rgb(GIT_DELETED)))
+                    .child("✕")
+                    .on_click(cx.listener(|_this, _e, window, _cx| window.remove_window())),
+            );
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(BG))
+            .font_family("Inter")
+            .text_size(px(13.))
+            .track_focus(&self.focus)
+            // escape and ⌘W both close it. The editor under here is read-only
+            // and does nothing with either, so they arrive
+            .on_key_down(cx.listener(|_this, ev: &KeyDownEvent, window, _cx| {
+                let k = &ev.keystroke;
+                if k.key == "escape" || (k.key == "w" && k.modifiers.secondary()) {
+                    window.remove_window();
+                }
+            }))
+            .child(bar)
+            .child(
+                div()
+                    .flex_grow(1.0)
+                    .min_h(px(0.))
+                    .child(self.editor.clone()),
             )
     }
 }
