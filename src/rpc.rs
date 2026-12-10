@@ -265,6 +265,13 @@ pub struct ShapeRow {
     pub kind: String,
     /// The thing's name.
     pub label: String,
+    /// The `label` of the row this one belongs to: the feature an event is
+    /// part of, the package a feature lives in. Empty at the top level.
+    ///
+    /// This is what makes the card a shape rather than a list. Sixteen things
+    /// at one level is an inventory; four things with twelve under them is a
+    /// change you can see.
+    pub under: String,
     /// The part that isn't the name: where it moved from, what it holds, why
     /// it went. Empty on most rows.
     pub note: String,
@@ -1477,6 +1484,7 @@ pub fn parse_shape(body: &str) -> Option<Shape> {
             mark: shape_mark(&at(&["mark", "change", "state"], 40)),
             kind: at(&["kind", "type", "what"], 40).to_lowercase(),
             label,
+            under: at(&["under", "parent", "in", "of"], 120),
             note: at(&["note", "detail", "text", "desc"], 200),
             file,
             line,
@@ -3003,7 +3011,7 @@ mod tests {
         let body = "{\"title\":\"Shape of this branch\",\"rows\":[\
             {\"mark\":\"new\",\"kind\":\"Package\",\"label\":\"api-cms-tasks\",\"note\":\"7 features\",\"file\":\"packages/api-cms-tasks/src/index.ts\"},\
             {\"mark\":\"~\",\"kind\":\"feature\",\"name\":\"ScheduleFeature\",\"detail\":\"cms -> tasks\",\"path\":\"src/Schedule.ts:18\"},\
-            {\"kind\":\"feature\",\"label\":\"ExportFeature\"},\
+            {\"kind\":\"feature\",\"label\":\"ExportFeature\",\"parent\":\"api-cms-tasks\"},\
             {\"kind\":\"feature\",\"note\":\"a row with no name is not a row\"}]}";
         let said = post(s.port, "/shape", Some("tok"), body);
         assert!(said.starts_with("HTTP/1.1 200"), "{said}");
@@ -3027,6 +3035,11 @@ mod tests {
         // a row that only says a thing is there carries no mark and no file
         assert_eq!(sh.rows[2].mark, "");
         assert_eq!(sh.rows[2].file, "");
+        assert_eq!(
+            sh.rows[2].under, "api-cms-tasks",
+            "a row says what it belongs to by name, and `parent` says it too"
+        );
+        assert_eq!(sh.rows[0].under, "", "a top-level row belongs to nothing");
         assert!(s.drain_shapes().is_empty());
     }
 

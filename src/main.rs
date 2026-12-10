@@ -7194,11 +7194,15 @@ fn shape_request(base: &str) -> String {
          table, a command, whatever this repository is built out of. A file \
          whose body changed is a diff, and it earns a row only when the \
          change inside it added, removed or moved one of those things. {how}\n\n\
-         Put a `file` on every row, so each one opens where I can see it. \
-         Ten to twenty rows is a card I can read in one go. If the change is \
-         bigger than that, keep the rows that change what the thing is and \
-         drop the rest. One line in your reply when it is up, and don't \
-         write the list out again.",
+         Nest them with `under`. Every row that is part of another row says \
+         so, and what I should see at the top is three or four things, not \
+         sixteen. A flat list is the one way to get this wrong.\n\n\
+         `note` is the column I read, so write it as a sentence and put what \
+         matters in the first ten words: the rest is cut on screen. Put a \
+         `file` on every row, so each one opens where I can see it. If the \
+         change is bigger than the card, keep the rows that change what the \
+         thing is and drop the rest. One line in your reply when it is up, \
+         and don't write the list out again.",
         how = diff_read_note(base),
     )
 }
@@ -13770,15 +13774,17 @@ impl Storm {
                 AgentMsg::Shape { title, rows } => serde_json::json!({
                     "k": "sum",
                     "w": if title.trim().is_empty() { "shape" } else { title.as_str() },
-                    "t": rows
+                    "t": shape_tree(rows)
                         .iter()
-                        .map(|r| {
+                        .map(|(i, depth)| {
+                            let r = &rows[*i];
                             let (glyph, _) = shape_glyph(&r.mark);
                             let note = match r.note.is_empty() {
                                 true => String::new(),
                                 false => format!("  \u{2014} {}", r.note),
                             };
-                            format!("{glyph} {} {}{note}", r.kind, r.label)
+                            let pad = "  ".repeat(*depth);
+                            format!("{pad}{glyph} {} {}{note}", r.kind, r.label)
                         })
                         .collect::<Vec<_>>()
                         .join("\n"),
@@ -34164,25 +34170,38 @@ impl Storm {
          Asked what a branch or a pull request did to the shape of the \
          repository, with \"what did this change\" or \"what moved\" or \
          \"what is new here\", post a shape. It is the answer a diff cannot \
-         give. A diff says 1,400 lines across 60 files. A shape says two \
-         packages arrived, seven features came with them, and one feature \
-         moved from one package to another:\n\
+         give. A diff says 1,400 lines across 60 files. A shape says one \
+         package arrived, seven features came with it, and one feature moved \
+         from one package to another:\n\
          \x20 curl -s -X POST \"$TIDE_RPC/shape\" -H \"X-Tide-Token: $TIDE_TOKEN\" \\\n\
          \x20   -d '{\"title\":\"Shape of this branch\",\"rows\":[\
          {\"mark\":\"added\",\"kind\":\"package\",\"label\":\"api-cms-tasks\",\
-         \"note\":\"7 features\",\"file\":\"packages/api-cms-tasks/src/index.ts\"},\
+         \"note\":\"7 features, all of them new\",\"file\":\"packages/api-cms-tasks/src/index.ts\"},\
+         {\"mark\":\"added\",\"kind\":\"feature\",\"label\":\"ExportFeature\",\
+         \"under\":\"api-cms-tasks\",\"note\":\"writes the entries to S3 as NDJSON\",\
+         \"file\":\"packages/api-cms-tasks/src/ExportFeature.ts:24\"},\
          {\"mark\":\"moved\",\"kind\":\"feature\",\"label\":\"ScheduleFeature\",\
          \"note\":\"cms -> tasks\",\"file\":\"packages/api-tasks/src/Schedule.ts:18\"}]}'\n\
          `mark` is `added`, `gone` or `moved`, and you leave it out for a \
          thing you are naming without saying it changed. `kind` is whatever \
          this repository calls that kind of thing: package, feature, route, \
          table, command. TIDE draws the word you give it. `label` is the \
-         name, and it is the one field a row cannot do without. `note` is the \
-         part that is not the name: where it moved from, what it holds, why it \
-         went. `file` turns the row into a button onto that file, so put one on \
-         every row that has one. Forty rows is the cap, and the answer says how \
-         many were kept. Keep it to what changed shape. A file whose body \
-         changed is a diff, not a shape, and a version bump is neither. \
+         name, and it is the one field a row cannot do without. `under` is \
+         the `label` of the row this one belongs to, and it is the field \
+         that turns the card from a list into a shape. Nest the rows. \
+         Sixteen things at one level is an inventory I have to read every \
+         line of; four things with twelve under them is a change I see in \
+         one look. The event, the handler and the timer go under the feature \
+         they are part of, and the features go under the package they live \
+         in. Three levels is as deep as the card draws.\n\n\
+         `note` is the part that is not the name: what it does, where it \
+         moved from, why it went. It is the column I actually read, so write \
+         it like a sentence and put the thing that matters in the first ten \
+         words, because the rest is cut (the whole of it is in the hover). \
+         `file` turns the row into a button onto that file, so put one on \
+         every row that has one. Forty rows is the cap, and the answer says \
+         how many were kept. Keep it to what changed shape. A file whose \
+         body changed is a diff, not a shape, and a version bump is neither. \
          `{\"rows\":[]}` is a real answer when the branch moved nothing.\n\n\
          When you point at code, write the file and line as `path/to/file.ts:31` \
          (a bare `File.tsx:12` works too) — TIDE turns those into links that open \
@@ -37941,19 +37960,30 @@ impl Storm {
                             .child("Nothing moved."),
                     );
                 }
-                for (i, r) in rows.iter().enumerate() {
+                for (slot, (i, depth)) in shape_tree(rows).into_iter().enumerate() {
+                    let r = &rows[i];
                     let (glyph, color) = shape_glyph(&r.mark);
                     let (file, line) = (r.file.clone(), r.line);
                     let open = !file.is_empty();
-                    let tip_text = match line {
-                        0 => format!("Open {file}  \u{b7}  \u{2318}-click for a window to close"),
-                        l => format!(
-                            "Open {file} at line {l}  \u{b7}  \u{2318}-click for a window to close"
-                        ),
+                    // the note is the part that says something and the part
+                    // that gets cut, so the whole of it goes in the tooltip
+                    let where_ = match (open, line) {
+                        (false, _) => String::new(),
+                        (true, 0) => format!("{file}\n\u{2318}-click for a window to close"),
+                        (true, l) => {
+                            format!("{file}:{l}\n\u{2318}-click for a window to close")
+                        }
                     };
+                    let tip_text = match (r.note.is_empty(), where_.is_empty()) {
+                        (true, true) => String::new(),
+                        (true, false) => where_,
+                        (false, true) => r.note.clone(),
+                        (false, false) => format!("{}\n\n{where_}", r.note),
+                    };
+                    let has_tip = !tip_text.is_empty();
                     card = card.child(
                         div()
-                            .id(("shape-row", ix * rpc::SHAPE_MAX + i))
+                            .id(("shape-row", ix * rpc::SHAPE_MAX + slot))
                             .flex()
                             .flex_row()
                             .items_center()
@@ -37961,10 +37991,10 @@ impl Storm {
                             .px_1()
                             .rounded_sm()
                             .text_size(px(11.5))
+                            .when(has_tip, |d| d.tooltip(tip_owned(tip_text)))
                             .when(open, |d| {
                                 d.cursor_pointer()
                                     .hover(|s| s.bg(rgb(HOVER)))
-                                    .tooltip(tip_owned(tip_text))
                                     .on_click(cx.listener(move |this, _e, window, cx| {
                                         this.open_file_ref(&file, line, window, cx);
                                     }))
@@ -37985,18 +38015,25 @@ impl Storm {
                                     .text_color(rgb(MUTED))
                                     .child(r.kind.clone()),
                             )
+                            // the name is short and known, so it gets a fixed
+                            // column and the rest of the row goes to the note,
+                            // which is the part worth reading. The nesting is
+                            // indented inside this column rather than by
+                            // moving the whole row, so the notes stay in a
+                            // line down the card whatever the depth
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w(px(0.))
+                                    .flex_shrink_0()
+                                    .w(px(240.))
+                                    .pl(px(depth as f32 * 14.))
                                     .truncate()
                                     .text_color(rgb(TEXT))
                                     .child(r.label.clone()),
                             )
                             .child(
                                 div()
-                                    .flex_shrink_0()
-                                    .max_w(px(220.))
+                                    .flex_1()
+                                    .min_w(px(0.))
                                     .truncate()
                                     .text_size(px(10.5))
                                     .text_color(rgb(MUTED))
@@ -40254,6 +40291,70 @@ fn summary_card(title: &str, text: &str) -> Div {
 fn shape_tally(rows: &[rpc::ShapeRow]) -> (usize, usize, usize) {
     let n = |want: &str| rows.iter().filter(|r| r.mark == want).count();
     (n("added"), n("gone"), n("moved"))
+}
+
+/// The rows in the order the card draws them, each with the depth to indent
+/// it to: `(row index, depth)`.
+///
+/// A row says which row it is `under` by that row's name, because a name is
+/// what the agent has to hand while it is writing the list. Here that name is
+/// resolved to a position, and anything that can't be resolved stays at the
+/// top rather than disappearing: a shape that silently drops a row is worse
+/// than a flat one. A row naming a parent that is its own descendant keeps
+/// its place at the top too, which is the only way a cycle can't hang the
+/// draw.
+fn shape_tree(rows: &[rpc::ShapeRow]) -> Vec<(usize, usize)> {
+    let key = |s: &str| s.trim().to_lowercase();
+    let mut first: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (i, r) in rows.iter().enumerate() {
+        first.entry(key(&r.label)).or_insert(i);
+    }
+    let mut parent: Vec<Option<usize>> = vec![None; rows.len()];
+    for (i, r) in rows.iter().enumerate() {
+        if r.under.trim().is_empty() {
+            continue;
+        }
+        let Some(&p) = first.get(&key(&r.under)) else {
+            continue;
+        };
+        if p == i {
+            continue;
+        }
+        parent[i] = Some(p);
+    }
+    // a parent chain that comes back to the row itself is cut at the row
+    for i in 0..rows.len() {
+        let (mut at, mut hops) = (parent[i], 0);
+        while let Some(p) = at {
+            if p == i || hops > rows.len() {
+                parent[i] = None;
+                break;
+            }
+            at = parent[p];
+            hops += 1;
+        }
+    }
+    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
+    let mut out = Vec::with_capacity(rows.len());
+    for (i, p) in parent.iter().enumerate() {
+        match p {
+            Some(p) => kids[*p].push(i),
+            None => out.push(i),
+        }
+    }
+    // depth-first from each top-level row, so children sit under the row they
+    // belong to rather than wherever the agent happened to list them
+    let mut draw = Vec::with_capacity(rows.len());
+    let mut stack: Vec<(usize, usize)> = out.into_iter().rev().map(|i| (i, 0)).collect();
+    while let Some((i, depth)) = stack.pop() {
+        draw.push((i, depth));
+        // three levels is as deep as the card reads; past that the indent
+        // costs more width than the nesting is worth
+        for &k in kids[i].iter().rev() {
+            stack.push((k, (depth + 1).min(2)));
+        }
+    }
+    draw
 }
 
 /// The glyph and colour a row's mark wears. A row with no mark is a thing the
@@ -53669,6 +53770,7 @@ mod briefing_tests {
         assert!(q.contains("against `origin/next`"), "{q}");
         assert!(q.contains("$TIDE_RPC/shape"), "{q}");
         assert!(q.contains("A row is a thing, not a file"), "{q}");
+        assert!(q.contains("Nest them with `under`"), "{q}");
         // the cheap-read note rides along, as it does on the tour request
         assert!(q.contains("git diff next...HEAD --stat"), "{q}");
         // with no base there is still a command to give, just no diff to name
@@ -53690,6 +53792,9 @@ mod briefing_tests {
         // the three words the card knows, and the cap it enforces
         assert!(b[i..].contains("`mark` is `added`, `gone` or `moved`"));
         assert!(b[i..].contains("Forty rows is the cap"));
+        // the field that makes it a shape instead of a list
+        assert!(b[i..].contains("`under` is"), "the nesting");
+        assert!(b[i..].contains("Nest the rows."));
         assert_eq!(
             rpc::SHAPE_MAX,
             40,
@@ -55644,10 +55749,84 @@ mod shape_card_tests {
             mark: rpc::shape_mark(mark),
             kind: "feature".into(),
             label: label.into(),
+            under: String::new(),
             note: String::new(),
             file: String::new(),
             line: 0,
         }
+    }
+
+    fn under(label: &str, parent: &str) -> rpc::ShapeRow {
+        rpc::ShapeRow {
+            under: parent.into(),
+            ..row("added", label)
+        }
+    }
+
+    /// What the card draws, as `kind label` per line, indented by depth.
+    fn drawn(rows: &[rpc::ShapeRow]) -> Vec<String> {
+        shape_tree(rows)
+            .into_iter()
+            .map(|(i, d)| format!("{}{}", "  ".repeat(d), rows[i].label))
+            .collect()
+    }
+
+    /// A child sits under the row it names, wherever in the list the agent
+    /// happened to write it, and the rows that name no parent keep the order
+    /// they were sent in.
+    #[test]
+    fn a_row_sits_under_the_row_it_names() {
+        let rows = vec![
+            row("added", "api-cms-tasks"),
+            under("ExportFeature", "api-cms-tasks"),
+            row("moved", "ScheduleFeature"),
+            // written last, belongs in the middle
+            under("ExportStartedEvent", "ExportFeature"),
+            under("ImportFeature", "API-CMS-TASKS"), // the name, not the case
+        ];
+        assert_eq!(
+            drawn(&rows),
+            vec![
+                "api-cms-tasks",
+                "  ExportFeature",
+                "    ExportStartedEvent",
+                "  ImportFeature",
+                "ScheduleFeature",
+            ]
+        );
+    }
+
+    /// Three levels is as deep as the indent goes, and a fourth draws level
+    /// with its parent rather than walking off the side of the card.
+    #[test]
+    fn the_indent_stops_at_three_levels() {
+        let rows = vec![
+            row("added", "pkg"),
+            under("feature", "pkg"),
+            under("handler", "feature"),
+            under("helper", "handler"),
+        ];
+        assert_eq!(
+            shape_tree(&rows).iter().map(|(_, d)| *d).collect::<Vec<_>>(),
+            vec![0, 1, 2, 2]
+        );
+    }
+
+    /// A parent that isn't in the list, and a row that is its own ancestor,
+    /// both stay at the top. Every row the agent sent is drawn: a shape that
+    /// quietly loses one is worse than a flat one.
+    #[test]
+    fn a_row_is_never_lost_to_a_bad_parent() {
+        let rows = vec![
+            under("Orphan", "a package nobody sent"),
+            under("A", "B"),
+            under("B", "A"),
+            under("Itself", "Itself"),
+        ];
+        let drew = shape_tree(&rows);
+        assert_eq!(drew.len(), rows.len(), "every row is drawn");
+        assert!(drawn(&rows).contains(&"Orphan".to_string()));
+        assert!(drawn(&rows).contains(&"Itself".to_string()));
     }
 
     /// The heading's counts are worked out from the rows the card is about to
