@@ -253,6 +253,57 @@ pub struct Tour {
     pub steps: Vec<TourStep>,
 }
 
+/// One thing a branch did to the shape of the repo.
+pub struct ShapeRow {
+    /// `added`, `gone`, `moved`, or empty on a row that only says a thing is
+    /// there. `shape_mark` is what narrows the agent's word to one of those.
+    pub mark: String,
+    /// What kind of thing it is, in this repo's own words: "package",
+    /// "feature", "route", "table", "command". TIDE doesn't hold a list of
+    /// kinds and doesn't need one, because it groups the rows by whatever
+    /// word comes back.
+    pub kind: String,
+    /// The thing's name.
+    pub label: String,
+    /// The part that isn't the name: where it moved from, what it holds, why
+    /// it went. Empty on most rows.
+    pub note: String,
+    /// Where to stand to see it, written the way a file reference is written
+    /// anywhere else, with the line glued on or not.
+    pub file: String,
+    /// 1-based. 0 when the row named no line.
+    pub line: usize,
+}
+
+/// The shape of a change: what appeared, what went, and what moved, as rows
+/// you can walk into.
+///
+/// A diff says a thousand lines changed in sixty files. This says two packages
+/// arrived, seven features with them, and one feature moved from one package
+/// to another. The second one is the thing you can hold in your head, and
+/// every row still has a file behind it, so the detail is one click down.
+pub struct Shape {
+    /// What the card is about. Empty falls back to "Shape".
+    pub title: String,
+    pub rows: Vec<ShapeRow>,
+    /// Which conversation's agent posted it. See `Shot::from`.
+    pub from: String,
+}
+
+/// The three words a row's `mark` can be, or empty. The agent writes whatever
+/// word it reaches for and TIDE narrows it here, because a card that draws a
+/// different symbol for "new", "added" and "created" is a card you have to
+/// read twice.
+pub fn shape_mark(raw: &str) -> String {
+    match raw.trim().to_lowercase().as_str() {
+        "added" | "add" | "new" | "+" => "added",
+        "gone" | "removed" | "remove" | "deleted" | "delete" | "-" => "gone",
+        "moved" | "move" | "renamed" | "rename" | "changed" | "~" => "moved",
+        _ => "",
+    }
+    .to_string()
+}
+
 /// One box in a slide's picture.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BriefNode {
@@ -385,6 +436,8 @@ pub struct Server {
     tours: Arc<Mutex<Vec<Tour>>>,
     /// Briefs posted to `/brief`.
     briefs: Arc<Mutex<Vec<Brief>>>,
+    /// Shape cards posted to `/shape`.
+    shapes: Arc<Mutex<Vec<Shape>>>,
     /// What this workspace *is*, as JSON, for `GET /workspace`: the folder, the
     /// title TIDE shows for it, the branch. Kept up to date by the UI, since the
     /// server thread can't see any of it.
@@ -417,6 +470,7 @@ impl Server {
         let summaries = Arc::new(Mutex::new(Vec::new()));
         let tours = Arc::new(Mutex::new(Vec::new()));
         let briefs = Arc::new(Mutex::new(Vec::new()));
+        let shapes = Arc::new(Mutex::new(Vec::new()));
         let tabs: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
         {
             let (queue, replies, dirty, token) =
@@ -432,6 +486,7 @@ impl Server {
                 summaries,
                 tours,
                 briefs,
+                shapes,
                 tabs,
             ) = (
                 refresh.clone(),
@@ -444,6 +499,7 @@ impl Server {
                 summaries.clone(),
                 tours.clone(),
                 briefs.clone(),
+                shapes.clone(),
                 tabs.clone(),
             );
             std::thread::spawn(move || {
@@ -453,7 +509,8 @@ impl Server {
                     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
                     handle(
                         stream, &token, &queue, &replies, &dirty, &refresh, &reviewers, &titles,
-                        &viewed, &info, &todos, &shots, &summaries, &tours, &briefs, &tabs,
+                        &viewed, &info, &todos, &shots, &summaries, &tours, &briefs, &shapes,
+                        &tabs,
                     );
                 }
             });
@@ -474,6 +531,7 @@ impl Server {
             summaries,
             tours,
             briefs,
+            shapes,
             tabs,
         })
     }
@@ -564,6 +622,14 @@ impl Server {
             .unwrap_or_default()
     }
 
+    /// Shape cards posted since the last call.
+    pub fn drain_shapes(&self) -> Vec<Shape> {
+        self.shapes
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
+    }
+
     /// What the todo list has had done to it since the last call.
     pub fn drain_todos(&self) -> Vec<TodoDone> {
         self.todos
@@ -612,6 +678,7 @@ fn handle(
     summaries: &Mutex<Vec<Summary>>,
     tours: &Mutex<Vec<Tour>>,
     briefs: &Mutex<Vec<Brief>>,
+    shapes: &Mutex<Vec<Shape>>,
     tabs: &Mutex<Vec<(String, String)>>,
 ) {
     let Some((method, path, headers, body)) = read_request(&mut stream) else {
@@ -814,6 +881,37 @@ fn handle(
                 &mut stream,
                 400,
                 "{\"error\":\"want {\\\"title\\\":\\\"<what the change is>\\\",\\\"tldr\\\":                 [\\\"<the whole thing in three or four lines>\\\"],\\\"slides\\\":                 [{\\\"title\\\":\\\"<a sentence>\\\",\\\"text\\\":\\\"<two or three more>\\\",                 \\\"diagram\\\":{\\\"kind\\\":\\\"flow|split|parts\\\",                 \\\"nodes\\\":[{\\\"label\\\":\\\"<a few words>\\\"}]}}]}\"}",
+            ),
+        }
+        return;
+    }
+    // what the branch did to the shape of the repo: the things that appeared,
+    // went and moved, one row each, every row a file you can open
+    if path == "/shape" {
+        match parse_shape(&body) {
+            Some(mut shape) => {
+                let kept = shape.rows.len();
+                shape.from = from.clone();
+                if let Ok(mut q) = shapes.lock() {
+                    if q.len() > 8 {
+                        q.remove(0);
+                    }
+                    q.push(shape);
+                }
+                dirty.store(true, Ordering::Relaxed);
+                // the count back, as `/tour` does it: a shape of sixty comes
+                // back saying forty, which is how the agent learns it sent
+                // more than TIDE draws
+                respond(&mut stream, 200, &format!("{{\"ok\":true,\"rows\":{kept}}}"));
+            }
+            None => respond(
+                &mut stream,
+                400,
+                "{\"error\":\"want {\\\"rows\\\":[{\\\"mark\\\":\\\"added|gone|moved\\\",\
+                 \\\"kind\\\":\\\"<package|feature|route|…>\\\",\\\"label\\\":\\\"<its name>\\\",\
+                 \\\"note\\\":\\\"<the part that isn't the name>\\\",\
+                 \\\"file\\\":\\\"<path>\\\",\\\"line\\\":<n>}]}, and \
+                 {\\\"rows\\\":[]} when the branch moved nothing\"}",
             ),
         }
         return;
@@ -1323,6 +1421,76 @@ fn parse_tour(body: &str) -> Option<Tour> {
     }
     let title = clean(v.get("title").and_then(|t| t.as_str()).unwrap_or(""), 120);
     Some(Tour { title, steps })
+}
+
+/// The most rows a shape card draws. Past this the card stops being the thing
+/// you can hold in your head, which is the only reason it exists.
+pub const SHAPE_MAX: usize = 40;
+
+/// Read a shape off the wire.
+///
+/// A row with no label is dropped rather than drawn: the name is the row. An
+/// empty `rows` is a real answer ("this branch moved nothing"), so it comes
+/// back as an empty shape rather than `None`; a body with no `rows` key at all
+/// is `None`, and the route answers with the shape it wanted.
+pub fn parse_shape(body: &str) -> Option<Shape> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let clean = |s: &str, cap: usize| -> String {
+        s.chars()
+            .filter(|c| !c.is_control())
+            .take(cap)
+            .collect::<String>()
+            .trim()
+            .to_string()
+    };
+    let arr = match v.get("rows").or_else(|| v.get("shape"))? {
+        serde_json::Value::Array(a) => a.clone(),
+        _ => return None,
+    };
+    let mut rows = Vec::new();
+    for item in arr.iter().take(SHAPE_MAX) {
+        let at = |keys: &[&str], cap: usize| -> String {
+            for k in keys {
+                if let Some(x) = item.get(k).and_then(|x| x.as_str()) {
+                    let out = clean(x, cap);
+                    if !out.is_empty() {
+                        return out;
+                    }
+                }
+            }
+            String::new()
+        };
+        let label = at(&["label", "name", "thing"], 120);
+        if label.is_empty() {
+            continue;
+        }
+        let file = at(&["file", "path"], 500);
+        let (file, glued, _) = split_line_suffix(&file);
+        let line = match item.get("line") {
+            Some(serde_json::Value::Number(n)) => n.as_u64().map(|n| n as usize),
+            Some(serde_json::Value::String(t)) => t.trim().parse().ok(),
+            _ => None,
+        }
+        .or(glued)
+        .unwrap_or(0);
+        rows.push(ShapeRow {
+            mark: shape_mark(&at(&["mark", "change", "state"], 40)),
+            kind: at(&["kind", "type", "what"], 40).to_lowercase(),
+            label,
+            note: at(&["note", "detail", "text", "desc"], 200),
+            file,
+            line,
+        });
+    }
+    // an array that named nothing at all is a malformed shape, not an empty one
+    if rows.is_empty() && !arr.is_empty() {
+        return None;
+    }
+    Some(Shape {
+        title: clean(v.get("title").and_then(|t| t.as_str()).unwrap_or(""), 120),
+        rows,
+        from: String::new(),
+    })
 }
 
 /// Read a brief off the wire. Anything the agent got wrong about the shape is
@@ -2825,6 +2993,74 @@ mod tests {
         // a picture with no path isn't a picture
         assert!(post(s.port, "/shot", Some("tok"), "{\"note\":\"x\"}").starts_with("HTTP/1.1 400"));
         assert!(s.drain_shots().is_empty());
+    }
+
+    /// What a branch did to the shape of the repo: rows TIDE draws as a card,
+    /// every row with a file behind it.
+    #[test]
+    fn queues_a_shape() {
+        let s = Server::start("tok".into()).unwrap();
+        let body = "{\"title\":\"Shape of this branch\",\"rows\":[\
+            {\"mark\":\"new\",\"kind\":\"Package\",\"label\":\"api-cms-tasks\",\"note\":\"7 features\",\"file\":\"packages/api-cms-tasks/src/index.ts\"},\
+            {\"mark\":\"~\",\"kind\":\"feature\",\"name\":\"ScheduleFeature\",\"detail\":\"cms -> tasks\",\"path\":\"src/Schedule.ts:18\"},\
+            {\"kind\":\"feature\",\"label\":\"ExportFeature\"},\
+            {\"kind\":\"feature\",\"note\":\"a row with no name is not a row\"}]}";
+        let said = post(s.port, "/shape", Some("tok"), body);
+        assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+        assert!(said.contains("\"rows\":3"), "the count comes back: {said}");
+        let shapes = s.drain_shapes();
+        assert_eq!(shapes.len(), 1);
+        let sh = &shapes[0];
+        assert_eq!(sh.title, "Shape of this branch");
+        assert_eq!(sh.rows.len(), 3, "the row with no label is dropped");
+        // the agent's word for the change is narrowed to one of three, and
+        // `kind` is lowercased so two spellings don't draw as two kinds
+        assert_eq!(sh.rows[0].mark, "added");
+        assert_eq!(sh.rows[0].kind, "package");
+        assert_eq!(sh.rows[0].note, "7 features");
+        assert_eq!(sh.rows[0].line, 0, "a row may name no line");
+        // the other spellings of each field, and a line glued to the path
+        assert_eq!(sh.rows[1].mark, "moved");
+        assert_eq!(sh.rows[1].label, "ScheduleFeature");
+        assert_eq!(sh.rows[1].note, "cms -> tasks");
+        assert_eq!((sh.rows[1].file.as_str(), sh.rows[1].line), ("src/Schedule.ts", 18));
+        // a row that only says a thing is there carries no mark and no file
+        assert_eq!(sh.rows[2].mark, "");
+        assert_eq!(sh.rows[2].file, "");
+        assert!(s.drain_shapes().is_empty());
+    }
+
+    /// No rows is a real answer; rows that name nothing at all are a
+    /// malformed shape, and a body with no `rows` key is not a shape.
+    #[test]
+    fn an_empty_shape_is_an_answer_and_a_broken_one_is_refused() {
+        let s = Server::start("tok".into()).unwrap();
+        assert!(post(s.port, "/shape", Some("tok"), "{\"rows\":[]}").starts_with("HTTP/1.1 200"));
+        let shapes = s.drain_shapes();
+        assert_eq!(shapes.len(), 1, "\"nothing moved\" is worth drawing");
+        assert!(shapes[0].rows.is_empty());
+        // an array of rows that all named nothing
+        assert!(
+            post(s.port, "/shape", Some("tok"), "{\"rows\":[{\"kind\":\"x\"}]}")
+                .starts_with("HTTP/1.1 400")
+        );
+        assert!(post(s.port, "/shape", Some("tok"), "{\"title\":\"x\"}").starts_with("HTTP/1.1 400"));
+        assert!(post(s.port, "/shape", None, "{\"rows\":[]}").starts_with("HTTP/1.1 403"));
+        assert!(s.drain_shapes().is_empty());
+    }
+
+    /// Past the cap the rest are dropped, and the answer says how many were
+    /// kept rather than letting the agent believe all of them landed.
+    #[test]
+    fn a_shape_is_capped() {
+        let s = Server::start("tok".into()).unwrap();
+        let rows: Vec<String> = (0..SHAPE_MAX + 9)
+            .map(|i| format!("{{\"label\":\"thing {i}\"}}"))
+            .collect();
+        let body = format!("{{\"rows\":[{}]}}", rows.join(","));
+        let said = post(s.port, "/shape", Some("tok"), &body);
+        assert!(said.contains(&format!("\"rows\":{SHAPE_MAX}")), "{said}");
+        assert_eq!(s.drain_shapes()[0].rows.len(), SHAPE_MAX);
     }
 
     /// A tour the agent prepared: ordered stops, each with its lines and what

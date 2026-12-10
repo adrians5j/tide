@@ -174,6 +174,13 @@ enum AgentMsg {
     /// The agent's closing word on a job TIDE handed it — the answer to "so what
     /// happened?", drawn as a card instead of being the tail of a long turn.
     Summary { title: String, text: String },
+    /// What a branch did to the shape of the repo: the things that appeared,
+    /// went and moved, one row each. A diff of sixty files is too much to hold
+    /// in your head; ten rows is not, and each one opens the file behind it.
+    Shape {
+        title: String,
+        rows: Vec<rpc::ShapeRow>,
+    },
     /// A picture the agent put on screen: a browser screenshot, with its note.
     /// `dims` is the picture's own size in pixels, so its frame can be worked
     /// out exactly rather than left to a layout rule to approximate.
@@ -7172,6 +7179,30 @@ fn pr_tour_request(number: u64, base: &str, read: &str) -> String {
     )
 }
 
+/// The palette's Shape command. The briefing already says what the payload
+/// is, so this says what to look at and what counts as a row: the card is
+/// only worth drawing if the rows are things rather than files.
+fn shape_request(base: &str) -> String {
+    let against = match base.trim() {
+        "" => "its base".to_string(),
+        b => format!("`{b}`"),
+    };
+    format!(
+        "What did this branch do to the shape of the repository? Read the \
+         change against {against}, then post it to `$TIDE_RPC/shape`.\n\n\
+         A row is a thing, not a file: a package, a feature, a route, a \
+         table, a command, whatever this repository is built out of. A file \
+         whose body changed is a diff, and it earns a row only when the \
+         change inside it added, removed or moved one of those things. {how}\n\n\
+         Put a `file` on every row, so each one opens where I can see it. \
+         Ten to twenty rows is a card I can read in one go. If the change is \
+         bigger than that, keep the rows that change what the thing is and \
+         drop the rest. One line in your reply when it is up, and don't \
+         write the list out again.",
+        how = diff_read_note(base),
+    )
+}
+
 /// What the transcript shows in place of the path list. A hundred paths in the
 /// reader's own thread is noise: they are looking at the tree the list came
 /// from.
@@ -8150,6 +8181,7 @@ enum Cmd {
     Steps,
     Tour,
     TourRestart,
+    Shape,
     OpenRepository,
     OpenPrNumber,
     SendOnPaste,
@@ -8259,6 +8291,12 @@ const PALETTE: &[(Cmd, &str, &str, &str)] = &[
     (
         Cmd::TourRestart,
         "Code Tour from the First Stop",
+        IC_TOUR,
+        "",
+    ),
+    (
+        Cmd::Shape,
+        "Shape of This Branch  (what appeared, went and moved)",
         IC_TOUR,
         "",
     ),
@@ -13727,6 +13765,24 @@ impl Storm {
                     "w": if title.trim().is_empty() { "summary" } else { title.as_str() },
                     "t": text,
                 }),
+                // a phone can't open a file, so the rows go over as the text
+                // they read as: the card is a list either way
+                AgentMsg::Shape { title, rows } => serde_json::json!({
+                    "k": "sum",
+                    "w": if title.trim().is_empty() { "shape" } else { title.as_str() },
+                    "t": rows
+                        .iter()
+                        .map(|r| {
+                            let (glyph, _) = shape_glyph(&r.mark);
+                            let note = match r.note.is_empty() {
+                                true => String::new(),
+                                false => format!("  \u{2014} {}", r.note),
+                            };
+                            format!("{glyph} {} {}{note}", r.kind, r.label)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                }),
                 AgentMsg::Reviewing => serde_json::json!({
                     "k": "tool", "w": "reviewers", "t": "reading the branch…",
                 }),
@@ -13868,6 +13924,25 @@ impl Storm {
                         .unwrap_or_default();
                     for brief in briefs {
                         this.start_brief(brief, cx);
+                    }
+                    let shapes = this
+                        .agent_rpc
+                        .as_ref()
+                        .map(|s| s.drain_shapes())
+                        .unwrap_or_default();
+                    for shape in shapes {
+                        let at = this.arrival_conv_from(&shape.from);
+                        if at.is_none() {
+                            this.agent_cur = None; // anything after it is a new bubble
+                        }
+                        this.push_to_conv(
+                            at,
+                            AgentMsg::Shape {
+                                title: shape.title,
+                                rows: shape.rows,
+                            },
+                            cx,
+                        );
                     }
                     let summaries = this
                         .agent_rpc
@@ -19692,6 +19767,15 @@ impl Storm {
             // the tour had no way in of its own: it was reached through the
             // brief, which meant opening a deck to get at the thing beside it
             Cmd::Tour => self.walk_the_tour(false, cx),
+            Cmd::Shape => {
+                let base = self.review_base();
+                self.send_agent_prompt_by(
+                    shape_request(&base),
+                    Some("Shape of this branch".into()),
+                    Sender::You,
+                    cx,
+                );
+            }
             Cmd::TourRestart => self.walk_the_tour(true, cx),
             Cmd::WorkspaceHistory => self.open_ws_history(window, cx),
             Cmd::OpenPrNumber => self.open_prnum_prompt(window, cx),
@@ -34077,6 +34161,29 @@ impl Storm {
          checkout. The answer says how many were kept. Check each file and line before you send: a stop that lands \
          in the wrong place costs more than a missing one. `{\"steps\":[]}` \
          puts the tour away.\n\n\
+         Asked what a branch or a pull request did to the shape of the \
+         repository, with \"what did this change\" or \"what moved\" or \
+         \"what is new here\", post a shape. It is the answer a diff cannot \
+         give. A diff says 1,400 lines across 60 files. A shape says two \
+         packages arrived, seven features came with them, and one feature \
+         moved from one package to another:\n\
+         \x20 curl -s -X POST \"$TIDE_RPC/shape\" -H \"X-Tide-Token: $TIDE_TOKEN\" \\\n\
+         \x20   -d '{\"title\":\"Shape of this branch\",\"rows\":[\
+         {\"mark\":\"added\",\"kind\":\"package\",\"label\":\"api-cms-tasks\",\
+         \"note\":\"7 features\",\"file\":\"packages/api-cms-tasks/src/index.ts\"},\
+         {\"mark\":\"moved\",\"kind\":\"feature\",\"label\":\"ScheduleFeature\",\
+         \"note\":\"cms -> tasks\",\"file\":\"packages/api-tasks/src/Schedule.ts:18\"}]}'\n\
+         `mark` is `added`, `gone` or `moved`, and you leave it out for a \
+         thing you are naming without saying it changed. `kind` is whatever \
+         this repository calls that kind of thing: package, feature, route, \
+         table, command. TIDE draws the word you give it. `label` is the \
+         name, and it is the one field a row cannot do without. `note` is the \
+         part that is not the name: where it moved from, what it holds, why it \
+         went. `file` turns the row into a button onto that file, so put one on \
+         every row that has one. Forty rows is the cap, and the answer says how \
+         many were kept. Keep it to what changed shape. A file whose body \
+         changed is a diff, not a shape, and a version bump is neither. \
+         `{\"rows\":[]}` is a real answer when the branch moved nothing.\n\n\
          When you point at code, write the file and line as `path/to/file.ts:31` \
          (a bare `File.tsx:12` works too) — TIDE turns those into links that open \
          the file at that line.\n\n\
@@ -37773,6 +37880,132 @@ impl Storm {
                     .child(summary_card(&title, &text))
                     .into_any_element();
             }
+            // what the branch did to the shape of the repo. Every row that
+            // named a file is a button onto that file, so the card is the
+            // summary and the detail is one click under it
+            if let AgentMsg::Shape { title, rows } = m {
+                let heading = match title.trim().is_empty() {
+                    true => "Shape".to_string(),
+                    false => title.trim().to_string(),
+                };
+                let (added, gone, moved) = shape_tally(rows);
+                let mut head = div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(10.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_color(rgb(TOUR_MARK))
+                            .child(heading.to_uppercase()),
+                    );
+                for (n, glyph, color) in [
+                    (added, "+", GIT_NEW),
+                    (gone, "\u{2212}", GIT_DELETED),
+                    (moved, "\u{2192}", GIT_MODIFIED),
+                ] {
+                    if n > 0 {
+                        head = head.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(rgb(color))
+                                .child(format!("{glyph}{n}")),
+                        );
+                    }
+                }
+                let mut card = div()
+                    .w_full()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .pl_3()
+                    .pr_3()
+                    .py_2()
+                    .rounded_md()
+                    // `rgba`: TOUR_TINT carries its alpha in the low byte
+                    .bg(rgba(TOUR_TINT))
+                    .border_l_2()
+                    .border_color(rgb(TOUR_MARK))
+                    .child(head);
+                if rows.is_empty() {
+                    card = card.child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(rgb(MUTED))
+                            .child("Nothing moved."),
+                    );
+                }
+                for (i, r) in rows.iter().enumerate() {
+                    let (glyph, color) = shape_glyph(&r.mark);
+                    let (file, line) = (r.file.clone(), r.line);
+                    let open = !file.is_empty();
+                    let tip_text = match line {
+                        0 => format!("Open {file}  \u{b7}  \u{2318}-click for a window to close"),
+                        l => format!(
+                            "Open {file} at line {l}  \u{b7}  \u{2318}-click for a window to close"
+                        ),
+                    };
+                    card = card.child(
+                        div()
+                            .id(("shape-row", ix * rpc::SHAPE_MAX + i))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .px_1()
+                            .rounded_sm()
+                            .text_size(px(11.5))
+                            .when(open, |d| {
+                                d.cursor_pointer()
+                                    .hover(|s| s.bg(rgb(HOVER)))
+                                    .tooltip(tip_owned(tip_text))
+                                    .on_click(cx.listener(move |this, _e, window, cx| {
+                                        this.open_file_ref(&file, line, window, cx);
+                                    }))
+                            })
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(10.))
+                                    .text_color(rgb(color))
+                                    .child(glyph),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(64.))
+                                    .truncate()
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(MUTED))
+                                    .child(r.kind.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_color(rgb(TEXT))
+                                    .child(r.label.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .max_w(px(220.))
+                                    .truncate()
+                                    .text_size(px(10.5))
+                                    .text_color(rgb(MUTED))
+                                    .child(r.note.clone()),
+                            ),
+                    );
+                }
+                return div().px_3().py_1().child(card).into_any_element();
+            }
             // agent prose is selectable, so it can be quoted back
             if let AgentMsg::Agent(t) = m {
                 let t = t.clone();
@@ -40015,6 +40248,25 @@ fn summary_card(title: &str, text: &str) -> Div {
         .child(md_doc(text))
 }
 
+/// How many rows appeared, went and moved, in that order. The card's heading
+/// draws these rather than making the agent send them, because a count TIDE
+/// works out from the rows it is about to draw can't disagree with them.
+fn shape_tally(rows: &[rpc::ShapeRow]) -> (usize, usize, usize) {
+    let n = |want: &str| rows.iter().filter(|r| r.mark == want).count();
+    (n("added"), n("gone"), n("moved"))
+}
+
+/// The glyph and colour a row's mark wears. A row with no mark is a thing the
+/// shape names without claiming it changed, so it gets a dot and no colour.
+fn shape_glyph(mark: &str) -> (&'static str, u32) {
+    match mark {
+        "added" => ("+", GIT_NEW),
+        "gone" => ("\u{2212}", GIT_DELETED), // minus sign, not a hyphen: it has to line up under the +
+        "moved" => ("\u{2192}", GIT_MODIFIED),
+        _ => ("\u{b7}", MUTED),
+    }
+}
+
 /// A screenshot at a size worked out here rather than left to layout rules.
 ///
 /// Both halves of that are learned the hard way. A transcript row sizes itself
@@ -40157,6 +40409,8 @@ fn render_agent_msg(m: &AgentMsg, ix: usize, shot_w: f32, open: bool) -> impl In
         AgentMsg::Agent(t) => md_doc(t).into_any_element(),
         // drawn by the transcript itself (right-click menu, no hover preview)
         AgentMsg::Summary { title, text } => summary_card(title, text).into_any_element(),
+        // same: every row in it is a button onto a file
+        AgentMsg::Shape { .. } => div().into_any_element(),
         // drawn by the transcript itself, which has the live reviewer list
         AgentMsg::Reviewing => div().into_any_element(),
         // same: the row has a click on it
@@ -53407,6 +53661,44 @@ mod briefing_tests {
 
     /// The briefing is one long escaped string literal; a stray `\` turns a
     /// curl line into something an agent will run and watch fail. These are
+    /// The palette's Shape command names the branch it is about and the one
+    /// rule that keeps the card from turning into a diff.
+    #[test]
+    fn the_shape_command_asks_about_this_branch() {
+        let q = shape_request("origin/next");
+        assert!(q.contains("against `origin/next`"), "{q}");
+        assert!(q.contains("$TIDE_RPC/shape"), "{q}");
+        assert!(q.contains("A row is a thing, not a file"), "{q}");
+        // the cheap-read note rides along, as it does on the tour request
+        assert!(q.contains("git diff next...HEAD --stat"), "{q}");
+        // with no base there is still a command to give, just no diff to name
+        let bare = shape_request("  ");
+        assert!(bare.contains("against its base"), "{bare}");
+        assert!(!bare.contains("git diff"), "{bare}");
+    }
+
+    /// The shape card is only ever as good as the paragraph that asks for
+    /// it: TIDE can't draw a row the agent never posts.
+    #[test]
+    fn the_briefing_asks_for_a_shape() {
+        let b = Storm::tide_briefing_body();
+        let i = b.find("post a shape").expect("the shape paragraph");
+        if std::env::var("SHOW_BRIEF").is_ok() {
+            println!("{}", &b[i - 200..i + 1400]);
+        }
+        assert!(b.contains("$TIDE_RPC/shape"), "the route");
+        // the three words the card knows, and the cap it enforces
+        assert!(b[i..].contains("`mark` is `added`, `gone` or `moved`"));
+        assert!(b[i..].contains("Forty rows is the cap"));
+        assert_eq!(
+            rpc::SHAPE_MAX,
+            40,
+            "the briefing says forty; say the same number in both places"
+        );
+        // the line that stops it from being a diff in a different font
+        assert!(b[i..].contains("A file whose body changed is a diff, not a shape"));
+    }
+
     /// The chips under a turn only find what the agent names, so the line
     /// that asks it to name things is worth a test of its own.
     #[test]
@@ -55340,6 +55632,58 @@ mod brief_spec_tests {
         assert!(pr.contains("Read the diff against next"), "{pr}");
         // it doesn't repeat the deck back at me
         assert!(pr.contains("I'm about to read them"));
+    }
+}
+
+#[cfg(test)]
+mod shape_card_tests {
+    use super::*;
+
+    fn row(mark: &str, label: &str) -> rpc::ShapeRow {
+        rpc::ShapeRow {
+            mark: rpc::shape_mark(mark),
+            kind: "feature".into(),
+            label: label.into(),
+            note: String::new(),
+            file: String::new(),
+            line: 0,
+        }
+    }
+
+    /// The heading's counts are worked out from the rows the card is about to
+    /// draw, so they can't disagree with them. A row with no mark is a thing
+    /// the shape names without claiming it changed, and counts as none of the
+    /// three.
+    #[test]
+    fn the_heading_counts_the_rows_it_draws() {
+        let rows = vec![
+            row("new", "ExportFeature"),
+            row("added", "ImportFeature"),
+            row("deleted", "LegacyExport"),
+            row("renamed", "ScheduleFeature"),
+            row("", "CmsFeature"),
+            row("whatever the agent typed", "TasksFeature"),
+        ];
+        assert_eq!(shape_tally(&rows), (2, 1, 1));
+        assert_eq!(shape_tally(&[]), (0, 0, 0));
+    }
+
+    /// Four marks, four glyphs, and the one for a row that went is a minus
+    /// sign rather than a hyphen: the column only reads as a column if the
+    /// glyphs are the same width.
+    #[test]
+    fn every_mark_has_its_own_glyph() {
+        let g = |m: &str| shape_glyph(&rpc::shape_mark(m)).0;
+        assert_eq!(g("added"), "+");
+        assert_eq!(g("gone"), "\u{2212}");
+        assert_eq!(g("moved"), "\u{2192}");
+        assert_eq!(g(""), "\u{b7}");
+        assert_ne!(g("gone"), "-", "a hyphen is narrower than a plus");
+        let seen: Vec<&str> = ["added", "gone", "moved", ""].iter().map(|m| g(m)).collect();
+        let mut sorted = seen.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), seen.len(), "no two marks draw the same");
     }
 }
 
