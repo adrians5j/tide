@@ -292,6 +292,10 @@ pub struct ShapeRow {
 pub struct Shape {
     /// What the card is about. Empty falls back to "Shape".
     pub title: String,
+    /// The picture over the rows: the same boxes and arrows a brief slide
+    /// draws, because the rows say what the things are and only an arrow says
+    /// what reaches what. The rows are the index; this is the shape.
+    pub diagram: Option<BriefDiagram>,
     pub rows: Vec<ShapeRow>,
     /// Which conversation's agent posted it. See `Shot::from`.
     pub from: String,
@@ -1450,9 +1454,13 @@ pub fn parse_shape(body: &str) -> Option<Shape> {
             .trim()
             .to_string()
     };
-    let arr = match v.get("rows").or_else(|| v.get("shape"))? {
-        serde_json::Value::Array(a) => a.clone(),
-        _ => return None,
+    // a shape can be only a picture, so `rows` may be left out when there is
+    // a diagram to draw instead
+    let arr = match v.get("rows").or_else(|| v.get("shape")) {
+        Some(serde_json::Value::Array(a)) => a.clone(),
+        Some(_) => return None,
+        None if v.get("diagram").is_some() || v.get("picture").is_some() => Vec::new(),
+        None => return None,
     };
     let mut rows = Vec::new();
     for item in arr.iter().take(SHAPE_MAX) {
@@ -1496,6 +1504,7 @@ pub fn parse_shape(body: &str) -> Option<Shape> {
     }
     Some(Shape {
         title: clean(v.get("title").and_then(|t| t.as_str()).unwrap_or(""), 120),
+        diagram: parse_diagram(v.get("diagram").or_else(|| v.get("picture"))),
         rows,
         from: String::new(),
     })
@@ -3041,6 +3050,40 @@ mod tests {
         );
         assert_eq!(sh.rows[0].under, "", "a top-level row belongs to nothing");
         assert!(s.drain_shapes().is_empty());
+    }
+
+    /// The picture over the rows: the same boxes a brief slide draws, so one
+    /// parser and one renderer serve both.
+    #[test]
+    fn a_shape_carries_a_picture() {
+        let s = Server::start("tok".into()).unwrap();
+        let body = "{\"title\":\"#6405\",\"diagram\":{\"kind\":\"flow\",\
+            \"caption\":\"a daily rule starts the task\",\"nodes\":[\
+            {\"label\":\"EventBridge rule\",\"note\":\"03:30 UTC\",\"mark\":\"new\",\"file\":\"src/rule.ts\"},\
+            {\"label\":\"DeleteTemporaryUploadsTask\",\"mark\":\"new\"}],\
+            \"edges\":[\"sends WebinyDeleteTemporaryUploads\"]},\
+            \"rows\":[{\"label\":\"S3Storage.deletePrefix\",\"kind\":\"method\"}]}";
+        assert!(post(s.port, "/shape", Some("tok"), body).starts_with("HTTP/1.1 200"));
+        let got = s.drain_shapes();
+        let d = got[0].diagram.as_ref().expect("a picture");
+        assert_eq!(d.kind, "flow");
+        assert_eq!(d.nodes.len(), 2);
+        assert_eq!(d.nodes[0].file, "src/rule.ts");
+        assert_eq!(d.edges, vec!["sends WebinyDeleteTemporaryUploads"]);
+        assert_eq!(got[0].rows.len(), 1, "the rows ride along with it");
+    }
+
+    /// A shape that is only a picture is a shape. A body with neither a
+    /// picture nor rows is not.
+    #[test]
+    fn a_picture_on_its_own_is_a_shape() {
+        let s = Server::start("tok".into()).unwrap();
+        let only = "{\"diagram\":{\"kind\":\"flow\",\"nodes\":[{\"label\":\"the timer\"}]}}";
+        assert!(post(s.port, "/shape", Some("tok"), only).starts_with("HTTP/1.1 200"));
+        let got = s.drain_shapes();
+        assert!(got[0].rows.is_empty());
+        assert!(got[0].diagram.is_some());
+        assert!(post(s.port, "/shape", Some("tok"), "{\"title\":\"x\"}").starts_with("HTTP/1.1 400"));
     }
 
     /// No rows is a real answer; rows that name nothing at all are a

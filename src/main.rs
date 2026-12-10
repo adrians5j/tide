@@ -179,6 +179,9 @@ enum AgentMsg {
     /// in your head; ten rows is not, and each one opens the file behind it.
     Shape {
         title: String,
+        /// Boxes and arrows over the rows. The rows say what the things are;
+        /// this says what reaches what, which is the part a list can't draw.
+        dia: Option<Diagram>,
         rows: Vec<rpc::ShapeRow>,
     },
     /// A picture the agent put on screen: a browser screenshot, with its note.
@@ -7194,9 +7197,15 @@ fn shape_request(base: &str) -> String {
          table, a command, whatever this repository is built out of. A file \
          whose body changed is a diff, and it earns a row only when the \
          change inside it added, removed or moved one of those things. {how}\n\n\
-         Nest them with `under`. Every row that is part of another row says \
-         so, and what I should see at the top is three or four things, not \
-         sixteen. A flat list is the one way to get this wrong.\n\n\
+         Start with the `diagram`, because the picture is what I look at and \
+         the rows are the index under it. Draw what now reaches what: the \
+         thing that fires, what it sends, what catches it, what it changes. \
+         Three to six boxes, a word on each arrow, and a `file` on every box \
+         so I can open it. A shape with no picture is a list, and a list is \
+         what I was already getting from the diff.\n\n\
+         Nest the rows with `under`. Every row that is part of another row \
+         says so, and what I should see at the top is three or four things, \
+         not sixteen. A flat list is the other way to get this wrong.\n\n\
          `note` is the column I read, so write it as a sentence and put what \
          matters in the first ten words: the rest is cut on screen. Put a \
          `file` on every row, so each one opens where I can see it. If the \
@@ -10354,28 +10363,35 @@ fn brief_from(b: rpc::Brief) -> Brief {
                 },
                 title: s.title,
                 text: s.text,
-                dia: s.diagram.map(|d| Diagram {
-                    kind: match d.kind.as_str() {
-                        "flow" => DiaKind::Flow,
-                        "split" => DiaKind::Split,
-                        _ => DiaKind::Parts,
-                    },
-                    caption: d.caption,
-                    nodes: d
-                        .nodes
-                        .into_iter()
-                        .map(|n| DiaNode {
-                            label: n.label,
-                            note: n.note,
-                            mark: Mark::of(&n.mark),
-                            file: n.file,
-                            line: n.line,
-                        })
-                        .collect(),
-                    edges: d.edges,
-                }),
+                dia: s.diagram.map(diagram_of),
             })
             .collect(),
+    }
+}
+
+/// The picture as the window draws it. A brief slide and a shape card both
+/// come off the wire in the same shape and go through here, so a box means
+/// the same thing in both.
+fn diagram_of(d: rpc::BriefDiagram) -> Diagram {
+    Diagram {
+        kind: match d.kind.as_str() {
+            "flow" => DiaKind::Flow,
+            "split" => DiaKind::Split,
+            _ => DiaKind::Parts,
+        },
+        caption: d.caption,
+        nodes: d
+            .nodes
+            .into_iter()
+            .map(|n| DiaNode {
+                label: n.label,
+                note: n.note,
+                mark: Mark::of(&n.mark),
+                file: n.file,
+                line: n.line,
+            })
+            .collect(),
+        edges: d.edges,
     }
 }
 
@@ -13771,7 +13787,7 @@ impl Storm {
                 }),
                 // a phone can't open a file, so the rows go over as the text
                 // they read as: the card is a list either way
-                AgentMsg::Shape { title, rows } => serde_json::json!({
+                AgentMsg::Shape { title, rows, .. } => serde_json::json!({
                     "k": "sum",
                     "w": if title.trim().is_empty() { "shape" } else { title.as_str() },
                     "t": shape_tree(rows)
@@ -13945,6 +13961,7 @@ impl Storm {
                             at,
                             AgentMsg::Shape {
                                 title: shape.title,
+                                dia: shape.diagram.map(diagram_of),
                                 rows: shape.rows,
                             },
                             cx,
@@ -34170,39 +34187,50 @@ impl Storm {
          Asked what a branch or a pull request did to the shape of the \
          repository, with \"what did this change\" or \"what moved\" or \
          \"what is new here\", post a shape. It is the answer a diff cannot \
-         give. A diff says 1,400 lines across 60 files. A shape says one \
-         package arrived, seven features came with it, and one feature moved \
-         from one package to another:\n\
+         give. A diff says 1,400 lines across 60 files. A shape is a picture \
+         of what now reaches what, with the list of things under it:\n\
          \x20 curl -s -X POST \"$TIDE_RPC/shape\" -H \"X-Tide-Token: $TIDE_TOKEN\" \\\n\
-         \x20   -d '{\"title\":\"Shape of this branch\",\"rows\":[\
-         {\"mark\":\"added\",\"kind\":\"package\",\"label\":\"api-cms-tasks\",\
-         \"note\":\"7 features, all of them new\",\"file\":\"packages/api-cms-tasks/src/index.ts\"},\
-         {\"mark\":\"added\",\"kind\":\"feature\",\"label\":\"ExportFeature\",\
-         \"under\":\"api-cms-tasks\",\"note\":\"writes the entries to S3 as NDJSON\",\
-         \"file\":\"packages/api-cms-tasks/src/ExportFeature.ts:24\"},\
-         {\"mark\":\"moved\",\"kind\":\"feature\",\"label\":\"ScheduleFeature\",\
-         \"note\":\"cms -> tasks\",\"file\":\"packages/api-tasks/src/Schedule.ts:18\"}]}'\n\
-         `mark` is `added`, `gone` or `moved`, and you leave it out for a \
-         thing you are naming without saying it changed. `kind` is whatever \
-         this repository calls that kind of thing: package, feature, route, \
+         \x20   -d '{\"title\":\"Shape of this branch\",\
+         \"diagram\":{\"kind\":\"flow\",\"caption\":\"a daily rule starts the task\",\
+         \"nodes\":[{\"label\":\"EventBridge rule\",\"note\":\"03:30 UTC\",\"mark\":\"new\",\
+         \"file\":\"packages/api-file-manager-s3/src/rule.ts\"},\
+         {\"label\":\"DeleteTemporaryUploadsTask\",\"note\":\"api-file-manager\",\"mark\":\"new\"},\
+         {\"label\":\"S3 deletePrefix\",\"note\":\"1000 keys a page\",\"mark\":\"new\"}],\
+         \"edges\":[\"sends WebinyDeleteTemporaryUploads\",\"deletes tmp/<day>/\"]},\
+         \"rows\":[{\"mark\":\"added\",\"kind\":\"task\",\
+         \"label\":\"fileManagerDeleteTemporaryUploads\",\
+         \"note\":\"deletes temporary uploads older than yesterday\",\
+         \"file\":\"packages/api-file-manager/src/delete.ts:40\"},\
+         {\"mark\":\"added\",\"kind\":\"method\",\"label\":\"S3Storage.deletePrefix\",\
+         \"under\":\"fileManagerDeleteTemporaryUploads\",\
+         \"note\":\"lists 1000 keys a page and deletes each page\"}]}'\n\
+         The `diagram` is the part worth getting right, because an arrow is \
+         the one thing a list cannot draw. `kind` is `flow` (a chain, left \
+         to right, a word on each arrow), `split` (one box on top, the rest \
+         fanning out under it) or `parts` (a grid, no arrows). Draw what \
+         reaches what: the timer, the event it sends, the handler that \
+         catches it, the task it starts. Three to six boxes. A box takes \
+         `label`, `note`, `mark` (`new`, `changed` or `gone`) and a `file`, \
+         so clicking it opens the code it stands for. `edges` is one shorter \
+         than `nodes` and says what rides on each arrow.\n\n\
+         The `rows` under the picture are the index to it. `mark` is \
+         `added`, `gone` or `moved`, and you leave it out for a thing you \
+         are naming without saying it changed. `kind` is whatever this \
+         repository calls that kind of thing: package, feature, route, \
          table, command. TIDE draws the word you give it. `label` is the \
          name, and it is the one field a row cannot do without. `under` is \
-         the `label` of the row this one belongs to, and it is the field \
-         that turns the card from a list into a shape. Nest the rows. \
-         Sixteen things at one level is an inventory I have to read every \
-         line of; four things with twelve under them is a change I see in \
-         one look. The event, the handler and the timer go under the feature \
-         they are part of, and the features go under the package they live \
-         in. Three levels is as deep as the card draws.\n\n\
-         `note` is the part that is not the name: what it does, where it \
-         moved from, why it went. It is the column I actually read, so write \
-         it like a sentence and put the thing that matters in the first ten \
-         words, because the rest is cut (the whole of it is in the hover). \
-         `file` turns the row into a button onto that file, so put one on \
-         every row that has one. Forty rows is the cap, and the answer says \
-         how many were kept. Keep it to what changed shape. A file whose \
-         body changed is a diff, not a shape, and a version bump is neither. \
-         `{\"rows\":[]}` is a real answer when the branch moved nothing.\n\n\
+         the `label` of the row this one belongs to. Nest the rows: sixteen \
+         things at one level is an inventory I have to read every line of, \
+         and four things with twelve under them is a change I see in one \
+         look. Three levels is as deep as the card draws.\n\n\
+         `note` is the column I read, so write it like a sentence and put \
+         what matters in the first ten words, because the rest is cut (the \
+         whole of it is in the hover). `file` turns the row into a button \
+         onto that file, so put one on every row that has one. Forty rows \
+         is the cap, and the answer says how many were kept. Keep it to \
+         what changed shape. A file whose body changed is a diff, not a \
+         shape, and a version bump is neither. `{\"rows\":[]}` is a real \
+         answer when the branch moved nothing.\n\n\
          When you point at code, write the file and line as `path/to/file.ts:31` \
          (a bare `File.tsx:12` works too) — TIDE turns those into links that open \
          the file at that line.\n\n\
@@ -37902,7 +37930,7 @@ impl Storm {
             // what the branch did to the shape of the repo. Every row that
             // named a file is a button onto that file, so the card is the
             // summary and the detail is one click under it
-            if let AgentMsg::Shape { title, rows } = m {
+            if let AgentMsg::Shape { title, dia, rows } = m {
                 let heading = match title.trim().is_empty() {
                     true => "Shape".to_string(),
                     false => title.trim().to_string(),
@@ -37952,7 +37980,19 @@ impl Storm {
                     .border_l_2()
                     .border_color(rgb(TOUR_MARK))
                     .child(head);
-                if rows.is_empty() {
+                // the picture first: it is what the card is for, and the rows
+                // under it are the index to it
+                if let Some(d) = dia {
+                    // well clear of the brief pane's own box keys, which are
+                    // `slide * 64 + j` for a handful of slides
+                    card = card.child(
+                        div()
+                            .pt_1()
+                            .pb_2()
+                            .child(this.brief_diagram(SHAPE_DIA_KEY + ix, d, cx)),
+                    );
+                }
+                if rows.is_empty() && dia.is_none() {
                     card = card.child(
                         div()
                             .text_size(px(11.5))
@@ -40292,6 +40332,11 @@ fn shape_tally(rows: &[rpc::ShapeRow]) -> (usize, usize, usize) {
     let n = |want: &str| rows.iter().filter(|r| r.mark == want).count();
     (n("added"), n("gone"), n("moved"))
 }
+
+/// Where a shape card's diagram boxes start counting, so they can't collide
+/// with a brief slide's. `brief_diagram` keys a box as `slide * 64 + j`, and a
+/// deck is a handful of slides.
+const SHAPE_DIA_KEY: usize = 100_000;
 
 /// The rows in the order the card draws them, each with the depth to indent
 /// it to: `(row index, depth)`.
@@ -53770,7 +53815,8 @@ mod briefing_tests {
         assert!(q.contains("against `origin/next`"), "{q}");
         assert!(q.contains("$TIDE_RPC/shape"), "{q}");
         assert!(q.contains("A row is a thing, not a file"), "{q}");
-        assert!(q.contains("Nest them with `under`"), "{q}");
+        assert!(q.contains("Nest the rows with `under`"), "{q}");
+        assert!(q.contains("Start with the `diagram`"), "the picture comes first");
         // the cheap-read note rides along, as it does on the tour request
         assert!(q.contains("git diff next...HEAD --stat"), "{q}");
         // with no base there is still a command to give, just no diff to name
@@ -53794,7 +53840,12 @@ mod briefing_tests {
         assert!(b[i..].contains("Forty rows is the cap"));
         // the field that makes it a shape instead of a list
         assert!(b[i..].contains("`under` is"), "the nesting");
-        assert!(b[i..].contains("Nest the rows."));
+        assert!(b[i..].contains("Nest the rows:"));
+        // the picture, and the three layouts TIDE can actually draw
+        assert!(b[i..].contains("The `diagram` is the part worth getting right"));
+        for kind in ["`flow`", "`split`", "`parts`"] {
+            assert!(b[i..].contains(kind), "{kind} is a layout TIDE draws");
+        }
         assert_eq!(
             rpc::SHAPE_MAX,
             40,
