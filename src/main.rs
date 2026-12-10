@@ -1073,6 +1073,60 @@ fn palette_sort<T>(scored: &mut [(i32, usize, T)]) {
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
 }
 
+/// The words an answer can end on that a Yes or a No actually answers.
+const YES_NO_OPENERS: &[&str] = &[
+    "should", "shall", "do", "does", "did", "is", "are", "was", "were", "can", "could", "would",
+    "will", "want", "have", "has", "may", "am", "ready",
+];
+
+/// The question an answer ends on, when a button can answer it.
+///
+/// An agent that finishes with "Should I fix the two gaps now?" is waiting on
+/// one word, and typing it is the slowest part of the exchange. This finds
+/// that question so the composer can offer the word as a button.
+///
+/// It is deliberately narrow. A wrong pair of buttons sends the wrong answer
+/// to a real agent, so this only fires on the shape a Yes or a No settles:
+/// the last line, ending in a question mark, opening on an auxiliary verb,
+/// with no "or" in it. "Should I do A or B?" is a choice between two things
+/// and neither button would be true, so it gets nothing.
+fn closing_question(text: &str) -> Option<String> {
+    // bold and quotes can close after the question mark: `**Should I push?**`
+    let t = text.trim_end().trim_end_matches(['*', '_', '"', ' ']);
+    if !t.ends_with('?') {
+        return None;
+    }
+    let line = t.lines().next_back()?.trim();
+    // a table row or a fence that happens to end in a question mark
+    if line.starts_with('|') || line.starts_with("```") {
+        return None;
+    }
+    let line = line.trim_start_matches(['-', '*', '>', '#', ' ']).trim();
+    // the last sentence on the line: "That is done. Should I go on?" asks one
+    // thing, and it is the second half
+    let q = ["? ", ". ", "! "]
+        .iter()
+        .filter_map(|p| line.rfind(p).map(|i| i + p.len()))
+        .max()
+        .map_or(line, |i| &line[i..]);
+    let q = q.trim().trim_matches(['*', '_', ' ']).trim();
+    // a paragraph with a question mark on the end is not a quick question
+    if q.chars().count() > 160 {
+        return None;
+    }
+    let low = q.to_ascii_lowercase();
+    if low.contains(" or ") {
+        return None;
+    }
+    let first = low
+        .split_whitespace()
+        .next()?
+        .trim_start_matches(['(', '"']);
+    YES_NO_OPENERS
+        .contains(&first)
+        .then(|| q.trim_start_matches(['(', '"']).to_string())
+}
+
 /// The workspace that was on screen last, as one absolute path.
 ///
 /// A restart re-opens the same set of workspaces, because it re-execs with the
@@ -34130,6 +34184,71 @@ impl Storm {
             }))
     }
 
+    /// The question the agent is waiting on, if it is waiting on one.
+    ///
+    /// Walks back from the end of the transcript. A message of your own stops
+    /// it: once you have replied, the question has been answered, whatever the
+    /// words were. Tool calls and file chips in between are skipped, because
+    /// the agent often runs one last check after it asks.
+    fn open_question(&self) -> Option<String> {
+        if self.agent_busy {
+            return None;
+        }
+        for m in self.agent_msgs.iter().rev() {
+            match m {
+                AgentMsg::User { .. } => return None,
+                AgentMsg::Agent(t) => return closing_question(t),
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Yes and No as buttons, above the composer, when the agent ended on a
+    /// question one of them answers.
+    fn answer_chips(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let q = self.open_question()?;
+        let chip = |id: &'static str, word: &'static str, warm: bool| {
+            div()
+                .id(id)
+                .px_2p5()
+                .py(px(2.))
+                .rounded_md()
+                .cursor_pointer()
+                .text_size(px(11.))
+                .border_1()
+                .border_color(rgb(if warm { ACCENT } else { BORDER }))
+                .text_color(rgb(if warm { SEL_TEXT } else { MUTED }))
+                .when(warm, |d| d.bg(rgb(ICON_SELECTED_BG)))
+                .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                .child(word)
+                .on_click(cx.listener(move |this, _e, _w, cx| {
+                    this.send_agent_prompt_by(word.to_string(), None, Sender::You, cx);
+                }))
+        };
+        Some(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1p5()
+                .mb_1()
+                .child(
+                    div()
+                        .id("ans-q")
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(px(10.5))
+                        .text_color(rgb(MUTED))
+                        .child(q.clone())
+                        .tooltip(tip_owned(q)),
+                )
+                .child(chip("ans-yes", "Yes", true))
+                .child(chip("ans-no", "No", false)),
+        )
+    }
+
     /// `label` is what the transcript shows in place of the prompt — a batch of
     /// review comments is a wall of ids and quoted code the agent needs and you
     /// don't.
@@ -38964,6 +39083,9 @@ impl Storm {
             .rounded_md()
             .flex()
             .flex_col()
+            // the agent asked something a word answers, and the word is a
+            // click. Above the box because that is where you look to reply
+            .children(self.answer_chips(cx))
             // the session has grown expensive to carry. Said here because this
             // is where the next turn is about to be typed, and the moment to
             // start again is before it, not after the window has gone
@@ -51048,6 +51170,87 @@ mod highlight_merge_tests {
         let out = merged_highlights(vec![(0..4, style(0x111111)), (4..8, style(0x111111))]);
         assert_eq!(out.len(), 1);
         assert_eq!((out[0].0.start, out[0].0.end), (0, 8));
+    }
+}
+
+#[cfg(test)]
+mod closing_question_tests {
+    use super::*;
+
+    #[test]
+    fn the_question_the_screenshot_was_taken_of() {
+        let t = "My suggestion is to fix the two gaps first, because each is a few \
+                 lines. Then build option 2.\n\nShould I fix the two gaps now?";
+        assert_eq!(
+            closing_question(t).as_deref(),
+            Some("Should I fix the two gaps now?")
+        );
+    }
+
+    #[test]
+    fn the_other_openers_count_too() {
+        for q in [
+            "Do you want me to push this?",
+            "Want me to open the PR?",
+            "Can I delete the old file?",
+            "Is that what you meant?",
+            "Would you like the long version?",
+        ] {
+            assert!(closing_question(q).is_some(), "{q}");
+        }
+    }
+
+    /// The last sentence is the question. The ones before it are the setup.
+    #[test]
+    fn only_the_question_comes_back() {
+        let t = "The tests pass. Should I push?";
+        assert_eq!(closing_question(t).as_deref(), Some("Should I push?"));
+    }
+
+    #[test]
+    fn bold_and_bullets_are_not_part_of_the_question() {
+        assert_eq!(
+            closing_question("- **Should I push?**").as_deref(),
+            Some("Should I push?")
+        );
+    }
+
+    /// Neither button is true, so neither button shows. This is the case that
+    /// makes a wrong answer, which is worse than no button at all.
+    #[test]
+    fn a_choice_between_two_things_gets_nothing() {
+        assert_eq!(
+            closing_question("Should I fix the gaps or build option 2?"),
+            None
+        );
+    }
+
+    /// A wh-question wants words. There is nothing to put on a button.
+    #[test]
+    fn an_open_question_gets_nothing() {
+        for q in [
+            "What should I do next?",
+            "Which one do you prefer?",
+            "How far should I take it?",
+            "Why did it fail?",
+        ] {
+            assert_eq!(closing_question(q), None, "{q}");
+        }
+    }
+
+    #[test]
+    fn an_answer_that_does_not_ask_gets_nothing() {
+        assert_eq!(closing_question("Done. The tests pass."), None);
+        assert_eq!(closing_question(""), None);
+    }
+
+    /// A paragraph ending in a question mark is not a quick question, and a
+    /// table row that happens to end in one is not a question at all.
+    #[test]
+    fn long_and_tabular_endings_get_nothing() {
+        let long = format!("Should I {} now?", "go on and on ".repeat(20));
+        assert_eq!(closing_question(&long), None);
+        assert_eq!(closing_question("| col | is it? |"), None);
     }
 }
 
