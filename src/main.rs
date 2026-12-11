@@ -33806,23 +33806,28 @@ impl Storm {
          \x20 curl -s -X POST localhost:47400/events -H \"content-type: \
          application/json\" \\\n\
          \x20   -d '{\"type\":\"post.drafted\",\"source\":\"tide\",\
-         \"id\":\"cp:webiny:2026-11-03-rules-tab\",\"data\":{\
+         \"id\":\"tide:rules-tab:2026-11-03T09:14:22Z\",\"data\":{\
          \"space\":\"webiny\",\"day\":\"2026-11-03\",\
+         \"ref\":\"rules-tab\",\
          \"title\":\"Rules tab for fields\",\
          \"body\":\"In v6, fields have a Rules tab…\",\"status\":\"draft\"}}'\n\
-         `id` is yours to pick and is the link to the post it makes. Publishing \
-         the same id again rewrites that post, wherever it has been moved to \
-         since — a correction is the same call with new text. A new id adds \
-         another post: a day holds as many as you send it, and nothing on it \
-         is replaced, including anything written by hand. So make the id \
-         something you can reproduce from the post itself, \
-         `cp:<space>:<day>-<two or three words of the title>`, or you will \
-         file a duplicate instead of fixing the first one.\n\
-         `space` is `webiny` or `personal`. `day` is `yyyy-MM-dd` and an \
-         unparseable one is dropped on the floor. `body` is the post exactly \
-         as it should go out — plain text, no markdown. `status` is `idea`, \
-         `draft` or `ready`, never `posted`. Seven posts is seven events, and \
-         they can all go at once.\n\
+         `id` is the event's own name, and the bridge drops an id it has \
+         already seen. Give every publish a fresh one: put the time in it. \
+         The stable name goes in `ref`, inside `data`. Publishing the same \
+         `ref` again rewrites the post it filed, wherever that post has been \
+         moved to since. A correction is the same call with new text, a new \
+         `id` and the old `ref`. Leave `ref` out and every publish files \
+         another post, which is what a batch of day-by-day drafts wants: a \
+         day holds as many as you send it, and nothing on it is replaced, \
+         including anything written by hand. Scope the `ref` so two sessions \
+         can't collide, `rules-tab-2026-11-03` rather than `post`.\n\
+         `space` is `webiny` or `personal`. `day` is `yyyy-MM-dd`. Leave it \
+         out and the post waits in the ideas panel with everything it came \
+         with: title, body and the screenshots. A day the calendar can't \
+         read lands there too. `body` is the post exactly as it should go \
+         out, plain text, no markdown. `status` is `idea`, `draft` or \
+         `ready`, never `posted`. Seven posts is seven events, and they can \
+         all go at once.\n\
          Pictures ride along as attachments, base64, in `content` — not \
          `data`:\n\
          \x20 \"attachments\":[{\"name\":\"rules-tab.png\",\"mime\":\
@@ -33836,8 +33841,9 @@ impl Storm {
          \x20 curl -s localhost:47400/consumers\n\
          `content-planner` is in there with a `pending` count. If the bridge \
          itself is down the curl fails outright; say so instead of reporting \
-         posts that went nowhere. Which days to use is mine to decide: if I \
-         haven't said, ask before you publish.\n\n\
+         posts that went nowhere. Which days to use is mine to decide. If I \
+         haven't said, publish without a `day` and let it wait in the ideas \
+         panel. Don't guess a day.\n\n\
          Open the pull request yourself when the work is worth one — a feature \
          that holds together, a fix with its tests, a round of changes you'd be \
          happy to have reviewed. Don't stop to ask whether I want a PR; I'd \
@@ -53446,12 +53452,31 @@ mod briefing_tests {
         );
         assert!(b.contains("\"type\":\"post.drafted\""), "the event type");
         assert!(
-            b.contains("\"id\":\"cp:webiny:2026-11-03-rules-tab\""),
-            "the id shape"
+            b.contains("\"id\":\"tide:rules-tab:2026-11-03T09:14:22Z\""),
+            "the id shape: one per publish, not one per post"
+        );
+        assert!(b.contains("\"ref\":\"rules-tab\""), "the stable name");
+        // the bridge drops a repeated id, so the id is not the rewrite key
+        assert!(
+            b.contains("the bridge drops an id it has already seen"),
+            "why a fresh id every time"
         );
         assert!(
-            b.contains("A new id adds another post"),
+            b.contains("Publishing the same `ref` again rewrites the post"),
+            "what the rewrite key is"
+        );
+        assert!(
+            b.contains("Leave `ref` out and every publish files another post"),
             "a day holds several now"
+        );
+        // a post with no day on it is an idea, not an error
+        assert!(
+            b.contains("the post waits in the ideas panel"),
+            "where a dayless post lands"
+        );
+        assert!(
+            b.contains("publish without a `day` and let it wait"),
+            "no day from him means the ideas panel, not a question"
         );
         assert!(b.contains("`content` — not `data`"), "the attachment trap");
         assert!(b.contains("curl -s localhost:47400/consumers"), "the check");
