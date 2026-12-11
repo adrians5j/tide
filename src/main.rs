@@ -1391,6 +1391,33 @@ fn sends_on_paste(setting: &str) -> bool {
     !s.is_empty() && !s.eq_ignore_ascii_case("off")
 }
 
+/// The picture format of a file dragged in from Finder, by extension, with the
+/// mime type the adapter wants. `None` for anything that isn't a picture: it
+/// goes to the agent as a path instead of as an attachment.
+fn dropped_image_format(path: &std::path::Path) -> Option<(gpui::ImageFormat, &'static str)> {
+    let ext = path.extension()?.to_string_lossy().to_lowercase();
+    match ext.as_str() {
+        "png" => Some((gpui::ImageFormat::Png, "image/png")),
+        "jpg" | "jpeg" => Some((gpui::ImageFormat::Jpeg, "image/jpeg")),
+        "gif" => Some((gpui::ImageFormat::Gif, "image/gif")),
+        "webp" => Some((gpui::ImageFormat::Webp, "image/webp")),
+        _ => None,
+    }
+}
+
+/// What a dropped file's path looks like in the composer. The agent runs it
+/// through a shell often enough that a path with a space in it has to arrive
+/// quoted, and a quote inside the name would end that quoting early, so one is
+/// escaped rather than dropped.
+fn dropped_path_token(path: &std::path::Path) -> String {
+    let p = path.to_string_lossy();
+    if p.contains(' ') || p.contains('\'') {
+        format!("\"{}\" ", p.replace('"', "\\\""))
+    } else {
+        format!("{p} ")
+    }
+}
+
 /// The text a paste should send, or `None` when this paste is an ordinary one.
 ///
 /// With a marker set, it is matched at either end, since a dictation app may
@@ -35627,6 +35654,56 @@ impl Storm {
             .child(body)
     }
 
+    /// Files dragged in from Finder onto the composer. A picture becomes an
+    /// attachment with an `[Image #n]` token, exactly as a paste does, and
+    /// anything else goes in as its full path, since that is what the agent
+    /// needs to open it. A drop lands where the caret is, so the sentence you
+    /// were already typing keeps its shape.
+    fn drop_files(&mut self, paths: &[std::path::PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        // typing continues in the box you just dropped into
+        window.focus(&self.agent_focus, cx);
+        for p in paths {
+            if !p.exists() {
+                continue;
+            }
+            if self.attach_dropped_image(p, cx) {
+                continue;
+            }
+            self.agent_input.insert_text(&dropped_path_token(p));
+        }
+        cx.notify();
+    }
+
+    /// A picture dragged in from Finder. Returns false when the file isn't a
+    /// picture this can attach, so the caller writes its path instead.
+    fn attach_dropped_image(&mut self, path: &std::path::Path, cx: &mut Context<Self>) -> bool {
+        let Some((format, mime)) = dropped_image_format(path) else {
+            return false;
+        };
+        let Ok(bytes) = std::fs::read(path) else {
+            return false;
+        };
+        // the adapter takes base64 in the prompt itself, so a huge picture
+        // would land in the transcript as megabytes of text. The path still
+        // reaches the agent, which can open the file itself.
+        const MAX: usize = 6 * 1024 * 1024;
+        if bytes.is_empty() || bytes.len() > MAX {
+            self.show_flash("Over 6 MB to attach, so its path went in instead", cx);
+            return false;
+        }
+        self.agent_img_seq += 1;
+        let label = format!("Image #{}", self.agent_img_seq);
+        self.agent_input.insert_text(&format!("[{label}] "));
+        self.agent_imgs.push(PastedImage {
+            mime: mime.to_string(),
+            b64: acp::base64(&bytes),
+            bytes: bytes.len(),
+            image: Arc::new(gpui::Image::from_bytes(format, bytes)),
+            label,
+        });
+        true
+    }
+
     /// Pull an image off the clipboard into the pending attachments. Returns
     /// false when the clipboard holds no image, so the caller can paste text.
     ///
@@ -39086,8 +39163,15 @@ impl Storm {
         // one box, full width: the text on top, controls along its bottom edge
         // (the way Claude's own composer does it)
         let input = div()
+            .id("agent-composer")
             .flex_shrink_0()
             .relative()
+            // drag a file out of Finder and let go over the box: a picture is
+            // attached, anything else writes its path at the caret
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                this.drop_files(paths.paths(), window, cx);
+            }))
+            .drag_over::<ExternalPaths>(|s, _, _, _| s.border_color(rgb(ACCENT)).bg(rgb(HOVER)))
             .child(input_sink(self.agent_focus.clone(), cx.entity()))
             .children(self.render_mentions(cx))
             .mx_2()
@@ -51538,6 +51622,47 @@ mod img_id_tests {
         assert_eq!(out.parse::<u64>().unwrap(), id);
         // what a double would have done to it
         assert_ne!(id as f64 as u64, id);
+    }
+}
+
+/// Dropping a file from Finder onto the composer.
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn a_picture_is_recognised_by_its_extension_whatever_the_case() {
+        let png = dropped_image_format(Path::new("/tmp/shot.PNG"));
+        assert_eq!(png.map(|(_, m)| m), Some("image/png"));
+        assert_eq!(
+            dropped_image_format(Path::new("/tmp/a.jpeg")).map(|(_, m)| m),
+            Some("image/jpeg")
+        );
+        // a document is not an attachment: the agent opens it by path
+        assert!(dropped_image_format(Path::new("/tmp/New-cpts.docx")).is_none());
+        assert!(dropped_image_format(Path::new("/tmp/no-extension")).is_none());
+    }
+
+    #[test]
+    fn a_path_with_a_space_arrives_quoted() {
+        assert_eq!(
+            dropped_path_token(Path::new("/Users/a/Downloads/New checkpoints.docx")),
+            "\"/Users/a/Downloads/New checkpoints.docx\" "
+        );
+        // nothing to quote, nothing added: the path reads as it does in Finder
+        assert_eq!(
+            dropped_path_token(Path::new("/tmp/report.pdf")),
+            "/tmp/report.pdf "
+        );
+    }
+
+    #[test]
+    fn a_quote_in_the_name_is_escaped_rather_than_ending_the_quoting() {
+        let t = dropped_path_token(Path::new("/tmp/mate's \"notes\".txt"));
+        assert_eq!(t, "\"/tmp/mate's \\\"notes\\\".txt\" ");
+        // and the apostrophe alone is enough to need the quotes
+        assert!(dropped_path_token(Path::new("/tmp/mate's.txt")).starts_with('"'));
     }
 }
 
