@@ -34249,7 +34249,8 @@ impl Storm {
                 .flex_row()
                 .items_center()
                 .gap_2p5()
-                .mb_2()
+                .px_3()
+                .pt_1()
                 .child(
                     div()
                         .id("ans-q")
@@ -39100,9 +39101,6 @@ impl Storm {
             .rounded_md()
             .flex()
             .flex_col()
-            // the agent asked something a word answers, and the word is a
-            // click. Above the box because that is where you look to reply
-            .children(self.answer_chips(cx))
             // the session has grown expensive to carry. Said here because this
             // is where the next turn is about to be typed, and the moment to
             // start again is before it, not after the window has gone
@@ -39673,12 +39671,21 @@ impl Storm {
                 d.child(self.render_reviewer_tab(self.agent_tab - 1))
             })
             .when(self.agent_tab == 0, |d| {
+                let has_picker = picker.is_some();
                 d
                     // the pinned row only shows with the transcript, never over the picker
-                    .children(if picker.is_some() { None } else { pinned_row })
+                    .children(if has_picker { None } else { pinned_row })
                     .child(match picker {
                         Some(p) => p.into_any_element(),
                         None => list.into_any_element(),
+                    })
+                    // the agent asked something a word answers, and the word
+                    // is a click. Under the transcript rather than inside the
+                    // box, so it reads as the end of the turn that asked it
+                    .children(if has_picker {
+                        None
+                    } else {
+                        self.answer_chips(cx)
                     })
                     .child(input)
             })
