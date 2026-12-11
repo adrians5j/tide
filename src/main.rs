@@ -34089,7 +34089,12 @@ impl Storm {
          bodies, summaries, commit messages, tour stops, replies to review \
          comments.\n\
          Use simple English. I am not a native speaker, and I read a long \
-         sentence twice. Short sentences, one idea in each. The common word \
+         sentence twice. Short sentences, one idea in each: under twenty \
+         words, and twenty-five when you are describing something rather \
+         than telling me to do it. Count them rather than guessing. A \
+         sentence over thirty words is two sentences nobody separated, and \
+         the clause to cut is the one you added because the first version \
+         felt bare. The common word \
          rather than the exact rare one. Say it straight: subject, verb, \
          object, and every sentence needs all three. A fragment with no \
          verb is the one that costs me the most. \"The SQL does not \
@@ -34112,6 +34117,12 @@ impl Storm {
          \"`dispatch` runs after every entry create, update, publish or \
          delete. It finds the webhooks subscribed to that event and queues \
          one delivery for each\" is the same fact in two. \
+         When you tell me to do something, start with the verb. \"Run \
+         `wdev`\", not \"The way to start it is to run `wdev`\" and not \
+         \"You will want to run `wdev`\". I read a list of steps by \
+         looking down the left for the verb, and a step that starts \
+         anywhere else makes me read the whole line to find out what it \
+         is asking. \
          Don't hang a clause in the middle of a sentence. \
          \"The server sends the conversation, now ending in the call and its \
          result, back to the model\" is three turns in one line. \"The \
@@ -53561,6 +53572,19 @@ mod briefing_tests {
             b.contains("No idioms"),
             "what a non-native reader loses first"
         );
+        // "short" is a feeling and twenty is a number, so the rule says the
+        // number: a cap that can be counted is one that can be applied
+        assert!(
+            b.contains("under twenty words, and twenty-five"),
+            "a sentence has a length he can count"
+        );
+        assert!(b.contains("Count them rather than guessing"));
+        // and a step he is meant to carry out leads with the thing to do
+        assert!(
+            b.contains("start with the verb"),
+            "an instruction starts with its verb"
+        );
+        assert!(b.contains("looking down the left for the verb"), "why");
         // a fragment is the shape that costs him the most: it reads like a
         // sentence and then turns out to have nothing doing anything
         assert!(
