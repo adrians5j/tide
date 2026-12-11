@@ -34228,11 +34228,11 @@ impl Storm {
         let chip = |id: &'static str, word: &'static str, warm: bool| {
             div()
                 .id(id)
-                .px_4()
-                .py_1p5()
+                .px_5()
+                .py_2p5()
                 .rounded_md()
                 .cursor_pointer()
-                .text_size(px(13.))
+                .text_size(px(15.))
                 .border_1()
                 .border_color(rgb(if warm { ACCENT } else { BORDER }))
                 .text_color(rgb(if warm { SEL_TEXT } else { MUTED }))
@@ -34248,15 +34248,15 @@ impl Storm {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap_2()
-                .mb_1p5()
+                .gap_2p5()
+                .mb_2()
                 .child(
                     div()
                         .id("ans-q")
                         .flex_1()
                         .min_w(px(0.))
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(px(13.))
                         .text_color(rgb(MUTED))
                         .child(q.clone())
                         .tooltip(tip_owned(q)),
@@ -37981,12 +37981,12 @@ impl Storm {
             if let AgentMsg::Files(files) = m {
                 let mut row = div()
                     .px_3()
-                    .py_1()
+                    .py_1p5()
                     .flex()
                     .flex_row()
                     .flex_wrap()
-                    .gap_2()
-                    .text_size(px(13.));
+                    .gap_2p5()
+                    .text_size(px(15.));
                 for (i, f) in files.iter().enumerate() {
                     let name = f
                         .path
@@ -38016,22 +38016,22 @@ impl Storm {
                                     .flex()
                                     .flex_row()
                                     .items_center()
-                                    .gap_2()
-                                    .px_3()
-                                    .py_1p5()
+                                    .gap_2p5()
+                                    .px_4()
+                                    .py_2p5()
                                     .cursor_pointer()
                                     .hover(|s| s.bg(rgb(HOVER)))
                                     .child(
                                         div()
                                             .font_family(ICON_FONT)
-                                            .text_size(px(14.))
+                                            .text_size(px(17.))
                                             .text_color(rgb(ACCENT))
                                             .child(material_icon(&open_p)),
                                     )
                                     .child(div().text_color(rgb(TEXT)).child(name.clone()))
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(px(12.))
                                             .text_color(rgb(MUTED))
                                             .child(human_bytes(f.bytes)),
                                     )
@@ -38040,15 +38040,15 @@ impl Storm {
                                         this.open_material(open_p.clone(), window, cx);
                                     })),
                             )
-                            .child(div().w(px(1.)).h(px(26.)).bg(rgb(BORDER)))
+                            .child(div().w(px(1.)).h(px(40.)).bg(rgb(BORDER)))
                             .child(
                                 div()
                                     .id(("mat-reveal", key))
-                                    .px_2p5()
-                                    .py_1p5()
+                                    .px_3p5()
+                                    .py_2p5()
                                     .cursor_pointer()
                                     .font_family(ICON_FONT)
-                                    .text_size(px(14.))
+                                    .text_size(px(17.))
                                     .text_color(rgb(MUTED))
                                     .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
                                     .child(IC_FOLDER)
