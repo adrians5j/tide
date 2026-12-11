@@ -174,16 +174,6 @@ enum AgentMsg {
     /// The agent's closing word on a job TIDE handed it — the answer to "so what
     /// happened?", drawn as a card instead of being the tail of a long turn.
     Summary { title: String, text: String },
-    /// What a branch did to the shape of the repo: the things that appeared,
-    /// went and moved, one row each. A diff of sixty files is too much to hold
-    /// in your head; ten rows is not, and each one opens the file behind it.
-    Shape {
-        title: String,
-        /// Boxes and arrows over the rows. The rows say what the things are;
-        /// this says what reaches what, which is the part a list can't draw.
-        dia: Option<Diagram>,
-        rows: Vec<rpc::ShapeRow>,
-    },
     /// A picture the agent put on screen: a browser screenshot, with its note.
     /// `dims` is the picture's own size in pixels, so its frame can be worked
     /// out exactly rather than left to a layout rule to approximate.
@@ -7182,40 +7172,6 @@ fn pr_tour_request(number: u64, base: &str, read: &str) -> String {
     )
 }
 
-/// The palette's Shape command. The briefing already says what the payload
-/// is, so this says what to look at and what counts as a row: the card is
-/// only worth drawing if the rows are things rather than files.
-fn shape_request(base: &str) -> String {
-    let against = match base.trim() {
-        "" => "its base".to_string(),
-        b => format!("`{b}`"),
-    };
-    format!(
-        "What did this branch do to the shape of the repository? Read the \
-         change against {against}, then post it to `$TIDE_RPC/shape`.\n\n\
-         A row is a thing, not a file: a package, a feature, a route, a \
-         table, a command, whatever this repository is built out of. A file \
-         whose body changed is a diff, and it earns a row only when the \
-         change inside it added, removed or moved one of those things. {how}\n\n\
-         Start with the `diagram`, because the picture is what I look at and \
-         the rows are the index under it. Draw what now reaches what: the \
-         thing that fires, what it sends, what catches it, what it changes. \
-         Three to six boxes, a word on each arrow, and a `file` on every box \
-         so I can open it. A shape with no picture is a list, and a list is \
-         what I was already getting from the diff.\n\n\
-         Nest the rows with `under`. Every row that is part of another row \
-         says so, and what I should see at the top is three or four things, \
-         not sixteen. A flat list is the other way to get this wrong.\n\n\
-         `note` is the column I read, so write it as a sentence and put what \
-         matters in the first ten words: the rest is cut on screen. Put a \
-         `file` on every row, so each one opens where I can see it. If the \
-         change is bigger than the card, keep the rows that change what the \
-         thing is and drop the rest. One line in your reply when it is up, \
-         and don't write the list out again.",
-        how = diff_read_note(base),
-    )
-}
-
 /// What the transcript shows in place of the path list. A hundred paths in the
 /// reader's own thread is noise: they are looking at the tree the list came
 /// from.
@@ -8194,7 +8150,6 @@ enum Cmd {
     Steps,
     Tour,
     TourRestart,
-    Shape,
     OpenRepository,
     OpenPrNumber,
     SendOnPaste,
@@ -8304,12 +8259,6 @@ const PALETTE: &[(Cmd, &str, &str, &str)] = &[
     (
         Cmd::TourRestart,
         "Code Tour from the First Stop",
-        IC_TOUR,
-        "",
-    ),
-    (
-        Cmd::Shape,
-        "Shape of This Branch  (what appeared, went and moved)",
         IC_TOUR,
         "",
     ),
@@ -10363,35 +10312,28 @@ fn brief_from(b: rpc::Brief) -> Brief {
                 },
                 title: s.title,
                 text: s.text,
-                dia: s.diagram.map(diagram_of),
+                dia: s.diagram.map(|d| Diagram {
+                    kind: match d.kind.as_str() {
+                        "flow" => DiaKind::Flow,
+                        "split" => DiaKind::Split,
+                        _ => DiaKind::Parts,
+                    },
+                    caption: d.caption,
+                    nodes: d
+                        .nodes
+                        .into_iter()
+                        .map(|n| DiaNode {
+                            label: n.label,
+                            note: n.note,
+                            mark: Mark::of(&n.mark),
+                            file: n.file,
+                            line: n.line,
+                        })
+                        .collect(),
+                    edges: d.edges,
+                }),
             })
             .collect(),
-    }
-}
-
-/// The picture as the window draws it. A brief slide and a shape card both
-/// come off the wire in the same shape and go through here, so a box means
-/// the same thing in both.
-fn diagram_of(d: rpc::BriefDiagram) -> Diagram {
-    Diagram {
-        kind: match d.kind.as_str() {
-            "flow" => DiaKind::Flow,
-            "split" => DiaKind::Split,
-            _ => DiaKind::Parts,
-        },
-        caption: d.caption,
-        nodes: d
-            .nodes
-            .into_iter()
-            .map(|n| DiaNode {
-                label: n.label,
-                note: n.note,
-                mark: Mark::of(&n.mark),
-                file: n.file,
-                line: n.line,
-            })
-            .collect(),
-        edges: d.edges,
     }
 }
 
@@ -13785,26 +13727,6 @@ impl Storm {
                     "w": if title.trim().is_empty() { "summary" } else { title.as_str() },
                     "t": text,
                 }),
-                // a phone can't open a file, so the rows go over as the text
-                // they read as: the card is a list either way
-                AgentMsg::Shape { title, rows, .. } => serde_json::json!({
-                    "k": "sum",
-                    "w": if title.trim().is_empty() { "shape" } else { title.as_str() },
-                    "t": shape_tree(rows)
-                        .iter()
-                        .map(|(i, depth)| {
-                            let r = &rows[*i];
-                            let (glyph, _) = shape_glyph(&r.mark);
-                            let note = match r.note.is_empty() {
-                                true => String::new(),
-                                false => format!("  \u{2014} {}", r.note),
-                            };
-                            let pad = "  ".repeat(*depth);
-                            format!("{pad}{glyph} {} {}{note}", r.kind, r.label)
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                }),
                 AgentMsg::Reviewing => serde_json::json!({
                     "k": "tool", "w": "reviewers", "t": "reading the branch…",
                 }),
@@ -13946,26 +13868,6 @@ impl Storm {
                         .unwrap_or_default();
                     for brief in briefs {
                         this.start_brief(brief, cx);
-                    }
-                    let shapes = this
-                        .agent_rpc
-                        .as_ref()
-                        .map(|s| s.drain_shapes())
-                        .unwrap_or_default();
-                    for shape in shapes {
-                        let at = this.arrival_conv_from(&shape.from);
-                        if at.is_none() {
-                            this.agent_cur = None; // anything after it is a new bubble
-                        }
-                        this.push_to_conv(
-                            at,
-                            AgentMsg::Shape {
-                                title: shape.title,
-                                dia: shape.diagram.map(diagram_of),
-                                rows: shape.rows,
-                            },
-                            cx,
-                        );
                     }
                     let summaries = this
                         .agent_rpc
@@ -19790,15 +19692,6 @@ impl Storm {
             // the tour had no way in of its own: it was reached through the
             // brief, which meant opening a deck to get at the thing beside it
             Cmd::Tour => self.walk_the_tour(false, cx),
-            Cmd::Shape => {
-                let base = self.review_base();
-                self.send_agent_prompt_by(
-                    shape_request(&base),
-                    Some("Shape of this branch".into()),
-                    Sender::You,
-                    cx,
-                );
-            }
             Cmd::TourRestart => self.walk_the_tour(true, cx),
             Cmd::WorkspaceHistory => self.open_ws_history(window, cx),
             Cmd::OpenPrNumber => self.open_prnum_prompt(window, cx),
@@ -34184,53 +34077,6 @@ impl Storm {
          checkout. The answer says how many were kept. Check each file and line before you send: a stop that lands \
          in the wrong place costs more than a missing one. `{\"steps\":[]}` \
          puts the tour away.\n\n\
-         Asked what a branch or a pull request did to the shape of the \
-         repository, with \"what did this change\" or \"what moved\" or \
-         \"what is new here\", post a shape. It is the answer a diff cannot \
-         give. A diff says 1,400 lines across 60 files. A shape is a picture \
-         of what now reaches what, with the list of things under it:\n\
-         \x20 curl -s -X POST \"$TIDE_RPC/shape\" -H \"X-Tide-Token: $TIDE_TOKEN\" \\\n\
-         \x20   -d '{\"title\":\"Shape of this branch\",\
-         \"diagram\":{\"kind\":\"flow\",\"caption\":\"a daily rule starts the task\",\
-         \"nodes\":[{\"label\":\"EventBridge rule\",\"note\":\"03:30 UTC\",\"mark\":\"new\",\
-         \"file\":\"packages/api-file-manager-s3/src/rule.ts\"},\
-         {\"label\":\"DeleteTemporaryUploadsTask\",\"note\":\"api-file-manager\",\"mark\":\"new\"},\
-         {\"label\":\"S3 deletePrefix\",\"note\":\"1000 keys a page\",\"mark\":\"new\"}],\
-         \"edges\":[\"sends WebinyDeleteTemporaryUploads\",\"deletes tmp/<day>/\"]},\
-         \"rows\":[{\"mark\":\"added\",\"kind\":\"task\",\
-         \"label\":\"fileManagerDeleteTemporaryUploads\",\
-         \"note\":\"deletes temporary uploads older than yesterday\",\
-         \"file\":\"packages/api-file-manager/src/delete.ts:40\"},\
-         {\"mark\":\"added\",\"kind\":\"method\",\"label\":\"S3Storage.deletePrefix\",\
-         \"under\":\"fileManagerDeleteTemporaryUploads\",\
-         \"note\":\"lists 1000 keys a page and deletes each page\"}]}'\n\
-         The `diagram` is the part worth getting right, because an arrow is \
-         the one thing a list cannot draw. `kind` is `flow` (a chain, left \
-         to right, a word on each arrow), `split` (one box on top, the rest \
-         fanning out under it) or `parts` (a grid, no arrows). Draw what \
-         reaches what: the timer, the event it sends, the handler that \
-         catches it, the task it starts. Three to six boxes. A box takes \
-         `label`, `note`, `mark` (`new`, `changed` or `gone`) and a `file`, \
-         so clicking it opens the code it stands for. `edges` is one shorter \
-         than `nodes` and says what rides on each arrow.\n\n\
-         The `rows` under the picture are the index to it. `mark` is \
-         `added`, `gone` or `moved`, and you leave it out for a thing you \
-         are naming without saying it changed. `kind` is whatever this \
-         repository calls that kind of thing: package, feature, route, \
-         table, command. TIDE draws the word you give it. `label` is the \
-         name, and it is the one field a row cannot do without. `under` is \
-         the `label` of the row this one belongs to. Nest the rows: sixteen \
-         things at one level is an inventory I have to read every line of, \
-         and four things with twelve under them is a change I see in one \
-         look. Three levels is as deep as the card draws.\n\n\
-         `note` is the column I read, so write it like a sentence and put \
-         what matters in the first ten words, because the rest is cut (the \
-         whole of it is in the hover). `file` turns the row into a button \
-         onto that file, so put one on every row that has one. Forty rows \
-         is the cap, and the answer says how many were kept. Keep it to \
-         what changed shape. A file whose body changed is a diff, not a \
-         shape, and a version bump is neither. `{\"rows\":[]}` is a real \
-         answer when the branch moved nothing.\n\n\
          When you point at code, write the file and line as `path/to/file.ts:31` \
          (a bare `File.tsx:12` works too) — TIDE turns those into links that open \
          the file at that line.\n\n\
@@ -37927,162 +37773,6 @@ impl Storm {
                     .child(summary_card(&title, &text))
                     .into_any_element();
             }
-            // what the branch did to the shape of the repo. Every row that
-            // named a file is a button onto that file, so the card is the
-            // summary and the detail is one click under it
-            if let AgentMsg::Shape { title, dia, rows } = m {
-                let heading = match title.trim().is_empty() {
-                    true => "Shape".to_string(),
-                    false => title.trim().to_string(),
-                };
-                let (added, gone, moved) = shape_tally(rows);
-                let mut head = div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .text_size(px(10.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .truncate()
-                            .text_color(rgb(TOUR_MARK))
-                            .child(heading.to_uppercase()),
-                    );
-                for (n, glyph, color) in [
-                    (added, "+", GIT_NEW),
-                    (gone, "\u{2212}", GIT_DELETED),
-                    (moved, "\u{2192}", GIT_MODIFIED),
-                ] {
-                    if n > 0 {
-                        head = head.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(rgb(color))
-                                .child(format!("{glyph}{n}")),
-                        );
-                    }
-                }
-                let mut card = div()
-                    .w_full()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .pl_3()
-                    .pr_3()
-                    .py_2()
-                    .rounded_md()
-                    // `rgba`: TOUR_TINT carries its alpha in the low byte
-                    .bg(rgba(TOUR_TINT))
-                    .border_l_2()
-                    .border_color(rgb(TOUR_MARK))
-                    .child(head);
-                // the picture first: it is what the card is for, and the rows
-                // under it are the index to it
-                if let Some(d) = dia {
-                    // well clear of the brief pane's own box keys, which are
-                    // `slide * 64 + j` for a handful of slides
-                    card = card.child(
-                        div()
-                            .pt_1()
-                            .pb_2()
-                            .child(this.brief_diagram(SHAPE_DIA_KEY + ix, d, cx)),
-                    );
-                }
-                if rows.is_empty() && dia.is_none() {
-                    card = card.child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(rgb(MUTED))
-                            .child("Nothing moved."),
-                    );
-                }
-                for (slot, (i, depth)) in shape_tree(rows).into_iter().enumerate() {
-                    let r = &rows[i];
-                    let (glyph, color) = shape_glyph(&r.mark);
-                    let (file, line) = (r.file.clone(), r.line);
-                    let open = !file.is_empty();
-                    // the note is the part that says something and the part
-                    // that gets cut, so the whole of it goes in the tooltip
-                    let where_ = match (open, line) {
-                        (false, _) => String::new(),
-                        (true, 0) => format!("{file}\n\u{2318}-click for a window to close"),
-                        (true, l) => {
-                            format!("{file}:{l}\n\u{2318}-click for a window to close")
-                        }
-                    };
-                    let tip_text = match (r.note.is_empty(), where_.is_empty()) {
-                        (true, true) => String::new(),
-                        (true, false) => where_,
-                        (false, true) => r.note.clone(),
-                        (false, false) => format!("{}\n\n{where_}", r.note),
-                    };
-                    let has_tip = !tip_text.is_empty();
-                    card = card.child(
-                        div()
-                            .id(("shape-row", ix * rpc::SHAPE_MAX + slot))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .px_1()
-                            .rounded_sm()
-                            .text_size(px(11.5))
-                            .when(has_tip, |d| d.tooltip(tip_owned(tip_text)))
-                            .when(open, |d| {
-                                d.cursor_pointer()
-                                    .hover(|s| s.bg(rgb(HOVER)))
-                                    .on_click(cx.listener(move |this, _e, window, cx| {
-                                        this.open_file_ref(&file, line, window, cx);
-                                    }))
-                            })
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .w(px(10.))
-                                    .text_color(rgb(color))
-                                    .child(glyph),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .w(px(64.))
-                                    .truncate()
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(MUTED))
-                                    .child(r.kind.clone()),
-                            )
-                            // the name is short and known, so it gets a fixed
-                            // column and the rest of the row goes to the note,
-                            // which is the part worth reading. The nesting is
-                            // indented inside this column rather than by
-                            // moving the whole row, so the notes stay in a
-                            // line down the card whatever the depth
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .w(px(240.))
-                                    .pl(px(depth as f32 * 14.))
-                                    .truncate()
-                                    .text_color(rgb(TEXT))
-                                    .child(r.label.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .truncate()
-                                    .text_size(px(10.5))
-                                    .text_color(rgb(MUTED))
-                                    .child(r.note.clone()),
-                            ),
-                    );
-                }
-                return div().px_3().py_1().child(card).into_any_element();
-            }
             // agent prose is selectable, so it can be quoted back
             if let AgentMsg::Agent(t) = m {
                 let t = t.clone();
@@ -40325,94 +40015,6 @@ fn summary_card(title: &str, text: &str) -> Div {
         .child(md_doc(text))
 }
 
-/// How many rows appeared, went and moved, in that order. The card's heading
-/// draws these rather than making the agent send them, because a count TIDE
-/// works out from the rows it is about to draw can't disagree with them.
-fn shape_tally(rows: &[rpc::ShapeRow]) -> (usize, usize, usize) {
-    let n = |want: &str| rows.iter().filter(|r| r.mark == want).count();
-    (n("added"), n("gone"), n("moved"))
-}
-
-/// Where a shape card's diagram boxes start counting, so they can't collide
-/// with a brief slide's. `brief_diagram` keys a box as `slide * 64 + j`, and a
-/// deck is a handful of slides.
-const SHAPE_DIA_KEY: usize = 100_000;
-
-/// The rows in the order the card draws them, each with the depth to indent
-/// it to: `(row index, depth)`.
-///
-/// A row says which row it is `under` by that row's name, because a name is
-/// what the agent has to hand while it is writing the list. Here that name is
-/// resolved to a position, and anything that can't be resolved stays at the
-/// top rather than disappearing: a shape that silently drops a row is worse
-/// than a flat one. A row naming a parent that is its own descendant keeps
-/// its place at the top too, which is the only way a cycle can't hang the
-/// draw.
-fn shape_tree(rows: &[rpc::ShapeRow]) -> Vec<(usize, usize)> {
-    let key = |s: &str| s.trim().to_lowercase();
-    let mut first: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for (i, r) in rows.iter().enumerate() {
-        first.entry(key(&r.label)).or_insert(i);
-    }
-    let mut parent: Vec<Option<usize>> = vec![None; rows.len()];
-    for (i, r) in rows.iter().enumerate() {
-        if r.under.trim().is_empty() {
-            continue;
-        }
-        let Some(&p) = first.get(&key(&r.under)) else {
-            continue;
-        };
-        if p == i {
-            continue;
-        }
-        parent[i] = Some(p);
-    }
-    // a parent chain that comes back to the row itself is cut at the row
-    for i in 0..rows.len() {
-        let (mut at, mut hops) = (parent[i], 0);
-        while let Some(p) = at {
-            if p == i || hops > rows.len() {
-                parent[i] = None;
-                break;
-            }
-            at = parent[p];
-            hops += 1;
-        }
-    }
-    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
-    let mut out = Vec::with_capacity(rows.len());
-    for (i, p) in parent.iter().enumerate() {
-        match p {
-            Some(p) => kids[*p].push(i),
-            None => out.push(i),
-        }
-    }
-    // depth-first from each top-level row, so children sit under the row they
-    // belong to rather than wherever the agent happened to list them
-    let mut draw = Vec::with_capacity(rows.len());
-    let mut stack: Vec<(usize, usize)> = out.into_iter().rev().map(|i| (i, 0)).collect();
-    while let Some((i, depth)) = stack.pop() {
-        draw.push((i, depth));
-        // three levels is as deep as the card reads; past that the indent
-        // costs more width than the nesting is worth
-        for &k in kids[i].iter().rev() {
-            stack.push((k, (depth + 1).min(2)));
-        }
-    }
-    draw
-}
-
-/// The glyph and colour a row's mark wears. A row with no mark is a thing the
-/// shape names without claiming it changed, so it gets a dot and no colour.
-fn shape_glyph(mark: &str) -> (&'static str, u32) {
-    match mark {
-        "added" => ("+", GIT_NEW),
-        "gone" => ("\u{2212}", GIT_DELETED), // minus sign, not a hyphen: it has to line up under the +
-        "moved" => ("\u{2192}", GIT_MODIFIED),
-        _ => ("\u{b7}", MUTED),
-    }
-}
-
 /// A screenshot at a size worked out here rather than left to layout rules.
 ///
 /// Both halves of that are learned the hard way. A transcript row sizes itself
@@ -40555,8 +40157,6 @@ fn render_agent_msg(m: &AgentMsg, ix: usize, shot_w: f32, open: bool) -> impl In
         AgentMsg::Agent(t) => md_doc(t).into_any_element(),
         // drawn by the transcript itself (right-click menu, no hover preview)
         AgentMsg::Summary { title, text } => summary_card(title, text).into_any_element(),
-        // same: every row in it is a button onto a file
-        AgentMsg::Shape { .. } => div().into_any_element(),
         // drawn by the transcript itself, which has the live reviewer list
         AgentMsg::Reviewing => div().into_any_element(),
         // same: the row has a click on it
@@ -53807,54 +53407,6 @@ mod briefing_tests {
 
     /// The briefing is one long escaped string literal; a stray `\` turns a
     /// curl line into something an agent will run and watch fail. These are
-    /// The palette's Shape command names the branch it is about and the one
-    /// rule that keeps the card from turning into a diff.
-    #[test]
-    fn the_shape_command_asks_about_this_branch() {
-        let q = shape_request("origin/next");
-        assert!(q.contains("against `origin/next`"), "{q}");
-        assert!(q.contains("$TIDE_RPC/shape"), "{q}");
-        assert!(q.contains("A row is a thing, not a file"), "{q}");
-        assert!(q.contains("Nest the rows with `under`"), "{q}");
-        assert!(q.contains("Start with the `diagram`"), "the picture comes first");
-        // the cheap-read note rides along, as it does on the tour request
-        assert!(q.contains("git diff next...HEAD --stat"), "{q}");
-        // with no base there is still a command to give, just no diff to name
-        let bare = shape_request("  ");
-        assert!(bare.contains("against its base"), "{bare}");
-        assert!(!bare.contains("git diff"), "{bare}");
-    }
-
-    /// The shape card is only ever as good as the paragraph that asks for
-    /// it: TIDE can't draw a row the agent never posts.
-    #[test]
-    fn the_briefing_asks_for_a_shape() {
-        let b = Storm::tide_briefing_body();
-        let i = b.find("post a shape").expect("the shape paragraph");
-        if std::env::var("SHOW_BRIEF").is_ok() {
-            println!("{}", &b[i - 200..i + 1400]);
-        }
-        assert!(b.contains("$TIDE_RPC/shape"), "the route");
-        // the three words the card knows, and the cap it enforces
-        assert!(b[i..].contains("`mark` is `added`, `gone` or `moved`"));
-        assert!(b[i..].contains("Forty rows is the cap"));
-        // the field that makes it a shape instead of a list
-        assert!(b[i..].contains("`under` is"), "the nesting");
-        assert!(b[i..].contains("Nest the rows:"));
-        // the picture, and the three layouts TIDE can actually draw
-        assert!(b[i..].contains("The `diagram` is the part worth getting right"));
-        for kind in ["`flow`", "`split`", "`parts`"] {
-            assert!(b[i..].contains(kind), "{kind} is a layout TIDE draws");
-        }
-        assert_eq!(
-            rpc::SHAPE_MAX,
-            40,
-            "the briefing says forty; say the same number in both places"
-        );
-        // the line that stops it from being a diff in a different font
-        assert!(b[i..].contains("A file whose body changed is a diff, not a shape"));
-    }
-
     /// The chips under a turn only find what the agent names, so the line
     /// that asks it to name things is worth a test of its own.
     #[test]
@@ -55788,132 +55340,6 @@ mod brief_spec_tests {
         assert!(pr.contains("Read the diff against next"), "{pr}");
         // it doesn't repeat the deck back at me
         assert!(pr.contains("I'm about to read them"));
-    }
-}
-
-#[cfg(test)]
-mod shape_card_tests {
-    use super::*;
-
-    fn row(mark: &str, label: &str) -> rpc::ShapeRow {
-        rpc::ShapeRow {
-            mark: rpc::shape_mark(mark),
-            kind: "feature".into(),
-            label: label.into(),
-            under: String::new(),
-            note: String::new(),
-            file: String::new(),
-            line: 0,
-        }
-    }
-
-    fn under(label: &str, parent: &str) -> rpc::ShapeRow {
-        rpc::ShapeRow {
-            under: parent.into(),
-            ..row("added", label)
-        }
-    }
-
-    /// What the card draws, as `kind label` per line, indented by depth.
-    fn drawn(rows: &[rpc::ShapeRow]) -> Vec<String> {
-        shape_tree(rows)
-            .into_iter()
-            .map(|(i, d)| format!("{}{}", "  ".repeat(d), rows[i].label))
-            .collect()
-    }
-
-    /// A child sits under the row it names, wherever in the list the agent
-    /// happened to write it, and the rows that name no parent keep the order
-    /// they were sent in.
-    #[test]
-    fn a_row_sits_under_the_row_it_names() {
-        let rows = vec![
-            row("added", "api-cms-tasks"),
-            under("ExportFeature", "api-cms-tasks"),
-            row("moved", "ScheduleFeature"),
-            // written last, belongs in the middle
-            under("ExportStartedEvent", "ExportFeature"),
-            under("ImportFeature", "API-CMS-TASKS"), // the name, not the case
-        ];
-        assert_eq!(
-            drawn(&rows),
-            vec![
-                "api-cms-tasks",
-                "  ExportFeature",
-                "    ExportStartedEvent",
-                "  ImportFeature",
-                "ScheduleFeature",
-            ]
-        );
-    }
-
-    /// Three levels is as deep as the indent goes, and a fourth draws level
-    /// with its parent rather than walking off the side of the card.
-    #[test]
-    fn the_indent_stops_at_three_levels() {
-        let rows = vec![
-            row("added", "pkg"),
-            under("feature", "pkg"),
-            under("handler", "feature"),
-            under("helper", "handler"),
-        ];
-        assert_eq!(
-            shape_tree(&rows).iter().map(|(_, d)| *d).collect::<Vec<_>>(),
-            vec![0, 1, 2, 2]
-        );
-    }
-
-    /// A parent that isn't in the list, and a row that is its own ancestor,
-    /// both stay at the top. Every row the agent sent is drawn: a shape that
-    /// quietly loses one is worse than a flat one.
-    #[test]
-    fn a_row_is_never_lost_to_a_bad_parent() {
-        let rows = vec![
-            under("Orphan", "a package nobody sent"),
-            under("A", "B"),
-            under("B", "A"),
-            under("Itself", "Itself"),
-        ];
-        let drew = shape_tree(&rows);
-        assert_eq!(drew.len(), rows.len(), "every row is drawn");
-        assert!(drawn(&rows).contains(&"Orphan".to_string()));
-        assert!(drawn(&rows).contains(&"Itself".to_string()));
-    }
-
-    /// The heading's counts are worked out from the rows the card is about to
-    /// draw, so they can't disagree with them. A row with no mark is a thing
-    /// the shape names without claiming it changed, and counts as none of the
-    /// three.
-    #[test]
-    fn the_heading_counts_the_rows_it_draws() {
-        let rows = vec![
-            row("new", "ExportFeature"),
-            row("added", "ImportFeature"),
-            row("deleted", "LegacyExport"),
-            row("renamed", "ScheduleFeature"),
-            row("", "CmsFeature"),
-            row("whatever the agent typed", "TasksFeature"),
-        ];
-        assert_eq!(shape_tally(&rows), (2, 1, 1));
-        assert_eq!(shape_tally(&[]), (0, 0, 0));
-    }
-
-    /// Four marks, four glyphs, and the one for a row that went is a minus
-    /// sign rather than a hyphen: the column only reads as a column if the
-    /// glyphs are the same width.
-    #[test]
-    fn every_mark_has_its_own_glyph() {
-        let g = |m: &str| shape_glyph(&rpc::shape_mark(m)).0;
-        assert_eq!(g("added"), "+");
-        assert_eq!(g("gone"), "\u{2212}");
-        assert_eq!(g("moved"), "\u{2192}");
-        assert_eq!(g(""), "\u{b7}");
-        assert_ne!(g("gone"), "-", "a hyphen is narrower than a plus");
-        let seen: Vec<&str> = ["added", "gone", "moved", ""].iter().map(|m| g(m)).collect();
-        let mut sorted = seen.clone();
-        sorted.sort_unstable();
-        sorted.dedup();
-        assert_eq!(sorted.len(), seen.len(), "no two marks draw the same");
     }
 }
 
