@@ -34270,27 +34270,37 @@ impl Storm {
                     this.send_agent_prompt_by(word.to_string(), None, Sender::You, cx);
                 }))
         };
+        // Framed, so it can't be read past as one more line of the transcript.
+        // The outer `px_3` is the transcript row's own padding, and the 16px
+        // margin is the comment gutter in front of the agent's prose: the frame
+        // starts where the question it repeats starts.
         Some(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2p5()
-                .px_3()
-                .pt_1()
-                .child(
-                    div()
-                        .id("ans-q")
-                        .flex_1()
-                        .min_w(px(0.))
-                        .truncate()
-                        .text_size(px(13.))
-                        .text_color(rgb(MUTED))
-                        .child(q.clone())
-                        .tooltip(tip_owned(q)),
-                )
-                .child(chip("ans-yes", "Yes", true))
-                .child(chip("ans-no", "No", false)),
+            div().px_3().pt_1().child(
+                div()
+                    .ml(px(16.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2p5()
+                    .pl_3()
+                    .pr_2()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(ACCENT))
+                    .bg(rgb(SELECTED_BG))
+                    .child(
+                        div()
+                            .id("ans-q")
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_size(px(14.))
+                            .text_color(rgb(SEL_TEXT))
+                            .child(q),
+                    )
+                    .child(chip("ans-yes", "Yes", true))
+                    .child(chip("ans-no", "No", false)),
+            ),
         )
     }
 
