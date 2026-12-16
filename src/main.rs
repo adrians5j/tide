@@ -37572,12 +37572,16 @@ impl Storm {
         let mut row = div().flex().flex_row().flex_wrap().gap_2();
         for i in first..=last {
             let Some(AgentMsg::Shot {
-                note, image, dims, ..
+                note,
+                image,
+                path,
+                dims,
             }) = self.agent_msgs.get(i)
             else {
                 continue;
             };
             let (note, image, dims) = (note.clone(), image.clone(), *dims);
+            let (img_ctx, path_ctx) = (image.clone(), path.clone());
             let (w, h) = match dims.filter(|(w, h)| *w > 0. && *h > 0.) {
                 Some((w, h)) => shot_box(w, h, 148., 96.),
                 None => (148., 96.),
@@ -37619,6 +37623,21 @@ impl Storm {
                     )
                     .on_click(
                         cx.listener(move |this, _e, _w, cx| this.open_shots(first, last, i, cx)),
+                    )
+                    // the same menu a lone screenshot has: copy it, copy its
+                    // path, open it
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            this.ctx_shot = Some(img_ctx.clone());
+                            this.tree_ctx_path = Some(path_ctx.clone());
+                            this.tree_ctx_kind = CtxKind::Shot;
+                            this.tree_ctx =
+                                Some((f32::from(ev.position.x), f32::from(ev.position.y)));
+                            window.focus(&this.tree_ctx_focus, cx);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
                     ),
             );
         }
