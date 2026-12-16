@@ -3210,6 +3210,9 @@ fn md_links(
 }
 
 /// A picture a markdown document points at.
+/// One context-menu action.
+type CtxRun = fn(&mut Storm, &mut Window, &mut Context<Storm>);
+
 enum MdImg {
     /// Being fetched. The row draws a placeholder so the layout doesn't jump
     /// when the bytes land.
@@ -28631,8 +28634,31 @@ impl Storm {
     /// full-window transparent backdrop dismisses it on any outside click.
     /// The editor context-menu actions, in display order. Shared by the menu
     /// renderer and the keyboard handler so the numbers always line up.
-    fn editor_ctx_actions() -> [(&'static str, fn(&mut Self, &mut Window, &mut Context<Self>)); 9] {
-        [
+    ///
+    /// A picture open as a tab gets Copy Image first, and loses Comment on This
+    /// Line: there is no line. That keeps it at nine, one digit each.
+    fn editor_ctx_actions(&self) -> Vec<(&'static str, CtxRun)> {
+        let image = self.active_path().is_some_and(|p| is_image_file(p));
+        let mut list: Vec<(&'static str, CtxRun)> = Vec::with_capacity(9);
+        if image {
+            list.push(("Copy Image", |this, _w, cx| {
+                let Some(p) = this.active_path().cloned() else {
+                    return;
+                };
+                let img = md_img_cache().lock().ok().and_then(|c| match c.get(&image_key(&p)) {
+                    Some(MdImg::Ready(img, _)) => Some(img.clone()),
+                    _ => None,
+                });
+                match img {
+                    Some(img) => {
+                        cx.write_to_clipboard(ClipboardItem::new_image(&img));
+                        this.show_flash("Image copied", cx);
+                    }
+                    None => this.show_flash("The image hasn't loaded yet", cx),
+                }
+            }));
+        }
+        list.extend([
             ("Reveal in Dir Tree", |this, window, cx| {
                 this.reveal_active_in_tree(window, cx)
             }),
@@ -28672,12 +28698,16 @@ impl Storm {
             ("Close Tab", |this, window, cx| {
                 this.close_tab(this.active, window, cx)
             }),
-        ]
+        ] as [(&'static str, CtxRun); 9]);
+        if image {
+            list.retain(|(label, _)| *label != "Comment on This Line");
+        }
+        list
     }
 
     /// Run editor-context-menu action `idx` (0-based) and close the menu.
     fn editor_ctx_run(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let actions = Self::editor_ctx_actions();
+        let actions = self.editor_ctx_actions();
         if let Some((_, run)) = actions.get(idx) {
             self.editor_ctx = None;
             // default focus back to the editor; actions that move focus
@@ -28705,7 +28735,7 @@ impl Storm {
     }
 
     fn render_editor_ctx_menu(&self, pos: (f32, f32), cx: &mut Context<Self>) -> impl IntoElement {
-        let actions = Self::editor_ctx_actions();
+        let actions = self.editor_ctx_actions();
         let menu_w = 220.0_f32;
         let row_h = 28.0_f32;
         let menu_h = actions.len() as f32 * row_h + 10.0; // padding
