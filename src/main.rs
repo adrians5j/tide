@@ -12762,6 +12762,7 @@ impl Storm {
                 .entry(r.tag)
                 .or_insert((tokens::Use::default(), 0));
             slot.0.add(&r.used);
+            slot.0.add(&r.sub);
             slot.1 += 1;
             moved = true;
         }
@@ -33754,6 +33755,19 @@ impl Storm {
          a read. This is about the calls that are genuinely independent — \
          reading a file, editing it and running the test are three steps and \
          stay three.\n\n\
+         Long loops are the other half of that bill. Fifty calls at 150k read \
+         7.5M tokens, and turns of fifty calls or more are a few percent of my \
+         turns but half of what they cost. So when a piece of work will take \
+         many calls and doesn't need this conversation, give it to a subagent \
+         with the Agent tool: a build-and-fix loop, a test suite to get green, \
+         checking a page in the browser step by step. A subagent starts at a \
+         fraction of this context, and only its report comes back here. Its \
+         brief is all it knows, so give it the goal, the files, the commands \
+         and what done looks like, and ask for a short report: what it \
+         changed, what it checked, what is still wrong. Use `model: \"sonnet\"` \
+         when the work is mechanical. Keep here anything that needs what we \
+         said, lookups of a few calls, and code questions CodeGraph answers in \
+         one.\n\n\
          Commit and push when a piece of work stands on its own. Don't ask \
          first and don't wait to be told. A fix with its test passing is a \
          commit. A refactor that builds is a commit. Don't end a turn with \
@@ -37478,7 +37492,8 @@ impl Storm {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(3));
             let used = spend::measure(&mark);
-            spend::record(&mark, &used, secs);
+            let sub = spend::measure_subs(&mark);
+            spend::record(&mark, &used, &sub, secs);
         });
     }
 
@@ -50900,6 +50915,7 @@ fn print_spend(span: TokenSpan) {
     let mut all = tokens::Use::default();
     for r in &rows {
         all.add(&r.used);
+        all.add(&r.sub);
     }
     println!(
         "Where TIDE's tokens went  ·  {said}  ·  {} turns  ·  weighted {}",
@@ -50915,16 +50931,25 @@ fn print_spend(span: TokenSpan) {
         println!("\n  {title}");
         for g in groups.into_iter().take(n) {
             let (name, turns) = (&g.name, g.turns);
-            let share = (g.used.weighted() as f64 / all.weighted().max(1) as f64 * 100.0).round();
+            let spent = g.used.weighted() + g.sub.weighted();
+            let share = (spent as f64 / all.weighted().max(1) as f64 * 100.0).round();
             // only the rows that have any, so the eye lands on them. A row with
             // none is a row the fresh session has nothing to do with
             let over = match g.over(FRESH_AT) {
                 0 => String::new(),
                 k => format!("{k} over"),
             };
+            let long = match g.long {
+                0 => String::new(),
+                k => format!("{k} long"),
+            };
+            let sub = match g.sub.calls {
+                0 => String::new(),
+                _ => format!("{} sub", usage::short(g.sub.weighted())),
+            };
             println!(
-                "    {:>7}  {share:>3}%  {turns:>4} turn{}  {:>5} req  {:>7} ctx/req  {:>7} worst  {over:>8}   {name}",
-                usage::short(g.used.weighted()),
+                "    {:>7}  {share:>3}%  {turns:>4} turn{}  {:>5} req  {:>7} ctx/req  {:>7} worst  {over:>8}  {long:>8}  {sub:>9}   {name}",
+                usage::short(spent),
                 if turns == 1 { " " } else { "s" },
                 g.used.calls,
                 usage::short(g.median()),
@@ -50949,6 +50974,11 @@ fn print_spend(span: TokenSpan) {
         "  starts the next question in a session of its own. A row with turns over",
         "  that line and nothing in the `over` column of `by what sent it` under",
         "  \"job\" is a send that never got the offer.",
+        "",
+        "  `long` counts the turns of 50 requests or more in the main session. They",
+        "  are few and cost the most, so they are what subagents are for. `sub` is",
+        "  what the turns' subagents spent, at the same weights and inside the",
+        "  total. A subagent on a cheaper model costs less than this shows.",
         "",
         "  Turns TIDE sent only. The reviewers run in sessions of their own, and a",
         "  terminal pane is not TIDE's doing at all: `tide --tokens` counts both.",

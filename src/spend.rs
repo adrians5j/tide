@@ -66,6 +66,10 @@ pub struct Mark {
     /// Bytes the session log had reached when the prompt went out. Everything
     /// after this is the turn.
     pub from: u64,
+    /// The same for each subagent log the session already had. A subagent
+    /// writes to a file of its own, beside the session's, so a turn that hands
+    /// work to one would read as cheap from the session log alone.
+    pub subs: Vec<(PathBuf, u64)>,
     /// Unix seconds.
     pub at: i64,
 }
@@ -83,6 +87,9 @@ pub struct Row {
     pub root: String,
     pub sid: String,
     pub used: Use,
+    /// What the turn's subagents spent, kept apart from `used` so a report can
+    /// show how much of the work went to them.
+    pub sub: Use,
 }
 
 fn now() -> i64 {
@@ -99,10 +106,13 @@ pub fn path() -> Option<PathBuf> {
 
 /// Where the log of the session being prompted is, and how far it has got.
 pub fn open(root: &Path, sid: &str, kind: &str, job: &str, tag: &str, by_tide: bool) -> Mark {
-    let from = tokens::session_log(root, sid)
+    let log = tokens::session_log(root, sid);
+    let from = log
+        .as_ref()
         .and_then(|p| std::fs::metadata(p).ok())
         .map(|m| m.len())
         .unwrap_or(0);
+    let subs = log.as_deref().map(sub_logs).unwrap_or_default();
     Mark {
         kind: kind.to_string(),
         job: job.to_string(),
@@ -111,21 +121,31 @@ pub fn open(root: &Path, sid: &str, kind: &str, job: &str, tag: &str, by_tide: b
         root: root.to_path_buf(),
         sid: sid.to_string(),
         from,
+        subs,
         at: now(),
     }
 }
 
-/// What the turn this mark opened cost: the usage lines the session log has
-/// grown since the prompt went out.
-pub fn measure(mark: &Mark) -> Use {
+/// The subagent logs of a session, with their sizes. Claude Code keeps them in
+/// `<session id>/subagents/`, next to `<session id>.jsonl`.
+fn sub_logs(log: &Path) -> Vec<(PathBuf, u64)> {
+    let Ok(dir) = std::fs::read_dir(log.with_extension("").join("subagents")) else {
+        return Vec::new();
+    };
+    dir.filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .filter_map(|p| std::fs::metadata(&p).ok().map(|m| (p, m.len())))
+        .collect()
+}
+
+/// The usage lines a log grew by after byte `from`.
+fn read_from(p: &Path, from: u64) -> Use {
     let mut u = Use::default();
-    let Some(p) = tokens::session_log(&mark.root, &mark.sid) else {
+    let Ok(mut f) = std::fs::File::open(p) else {
         return u;
     };
-    let Ok(mut f) = std::fs::File::open(&p) else {
-        return u;
-    };
-    if mark.from > 0 && f.seek(SeekFrom::Start(mark.from)).is_err() {
+    if from > 0 && f.seek(SeekFrom::Start(from)).is_err() {
         return u;
     }
     // one reply is written as one line per content block, each repeating the
@@ -146,10 +166,38 @@ pub fn measure(mark: &Mark) -> Use {
     u
 }
 
+/// What the turn's subagents spent: every subagent log the session has now,
+/// read from where it stood when the prompt went out. A log that wasn't there
+/// then is the turn's from its first byte.
+pub fn measure_subs(mark: &Mark) -> Use {
+    let mut u = Use::default();
+    let Some(log) = tokens::session_log(&mark.root, &mark.sid) else {
+        return u;
+    };
+    for (p, _) in sub_logs(&log) {
+        let from = mark
+            .subs
+            .iter()
+            .find(|(q, _)| *q == p)
+            .map_or(0, |(_, n)| *n);
+        u.add(&read_from(&p, from));
+    }
+    u
+}
+
+/// What the turn this mark opened cost: the usage lines the session log has
+/// grown since the prompt went out.
+pub fn measure(mark: &Mark) -> Use {
+    match tokens::session_log(&mark.root, &mark.sid) {
+        Some(p) => read_from(&p, mark.from),
+        None => Use::default(),
+    }
+}
+
 /// Write the turn down. A turn that spent nothing is still a line: a feature
 /// that asks a lot and is answered from cache is worth seeing as that, rather
 /// than as nothing at all.
-pub fn record(mark: &Mark, used: &Use, secs: i64) {
+pub fn record(mark: &Mark, used: &Use, sub: &Use, secs: i64) {
     let row = Row {
         at: mark.at,
         secs,
@@ -160,6 +208,7 @@ pub fn record(mark: &Mark, used: &Use, secs: i64) {
         root: mark.root.to_string_lossy().to_string(),
         sid: mark.sid.clone(),
         used: *used,
+        sub: *sub,
     };
     let Some(p) = path() else { return };
     if let Some(dir) = p.parent() {
@@ -248,10 +297,21 @@ pub struct Group {
     pub name: String,
     pub turns: u64,
     pub used: Use,
+    /// What the group's subagents spent. Not in `used`, and not in `each`: a
+    /// subagent's context is its own, and mixing it in would hide the main one.
+    pub sub: Use,
+    /// Turns that made `LONG` requests or more in the main session. These are
+    /// the few turns that cost the most, and the ones subagents exist for.
+    pub long: usize,
     /// What each turn carried per request, smallest first. One entry per turn
     /// that made a request at all.
     pub each: Vec<u64>,
 }
+
+/// Requests in one turn from which it counts as long. On the log from
+/// 2026-11-12 to 2026-12-16, turns this long were 7% of turns and 48% of the
+/// weighted spend.
+pub const LONG: u64 = 50;
 
 impl Group {
     /// The middle turn's context per request: half the turns carried less than
@@ -303,6 +363,8 @@ fn fold(rows: &[Row], key: impl Fn(&Row) -> String) -> Vec<Group> {
             Some(g) => {
                 g.turns += 1;
                 g.used.add(&r.used);
+                g.sub.add(&r.sub);
+                g.long += usize::from(r.used.calls >= LONG);
                 if r.used.calls > 0 {
                     g.each.push(ctx);
                 }
@@ -311,6 +373,8 @@ fn fold(rows: &[Row], key: impl Fn(&Row) -> String) -> Vec<Group> {
                 name: k,
                 turns: 1,
                 used: r.used,
+                sub: r.sub,
+                long: usize::from(r.used.calls >= LONG),
                 each: match r.used.calls > 0 {
                     true => vec![ctx],
                     false => Vec::new(),
@@ -322,16 +386,15 @@ fn fold(rows: &[Row], key: impl Fn(&Row) -> String) -> Vec<Group> {
         g.each.sort_unstable();
     }
     out.sort_by(|a, b| {
-        b.used
-            .weighted()
-            .cmp(&a.used.weighted())
+        (b.used.weighted() + b.sub.weighted())
+            .cmp(&(a.used.weighted() + a.sub.weighted()))
             .then_with(|| a.name.cmp(&b.name))
     });
     out
 }
 
 pub fn to_line(r: &Row) -> String {
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "at": r.at,
         "secs": r.secs,
         "kind": r.kind,
@@ -345,8 +408,16 @@ pub fn to_line(r: &Row) -> String {
         "cr": r.used.cache_read,
         "out": r.used.output,
         "calls": r.used.calls,
-    })
-    .to_string()
+    });
+    // only on the turns that had any, so the common line stays as short as it was
+    if r.sub.calls > 0 {
+        v["sub_in"] = r.sub.input.into();
+        v["sub_cw"] = r.sub.cache_write.into();
+        v["sub_cr"] = r.sub.cache_read.into();
+        v["sub_out"] = r.sub.output.into();
+        v["sub_calls"] = r.sub.calls.into();
+    }
+    v.to_string()
 }
 
 pub fn from_line(line: &str) -> Option<Row> {
@@ -380,6 +451,13 @@ pub fn from_line(line: &str) -> Option<Row> {
             output: n("out"),
             calls: n("calls"),
         },
+        sub: Use {
+            input: n("sub_in"),
+            cache_write: n("sub_cw"),
+            cache_read: n("sub_cr"),
+            output: n("sub_out"),
+            calls: n("sub_calls"),
+        },
     })
 }
 
@@ -404,6 +482,7 @@ mod tests {
                 output: 0,
                 calls: 1,
             },
+            sub: Use::default(),
         }
     }
 
@@ -414,6 +493,15 @@ mod tests {
         // the key the brief on screen looks itself up by
         r.tag = "brief:6176".into();
         r.by_tide = true;
+        assert_eq!(from_line(&to_line(&r)), Some(r.clone()));
+        // a turn with subagents keeps what they spent apart from its own
+        r.sub = Use {
+            input: 3,
+            cache_write: 40_000,
+            cache_read: 900_000,
+            output: 2_000,
+            calls: 18,
+        };
         assert_eq!(from_line(&to_line(&r)), Some(r));
         assert_eq!(from_line("not json"), None);
         assert_eq!(from_line("{}"), None);
@@ -490,6 +578,42 @@ mod tests {
         let got = since(&rows, 1_794_400_000, 1_794_600_000);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].used.input, 20);
+    }
+
+    /// A subagent writes beside the session, in `<id>/subagents/`. The turn
+    /// gets what a log grew by since the prompt went out, and all of a log
+    /// that wasn't there yet.
+    #[test]
+    fn a_turn_counts_its_subagents_from_where_they_stood() {
+        let dir = std::env::temp_dir().join(format!("tide-subs-{}", std::process::id()));
+        let subs = dir.join("sess").join("subagents");
+        std::fs::create_dir_all(&subs).unwrap();
+        let log = dir.join("sess.jsonl");
+        std::fs::write(&log, "").unwrap();
+        let line = |out: u64| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-16T11:16:01.291Z","cwd":"/w","message":{{"usage":{{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":{out}}}}}}}"#
+            )
+        };
+        let old = subs.join("agent-a.jsonl");
+        std::fs::write(&old, format!("{}
+", line(1000))).unwrap();
+        let before = sub_logs(&log);
+        assert_eq!(before.len(), 1);
+
+        std::fs::write(&old, format!("{}
+{}
+", line(1000), line(7))).unwrap();
+        std::fs::write(subs.join("agent-b.jsonl"), format!("{}
+", line(5))).unwrap();
+        let mut u = Use::default();
+        for (p, _) in sub_logs(&log) {
+            let from = before.iter().find(|(q, _)| *q == p).map_or(0, |(_, n)| *n);
+            u.add(&read_from(&p, from));
+        }
+        assert_eq!(u.output, 12, "the new line in a, and all of b");
+        assert_eq!(u.calls, 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The turn is what the log grew by, not the whole log: a session with a
