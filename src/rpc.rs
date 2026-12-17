@@ -339,6 +339,11 @@ pub struct Title {
     /// naming a fresh workspace can never quietly rewrite one the human named;
     /// the agent sets it when the human asked for the rename.
     pub force: bool,
+    /// A name for the agent tab that posted it, from `/tab-title`, rather than
+    /// for the workspace. `text` is the name; `from` says which tab.
+    pub tab: bool,
+    /// Which conversation's agent posted it. See `Shot::from`.
+    pub from: String,
 }
 
 /// A batch of PR files an agent wants marked (or unmarked) as viewed.
@@ -681,6 +686,34 @@ fn handle(
         }
         return;
     }
+    // a name for the agent tab the call came from, which the tab strip shows
+    // in place of the adapter's title. Only when the human asked for one
+    if path == "/tab-title" {
+        match parse_field(&body, "title")
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+        {
+            Some(text) => {
+                if let Ok(mut q) = titles.lock() {
+                    q.push(Title {
+                        text,
+                        subtitle: None,
+                        force: true,
+                        tab: true,
+                        from: from.clone(),
+                    });
+                }
+                dirty.store(true, Ordering::Relaxed);
+                respond(&mut stream, 200, "{\"ok\":true}");
+            }
+            None => respond(
+                &mut stream,
+                400,
+                "{\"error\":\"want {\\\"title\\\":\\\"<tab name>\\\"}\"}",
+            ),
+        }
+        return;
+    }
     // a name for the workspace, proposed once the agent knows what the work is.
     // TIDE ignores it when the human already named this one, unless the post
     // says `"force": true` — which is how a rename the human asked for lands.
@@ -713,6 +746,8 @@ fn handle(
                 text: title.unwrap_or_default(),
                 subtitle,
                 force,
+                tab: false,
+                from: from.clone(),
             });
         }
         dirty.store(true, Ordering::Relaxed);
@@ -3039,6 +3074,30 @@ mod tests {
         assert_eq!(s.drain_titles()[0].subtitle, None);
         // and a call that says neither is a bad request
         assert!(post(s.port, "/title", Some("tok"), "{}").starts_with("HTTP/1.1 400"));
+    }
+
+    /// A tab name says which tab sent it, by the token it came in on, so it
+    /// lands on that tab and not on the workspace.
+    #[test]
+    fn a_tab_name_comes_from_its_tab() {
+        let s = Server::start("tok".into()).unwrap();
+        s.add_tab("tabtok", "tab-a");
+        assert!(post(
+            s.port,
+            "/tab-title",
+            Some("tabtok"),
+            "{\"title\":\"Audit forms\"}"
+        )
+        .starts_with("HTTP/1.1 200"));
+        let q = s.drain_titles();
+        assert_eq!(q.len(), 1);
+        assert!(q[0].tab);
+        assert_eq!(q[0].text, "Audit forms");
+        assert_eq!(q[0].from, "tab-a");
+        assert!(post(s.port, "/tab-title", Some("tabtok"), "{}").starts_with("HTTP/1.1 400"));
+        // and a workspace title is still a workspace title
+        post(s.port, "/title", Some("tok"), "{\"title\":\"feat: x\"}");
+        assert!(!s.drain_titles()[0].tab);
     }
 
     /// The shape a brief arrives in, and the three ways the agent is likely to

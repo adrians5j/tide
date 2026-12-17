@@ -662,16 +662,38 @@ mod tests {
             )
         };
         let old = subs.join("agent-a.jsonl");
-        std::fs::write(&old, format!("{}
-", line(1000))).unwrap();
+        std::fs::write(
+            &old,
+            format!(
+                "{}
+",
+                line(1000)
+            ),
+        )
+        .unwrap();
         let before = sub_logs(&log);
         assert_eq!(before.len(), 1);
 
-        std::fs::write(&old, format!("{}
+        std::fs::write(
+            &old,
+            format!(
+                "{}
 {}
-", line(1000), line(7))).unwrap();
-        std::fs::write(subs.join("agent-b.jsonl"), format!("{}
-", line(5))).unwrap();
+",
+                line(1000),
+                line(7)
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            subs.join("agent-b.jsonl"),
+            format!(
+                "{}
+",
+                line(5)
+            ),
+        )
+        .unwrap();
         let mut u = Use::default();
         for (p, _) in sub_logs(&log) {
             let from = before.iter().find(|(q, _)| *q == p).map_or(0, |(_, n)| *n);

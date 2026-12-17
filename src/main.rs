@@ -80,6 +80,7 @@ const IC_GRAPH: &str = "\u{ebe2}"; // codicon "graph-line" — plan usage
 const IC_GEAR: &str = "\u{eb51}"; // codicon "gear" — the agent's own settings
 const IC_TOUR: &str = "\u{ebd5}"; // codicon "compass" — code tours
 const IC_HISTORY: &str = "\u{ea82}"; // codicon "history" — past workspaces
+const IC_EDIT: &str = "\u{ea73}"; // codicon "edit" — a pen, for renaming
 const IC_BRIEF: &str = "\u{eaa4}"; // codicon "book" — a brief, read rather than edited
                                    // The codicon font is renamed to "Segoe Fluent Icons" because GPUI refuses to
                                    // load any font lacking an 'm' glyph — except that one specially-cased name.
@@ -1311,6 +1312,31 @@ fn save_ws_title(root: &Path, title: Option<&str>) {
 /// an agent may not touch it; a name an agent proposed is the agent's to
 /// improve, which is what lets the briefing say "name it now, refine it later"
 /// instead of "wait until you're sure".
+/// Names given to agent tabs, by you or by the agent when you asked it,
+/// keyed by session id. The name belongs to the conversation, so it comes back
+/// when the session is resumed, in whatever tab that is.
+fn tab_names_path() -> Option<PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    Some(PathBuf::from(home).join(".config/tide/tab-names.json"))
+}
+fn load_tab_names() -> HashMap<String, String> {
+    tab_names_path()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+fn save_tab_names(names: &HashMap<String, String>) {
+    let Some(path) = tab_names_path() else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(body) = serde_json::to_string_pretty(names) {
+        let _ = std::fs::write(path, body);
+    }
+}
+
 fn ws_agent_titled_path() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
     Some(PathBuf::from(home).join(".config/tide/agent-titled.json"))
@@ -11460,6 +11486,13 @@ struct Storm {
     agent_brief_open: bool,
     agent_brief_text: String,
     agent_title: Option<String>, // the adapter's title for this session
+    /// Tab names by session id, which win over the adapter's title.
+    tab_names: HashMap<String, String>,
+    /// The agent tab being renamed, by conversation index, while its prompt
+    /// is open.
+    tn_conv: Option<usize>,
+    tn_query: Field,
+    tn_focus: FocusHandle,
     /// Rows selected in one agent message: `(message, anchor row, current row)`.
     /// Row granularity on purpose — pixel→byte mapping through gpui's text
     /// layout was unreliable (it can't address headings, fences or table cells at
@@ -12266,6 +12299,10 @@ impl Storm {
             agent_brief_open: false,
             agent_brief_text: String::new(),
             agent_title: None,
+            tab_names: load_tab_names(),
+            tn_conv: None,
+            tn_query: Field::default(),
+            tn_focus: cx.focus_handle(),
             agent_sel: None,
             agent_sel_ch: None,
             agent_sel_anchor: None,
@@ -13937,6 +13974,14 @@ impl Storm {
                     // a proposed name is taken when this workspace has none, so
                     // an agent naming fresh work can't rewrite a name you chose.
                     // A rename you asked for arrives with `force`.
+                    let (tab_titles, titles): (Vec<_>, Vec<_>) =
+                        titles.into_iter().partition(|t| t.tab);
+                    for t in tab_titles {
+                        let i = this.arrival_conv_from(&t.from).unwrap_or(this.conv);
+                        if this.name_conv(i, &t.text, cx) {
+                            this.show_flash(&format!("Tab renamed “{}”", t.text.trim()), cx);
+                        }
+                    }
                     if let Some(proposed) = titles.into_iter().next() {
                         // the subtitle is the agent's to keep current — it says
                         // where the work is right now, so there is nothing to
@@ -21797,6 +21842,9 @@ impl Render for Storm {
         if self.rn_path.is_some() || self.rn_paste.is_some() {
             root = root.child(self.render_rename_prompt(cx));
         }
+        if self.tn_conv.is_some() {
+            root = root.child(self.render_tab_rename(cx));
+        }
         if self.mc_open {
             root = root.child(self.render_conflicts(cx));
         }
@@ -24167,16 +24215,16 @@ impl Storm {
                             .text_size(px(9.))
                             .text_color(rgb(LINE_NUMBER))
                             .child(match span {
-                                TokenSpan::Window => {
-                                    "weighted at the published ratios: cache reads count a twentieth, \
+                            TokenSpan::Window => {
+                                "weighted at the published ratios: cache reads count a twentieth, \
                                  cache writes a quarter over input, output five times it  \u{b7}  \
                                  counted by the hour, so it starts at the nearest one"
-                                }
-                                _ => {
-                                    "weighted at the published ratios: cache reads count a twentieth, \
+                            }
+                            _ => {
+                                "weighted at the published ratios: cache reads count a twentieth, \
                                  cache writes a quarter over input, output five times it"
-                                }
-                            }),
+                            }
+                        }),
                     )
                     .child(
                         div()
@@ -28646,10 +28694,13 @@ impl Storm {
                 let Some(p) = this.active_path().cloned() else {
                     return;
                 };
-                let img = md_img_cache().lock().ok().and_then(|c| match c.get(&image_key(&p)) {
-                    Some(MdImg::Ready(img, _)) => Some(img.clone()),
-                    _ => None,
-                });
+                let img = md_img_cache()
+                    .lock()
+                    .ok()
+                    .and_then(|c| match c.get(&image_key(&p)) {
+                        Some(MdImg::Ready(img, _)) => Some(img.clone()),
+                        _ => None,
+                    });
                 match img {
                     Some(img) => {
                         cx.write_to_clipboard(ClipboardItem::new_image(&img));
@@ -33810,6 +33861,9 @@ impl Storm {
          the call is always safe to make. When they ask you to rename such a \
          workspace, add `\"force\":true` to the same call — never on your own \
          initiative.\n\
+         When they ask you to rename this tab, the one your conversation is in, \
+         post the name to `$TIDE_RPC/tab-title` the same way, as \
+         `{\"title\":\"<name>\"}`.\n\
          One workspace usually holds several stretches of work: the UI, then the \
          backend, then the syncing. The title is the whole of it and stays put; \
          `subtitle` says which stretch you are on now, and it is yours to keep \
@@ -35713,7 +35767,12 @@ impl Storm {
     /// anything else goes in as its full path, since that is what the agent
     /// needs to open it. A drop lands where the caret is, so the sentence you
     /// were already typing keeps its shape.
-    fn drop_files(&mut self, paths: &[std::path::PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+    fn drop_files(
+        &mut self,
+        paths: &[std::path::PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // typing continues in the box you just dropped into
         window.focus(&self.agent_focus, cx);
         for p in paths {
@@ -38482,6 +38541,108 @@ impl Storm {
         }
     }
 
+    /// The session id of conversation `i`: the live one's, or a tab's behind it.
+    fn conv_sid(&self, i: usize) -> Option<String> {
+        let acp = match i == self.conv {
+            true => self.acp.as_ref(),
+            false => self.convs.get(i)?.acp.as_ref(),
+        };
+        acp?.session_id()
+    }
+
+    /// Name conversation `i`, or clear its name with an empty one so the
+    /// adapter's title shows again.
+    fn name_conv(&mut self, i: usize, name: &str, cx: &mut Context<Self>) -> bool {
+        let Some(sid) = self.conv_sid(i) else {
+            self.show_flash("This tab has no session yet", cx);
+            return false;
+        };
+        let name = name.trim();
+        match name.is_empty() {
+            true => self.tab_names.remove(&sid),
+            false => self.tab_names.insert(sid, name.to_string()),
+        };
+        save_tab_names(&self.tab_names);
+        cx.notify();
+        true
+    }
+
+    fn open_tab_rename(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self
+            .conv_sid(i)
+            .and_then(|s| self.tab_names.get(&s).cloned())
+            .or_else(|| match i == self.conv {
+                true => self.agent_title.clone(),
+                false => self.convs.get(i).and_then(|c| c.title.clone()),
+            })
+            .unwrap_or_default();
+        self.tn_query.set(current);
+        self.tn_conv = Some(i);
+        window.focus(&self.tn_focus, cx);
+        cx.notify();
+    }
+
+    fn tn_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &ev.keystroke;
+        match ks.key.as_str() {
+            "escape" => {
+                self.tn_conv = None;
+                window.focus(&self.agent_focus, cx);
+            }
+            "enter" => {
+                if let Some(i) = self.tn_conv.take() {
+                    let name = self.tn_query.text.clone();
+                    self.name_conv(i, &name, cx);
+                }
+                window.focus(&self.agent_focus, cx);
+            }
+            _ => {
+                Self::field_input(&mut self.tn_query, ks, cx, |_| true);
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_tab_rename(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let w = 420.0_f32;
+        let left = ((self.win_width - w) / 2.0).max(0.);
+        div()
+            .absolute()
+            .top(px(120.))
+            .left(px(left))
+            .w(px(w))
+            .bg(rgb(PANEL_BG))
+            .border_1()
+            .border_color(rgb(ACCENT))
+            .rounded_md()
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .track_focus(&self.tn_focus)
+            .on_key_down(cx.listener(Self::tn_key))
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(px(11.))
+                    .text_color(rgb(MUTED))
+                    .child("Rename tab  ·  ↩ rename · empty resets · esc cancel"),
+            )
+            .child(
+                div()
+                    .mx_3()
+                    .mb_3()
+                    .px_2()
+                    .py_1()
+                    .bg(rgb(BG))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .rounded_md()
+                    .text_color(rgb(TEXT))
+                    .child(self.tn_query.render(self.caret(), SELECTION)),
+            )
+    }
+
     /// The tab strip at the top of the agent pane: a tab per conversation,
     /// then one per reviewer while one is working (and after, until you close
     /// it), and at the end the two ways to open another conversation.
@@ -38514,7 +38675,10 @@ impl Storm {
                 (self.convs[i].title.as_deref(), self.convs[i].busy)
             };
             let on = live && self.agent_tab == 0;
-            let label = conv_label(title, i);
+            let named = self
+                .conv_sid(i)
+                .and_then(|s| self.tab_names.get(&s).cloned());
+            let label = conv_label(named.as_deref().or(title), i);
             strip = strip.child(
                 div()
                     .id(("agent-conv", i))
@@ -38544,6 +38708,27 @@ impl Storm {
                         )
                     })
                     .child(label)
+                    // the pen sits on the tab you are in; any tab also renames
+                    // on a double-click
+                    .when(on, |d| {
+                        d.child(
+                            div()
+                                .id(("agent-conv-rename", i))
+                                .px(px(2.))
+                                .font_family(ICON_FONT)
+                                .text_size(px(10.))
+                                .text_color(rgb(LINE_NUMBER))
+                                .hover(|s| s.text_color(rgb(TEXT)))
+                                .child(IC_EDIT)
+                                .tooltip(tip("Rename this tab"))
+                                .on_mouse_down(MouseButton::Left, |_e, _w, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .on_click(cx.listener(move |this, _e, w, cx| {
+                                    this.open_tab_rename(i, w, cx)
+                                })),
+                        )
+                    })
                     .when(many, |d| {
                         d.child(
                             div()
@@ -38561,7 +38746,13 @@ impl Storm {
                                 ),
                         )
                     })
-                    .on_click(cx.listener(move |this, _e, _w, cx| this.switch_conv(i, cx))),
+                    .on_click(cx.listener(move |this, e: &gpui::ClickEvent, w, cx| {
+                        if e.click_count() >= 2 {
+                            this.open_tab_rename(i, w, cx);
+                        } else {
+                            this.switch_conv(i, cx);
+                        }
+                    })),
             );
         }
         for (i, r) in self.reviewers.iter().enumerate() {
