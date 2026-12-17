@@ -8962,6 +8962,24 @@ fn split_title(title: &str) -> (Option<usize>, String) {
     (None, title.to_string())
 }
 
+/// The icon a title opens with, and the rest of it: a type's emoji, or any
+/// emoji or symbol you put first yourself (`🛠 Ports and adapters`). A first
+/// word with a letter or digit in it is part of the name, not an icon.
+fn title_icon(title: &str) -> (Option<String>, String) {
+    if let (Some(i), rest) = split_title(title) {
+        return (Some(TITLE_TYPES[i].1.to_string()), rest);
+    }
+    let t = title.trim();
+    let Some((head, rest)) = t.split_once(char::is_whitespace) else {
+        return (None, t.to_string());
+    };
+    let icon = !head.chars().any(char::is_alphanumeric) && !head.is_ascii();
+    match icon && !rest.trim().is_empty() {
+        true => (Some(head.to_string()), rest.trim().to_string()),
+        false => (None, t.to_string()),
+    }
+}
+
 /// A title an agent proposed, given the same type prefix a human picks in the
 /// title dialog: `fix: sql date bug` → `🐛 sql date bug`. Conventional-commit
 /// scopes (`fix(api):`) are accepted and dropped. A title that already carries
@@ -16480,13 +16498,16 @@ impl Storm {
             .flex_col()
             .track_focus(&self.title_focus)
             .on_key_down(cx.listener(Self::title_key))
+            // the emoji picker (⌃⌘Space) and dictation arrive through
+            // `insertText:`, not as keys
+            .child(input_sink(self.title_focus.clone(), cx.entity()))
             .child(
                 div()
                     .px_3()
                     .py_2()
                     .text_size(px(11.))
                     .text_color(rgb(MUTED))
-                    .child("Workspace title  ·  type \"fix:\" to pick a type  ·  ⇥ title/client  ·  ↩ saves"),
+                    .child("Workspace title  ·  type \"fix:\" to pick a type, or start with any emoji for your own icon  ·  ⇥ next field  ·  ↩ saves"),
             )
             .child(types)
             .child(
@@ -21385,6 +21406,13 @@ impl Storm {
         if self.todo_filter_focus.is_focused(window) {
             return Some(&mut self.todo_filter);
         }
+        if self.title_focus.is_focused(window) {
+            return Some(match self.title_field {
+                1 => &mut self.title_sub,
+                2 => &mut self.title_client,
+                _ => &mut self.title_query,
+            });
+        }
         None
     }
 }
@@ -22058,15 +22086,7 @@ impl Storm {
         // the folder lives in the window title now, as a full path, and the
         // type's emoji comes off the front of the title so it can be drawn as
         // its own element
-        let (ty, rest) = split_title(&project);
-        let icon = ty
-            .and_then(|i| TITLE_TYPES.get(i))
-            .map(|(_, emoji, _)| *emoji);
-        let name = if icon.is_some() {
-            rest
-        } else {
-            project.clone()
-        };
+        let (icon, name) = title_icon(&project);
         // a merge handed to the agent takes the chips that start one out of
         // service until the turn ends: the first click is the whole order, and
         // the six after it were only ever going to queue six more merges
@@ -56554,6 +56574,29 @@ mod md_note_tests {
         let note = rows.iter().find(|r| r.note > 0).expect("an alert row");
         assert!(note.note_first && note.note_last);
         assert_eq!(note.note, 4);
+    }
+}
+
+#[cfg(test)]
+mod title_icon_tests {
+    use super::*;
+
+    #[test]
+    fn any_leading_emoji_is_the_icon() {
+        assert_eq!(
+            title_icon("🛠 Ports and adapters"),
+            (Some("🛠".into()), "Ports and adapters".into())
+        );
+        assert_eq!(title_icon("🛠️ Ports"), (Some("🛠️".into()), "Ports".into()));
+        assert_eq!(
+            title_icon("🐛 sql date"),
+            (Some("🐛".into()), "sql date".into())
+        );
+        // a word, an ASCII mark or a lone emoji is not an icon with a name
+        assert_eq!(title_icon("Ports and adapters").0, None);
+        assert_eq!(title_icon("# notes").0, None);
+        assert_eq!(title_icon("Über app").0, None);
+        assert_eq!(title_icon("🛠").0, None);
     }
 }
 
