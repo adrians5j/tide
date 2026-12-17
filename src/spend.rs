@@ -90,6 +90,10 @@ pub struct Row {
     /// What the turn's subagents spent, kept apart from `used` so a report can
     /// show how much of the work went to them.
     pub sub: Use,
+    /// `sub` weighted, and priced by the model each reply came from, in Opus
+    /// 5.5 units. A subagent is often on a cheaper model, and at Opus weights
+    /// its work would read as costing what it saves.
+    pub sub_w: u64,
 }
 
 fn now() -> i64 {
@@ -139,14 +143,54 @@ fn sub_logs(log: &Path) -> Vec<(PathBuf, u64)> {
         .collect()
 }
 
+/// What one token of a model costs next to the same token of Opus 5.5, as a
+/// fraction. Every rate moves together within a model, so one number covers
+/// input, cache and output. Longest name first: `claude-opus-5` is the start of
+/// `claude-opus-5-5`. A model not listed counts as Opus 5.5.
+fn price(model: &str) -> (u64, u64) {
+    const TABLE: [(&str, u64, u64); 9] = [
+        ("claude-haiku-5-5", 1, 40),
+        ("claude-haiku-4-5", 1, 4),
+        ("claude-sonnet-5-5", 1, 2),
+        ("claude-sonnet-5", 1, 2),
+        ("claude-sonnet-4", 3, 4),
+        ("claude-opus-5-5", 1, 1),
+        ("claude-opus-", 5, 4),
+        ("claude-fable-5-2", 2, 1),
+        ("claude-fable-", 5, 2),
+    ];
+    TABLE
+        .iter()
+        .find(|(name, ..)| model.starts_with(name))
+        .map_or((1, 1), |(_, n, d)| (*n, *d))
+}
+
+/// The model a log line's reply came from, without parsing the line again.
+fn model_of(line: &str) -> &str {
+    const KEY: &str = "\"model\":\"";
+    match line.find(KEY) {
+        Some(i) => {
+            let rest = &line[i + KEY.len()..];
+            &rest[..rest.find('"').unwrap_or(0)]
+        }
+        None => "",
+    }
+}
+
 /// The usage lines a log grew by after byte `from`.
 fn read_from(p: &Path, from: u64) -> Use {
+    read_priced(p, from).0
+}
+
+/// The same, and what it cost weighted and priced by each reply's model.
+fn read_priced(p: &Path, from: u64) -> (Use, u64) {
     let mut u = Use::default();
+    let mut cost = 0;
     let Ok(mut f) = std::fs::File::open(p) else {
-        return u;
+        return (u, cost);
     };
     if from > 0 && f.seek(SeekFrom::Start(from)).is_err() {
-        return u;
+        return (u, cost);
     }
     // one reply is written as one line per content block, each repeating the
     // reply's usage: count the first and skip the rest
@@ -161,18 +205,21 @@ fn read_from(p: &Path, from: u64) -> Use {
             }
             last = id;
             u.add(&used);
+            let (n, d) = price(model_of(&line));
+            cost += used.weighted() * n / d;
         }
     }
-    u
+    (u, cost)
 }
 
 /// What the turn's subagents spent: every subagent log the session has now,
 /// read from where it stood when the prompt went out. A log that wasn't there
 /// then is the turn's from its first byte.
-pub fn measure_subs(mark: &Mark) -> Use {
+pub fn measure_subs(mark: &Mark) -> (Use, u64) {
     let mut u = Use::default();
+    let mut cost = 0;
     let Some(log) = tokens::session_log(&mark.root, &mark.sid) else {
-        return u;
+        return (u, cost);
     };
     for (p, _) in sub_logs(&log) {
         let from = mark
@@ -180,9 +227,11 @@ pub fn measure_subs(mark: &Mark) -> Use {
             .iter()
             .find(|(q, _)| *q == p)
             .map_or(0, |(_, n)| *n);
-        u.add(&read_from(&p, from));
+        let (got, c) = read_priced(&p, from);
+        u.add(&got);
+        cost += c;
     }
-    u
+    (u, cost)
 }
 
 /// What the turn this mark opened cost: the usage lines the session log has
@@ -197,7 +246,7 @@ pub fn measure(mark: &Mark) -> Use {
 /// Write the turn down. A turn that spent nothing is still a line: a feature
 /// that asks a lot and is answered from cache is worth seeing as that, rather
 /// than as nothing at all.
-pub fn record(mark: &Mark, used: &Use, sub: &Use, secs: i64) {
+pub fn record(mark: &Mark, used: &Use, (sub, sub_w): (Use, u64), secs: i64) {
     let row = Row {
         at: mark.at,
         secs,
@@ -208,7 +257,8 @@ pub fn record(mark: &Mark, used: &Use, sub: &Use, secs: i64) {
         root: mark.root.to_string_lossy().to_string(),
         sid: mark.sid.clone(),
         used: *used,
-        sub: *sub,
+        sub,
+        sub_w,
     };
     let Some(p) = path() else { return };
     if let Some(dir) = p.parent() {
@@ -300,6 +350,8 @@ pub struct Group {
     /// What the group's subagents spent. Not in `used`, and not in `each`: a
     /// subagent's context is its own, and mixing it in would hide the main one.
     pub sub: Use,
+    /// `sub` priced by model, as `Row::sub_w`.
+    pub sub_w: u64,
     /// Turns that made `LONG` requests or more in the main session. These are
     /// the few turns that cost the most, and the ones subagents exist for.
     pub long: usize,
@@ -364,6 +416,7 @@ fn fold(rows: &[Row], key: impl Fn(&Row) -> String) -> Vec<Group> {
                 g.turns += 1;
                 g.used.add(&r.used);
                 g.sub.add(&r.sub);
+                g.sub_w += r.sub_w;
                 g.long += usize::from(r.used.calls >= LONG);
                 if r.used.calls > 0 {
                     g.each.push(ctx);
@@ -374,6 +427,7 @@ fn fold(rows: &[Row], key: impl Fn(&Row) -> String) -> Vec<Group> {
                 turns: 1,
                 used: r.used,
                 sub: r.sub,
+                sub_w: r.sub_w,
                 long: usize::from(r.used.calls >= LONG),
                 each: match r.used.calls > 0 {
                     true => vec![ctx],
@@ -386,8 +440,8 @@ fn fold(rows: &[Row], key: impl Fn(&Row) -> String) -> Vec<Group> {
         g.each.sort_unstable();
     }
     out.sort_by(|a, b| {
-        (b.used.weighted() + b.sub.weighted())
-            .cmp(&(a.used.weighted() + a.sub.weighted()))
+        (b.used.weighted() + b.sub_w)
+            .cmp(&(a.used.weighted() + a.sub_w))
             .then_with(|| a.name.cmp(&b.name))
     });
     out
@@ -416,6 +470,7 @@ pub fn to_line(r: &Row) -> String {
         v["sub_cr"] = r.sub.cache_read.into();
         v["sub_out"] = r.sub.output.into();
         v["sub_calls"] = r.sub.calls.into();
+        v["sub_w"] = r.sub_w.into();
     }
     v.to_string()
 }
@@ -458,6 +513,15 @@ pub fn from_line(line: &str) -> Option<Row> {
             output: n("sub_out"),
             calls: n("sub_calls"),
         },
+        sub_w: 0,
+    })
+    .map(|mut r| {
+        // a line from before the price was written: Opus weights are all it has
+        r.sub_w = match v.get("sub_w").and_then(serde_json::Value::as_u64) {
+            Some(w) => w,
+            None => r.sub.weighted(),
+        };
+        r
     })
 }
 
@@ -483,6 +547,7 @@ mod tests {
                 calls: 1,
             },
             sub: Use::default(),
+            sub_w: 0,
         }
     }
 
@@ -502,6 +567,7 @@ mod tests {
             output: 2_000,
             calls: 18,
         };
+        r.sub_w = r.sub.weighted() / 2;
         assert_eq!(from_line(&to_line(&r)), Some(r));
         assert_eq!(from_line("not json"), None);
         assert_eq!(from_line("{}"), None);
@@ -613,6 +679,30 @@ mod tests {
         }
         assert_eq!(u.output, 12, "the new line in a, and all of b");
         assert_eq!(u.calls, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A Sonnet reply costs half an Opus one and a Haiku reply a fortieth, so a
+    /// subagent's work is priced by the model it ran on.
+    #[test]
+    fn a_reply_is_priced_by_its_model() {
+        let line = |model: &str| {
+            format!(
+                r#"{{"type":"assistant","timestamp":"2026-12-17T11:16:01.291Z","cwd":"/w","message":{{"id":"{model}","model":"{model}","usage":{{"input_tokens":4000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}}}}}"#
+            )
+        };
+        let dir = std::env::temp_dir().join(format!("tide-price-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("agent.jsonl");
+        let body = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+            .map(line)
+            .join("\n");
+        std::fs::write(&p, body).unwrap();
+        let (u, cost) = read_priced(&p, 0);
+        assert_eq!(u.input, 12_000);
+        assert_eq!(cost, 4000 + 2000 + 100);
+        assert_eq!(price("claude-opus-5"), (5, 4), "not caught by opus-5-5");
+        assert_eq!(price("something-new"), (1, 1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

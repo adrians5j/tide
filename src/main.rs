@@ -37493,7 +37493,7 @@ impl Storm {
             std::thread::sleep(Duration::from_secs(3));
             let used = spend::measure(&mark);
             let sub = spend::measure_subs(&mark);
-            spend::record(&mark, &used, &sub, secs);
+            spend::record(&mark, &used, sub, secs);
         });
     }
 
@@ -50913,14 +50913,18 @@ fn print_spend(span: TokenSpan) {
         TokenSpan::Week => "the last 7 days",
     };
     let mut all = tokens::Use::default();
+    // the total is in Opus 5.5 units: the main session's turns at its own
+    // weights, the subagents' priced by the model they ran on
+    let mut sub_w = 0;
     for r in &rows {
         all.add(&r.used);
-        all.add(&r.sub);
+        sub_w += r.sub_w;
     }
+    let total = all.weighted() + sub_w;
     println!(
         "Where TIDE's tokens went  ·  {said}  ·  {} turns  ·  weighted {}",
         rows.len(),
-        usage::short(all.weighted())
+        usage::short(total)
     );
     if rows.is_empty() {
         println!("\n  Nothing logged in that window. The log is ~/.config/tide/spend.jsonl,");
@@ -50931,8 +50935,8 @@ fn print_spend(span: TokenSpan) {
         println!("\n  {title}");
         for g in groups.into_iter().take(n) {
             let (name, turns) = (&g.name, g.turns);
-            let spent = g.used.weighted() + g.sub.weighted();
-            let share = (spent as f64 / all.weighted().max(1) as f64 * 100.0).round();
+            let spent = g.used.weighted() + g.sub_w;
+            let share = (spent as f64 / total.max(1) as f64 * 100.0).round();
             // only the rows that have any, so the eye lands on them. A row with
             // none is a row the fresh session has nothing to do with
             let over = match g.over(FRESH_AT) {
@@ -50945,7 +50949,7 @@ fn print_spend(span: TokenSpan) {
             };
             let sub = match g.sub.calls {
                 0 => String::new(),
-                _ => format!("{} sub", usage::short(g.sub.weighted())),
+                _ => format!("{} sub", usage::short(g.sub_w)),
             };
             println!(
                 "    {:>7}  {share:>3}%  {turns:>4} turn{}  {:>5} req  {:>7} ctx/req  {:>7} worst  {over:>8}  {long:>8}  {sub:>9}   {name}",
@@ -50977,8 +50981,8 @@ fn print_spend(span: TokenSpan) {
         "",
         "  `long` counts the turns of 50 requests or more in the main session. They",
         "  are few and cost the most, so they are what subagents are for. `sub` is",
-        "  what the turns' subagents spent, at the same weights and inside the",
-        "  total. A subagent on a cheaper model costs less than this shows.",
+        "  what the turns' subagents spent, inside the total, priced by the model",
+        "  each reply ran on: Sonnet 5.5 at half of Opus 5.5, Haiku 5.5 at a fortieth.",
         "",
         "  Turns TIDE sent only. The reviewers run in sessions of their own, and a",
         "  terminal pane is not TIDE's doing at all: `tide --tokens` counts both.",
