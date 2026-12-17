@@ -100,6 +100,10 @@ pub struct Sub {
     pub model: Option<String>,
     /// Its `subagent_type` (`Explore`, `general-purpose`).
     pub kind: Option<String>,
+    /// For a subagent sent to the background: its transcript, which is the
+    /// only place its progress and its end show up. The call itself comes
+    /// back at once, with "Async agent launched" and this path.
+    pub bg: Option<String>,
 }
 
 impl Sub {
@@ -115,6 +119,9 @@ impl Sub {
         }
         if more.kind.is_some() {
             self.kind = more.kind.clone();
+        }
+        if more.bg.is_some() {
+            self.bg = more.bg.clone();
         }
     }
 }
@@ -134,12 +141,27 @@ fn sub_of(update: &Value) -> Sub {
             .and_then(|s| s.as_str()),
         Some("Agent" | "Task")
     ) || kind.is_some();
+    let bg = tool_text(update).and_then(|t| background_log(&t));
     Sub {
-        agent,
+        agent: agent || bg.is_some(),
         parent: text(meta, "parentToolUseId"),
         model: if agent { text(input, "model") } else { None },
         kind,
+        bg,
     }
+}
+
+/// The transcript a background subagent writes, from the result its launch
+/// returns: "Async agent launched successfully. … output_file: <path>".
+fn background_log(result: &str) -> Option<String> {
+    if !result.trim_start().starts_with("Async agent launched") {
+        return None;
+    }
+    result
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("output_file:"))
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
 }
 
 /// Whether an update came from inside a subagent rather than the main agent.
@@ -1216,6 +1238,16 @@ mod sub_tests {
         assert_eq!(s.model, None);
         assert!(from_subagent(&step));
         assert_eq!(sub_of(&json!({"toolCallId": "t3"})), Sub::default());
+        let launched = json!({
+            "toolCallId": "t1",
+            "content": [{"type": "content", "content": {"type": "text", "text":
+                "Async agent launched successfully. (internal)\nagentId: a9 (internal)\n\
+                 The agent is working in the background.\noutput_file: /tmp/x/tasks/a9.output\n\
+                 Do NOT Read or tail this file"}}]
+        });
+        let s = sub_of(&launched);
+        assert!(s.agent);
+        assert_eq!(s.bg.as_deref(), Some("/tmp/x/tasks/a9.output"));
     }
 
     #[test]

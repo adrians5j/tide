@@ -11495,6 +11495,10 @@ struct Storm {
     tn_conv: Option<usize>,
     tn_query: Field,
     tn_focus: FocusHandle,
+    /// Background subagents, by the transcript each writes, and what was
+    /// last read from it.
+    bg_subs: HashMap<String, BgSub>,
+    bg_checked: Option<std::time::Instant>,
     /// Rows selected in one agent message: `(message, anchor row, current row)`.
     /// Row granularity on purpose — pixel→byte mapping through gpui's text
     /// layout was unreliable (it can't address headings, fences or table cells at
@@ -12305,6 +12309,8 @@ impl Storm {
             tn_conv: None,
             tn_query: Field::default(),
             tn_focus: cx.focus_handle(),
+            bg_subs: HashMap::new(),
+            bg_checked: None,
             agent_sel: None,
             agent_sel_ch: None,
             agent_sel_anchor: None,
@@ -33132,6 +33138,7 @@ impl Storm {
                 cx.notify();
             }
         }
+        self.watch_bg_subs(cx);
         for i in 0..self.convs.len() {
             let Some(acp) = self.convs[i].acp.clone() else {
                 continue;
@@ -33191,6 +33198,59 @@ impl Storm {
             }
         })
         .detach();
+    }
+
+    /// Start watching the transcript of any background subagent in this
+    /// transcript that isn't watched yet.
+    fn note_bg_subs(&mut self) {
+        for m in &self.agent_msgs {
+            if let AgentMsg::Tool { sub, .. } = m {
+                if let Some(p) = &sub.bg {
+                    self.bg_subs.entry(p.clone()).or_default();
+                }
+            }
+        }
+    }
+
+    /// Read the background subagents' transcripts again, about once a second
+    /// and only where they grew, and keep the spinner of a running one turning.
+    fn watch_bg_subs(&mut self, cx: &mut Context<Self>) {
+        if self.bg_subs.values().all(|b| b.done) {
+            return;
+        }
+        if !self.agent_busy {
+            self.agent_spin = self.agent_spin.wrapping_add(1);
+            cx.notify();
+        }
+        if self
+            .bg_checked
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+        {
+            return;
+        }
+        self.bg_checked = Some(std::time::Instant::now());
+        for (path, b) in self.bg_subs.iter_mut().filter(|(_, b)| !b.done) {
+            let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            if len != b.len {
+                *b = read_sub_log(path);
+                cx.notify();
+            }
+        }
+    }
+
+    /// How a subagent stands, for its card and its bar: a background one by
+    /// its transcript, since its own call came back the moment it launched.
+    fn sub_state(&self, status: &str, sub: &acp::Sub) -> (String, Option<BgSub>) {
+        match sub.bg.as_ref().and_then(|p| self.bg_subs.get(p)) {
+            Some(b) => (
+                match b.done {
+                    true => "completed".to_string(),
+                    false => "in_progress".to_string(),
+                },
+                Some(b.clone()),
+            ),
+            None => (status.to_string(), None),
+        }
     }
 
     fn apply_acp_event(&mut self, ev: acp::AcpEvent) {
@@ -33316,6 +33376,7 @@ impl Storm {
                     started: std::time::Instant::now(),
                     sub,
                 });
+                self.note_bg_subs();
             }
             ToolUpdate {
                 id,
@@ -33324,6 +33385,7 @@ impl Storm {
                 detail,
                 sub,
             } => {
+                let mut bg_seen = false;
                 for m in self.agent_msgs.iter_mut() {
                     if let AgentMsg::Tool {
                         id: mid,
@@ -33338,6 +33400,7 @@ impl Storm {
                             continue;
                         }
                         was.merge(&sub);
+                        bg_seen |= was.bg.is_some();
                         if let Some(status) = &status {
                             *st = status.clone();
                         }
@@ -33351,6 +33414,9 @@ impl Storm {
                             *d = tool_note(detail);
                         }
                     }
+                }
+                if bg_seen {
+                    self.note_bg_subs();
                 }
             }
             TurnEnd => {
@@ -38296,7 +38362,7 @@ impl Storm {
                 // made hang off the same bar, so its work reads as one block
                 // and its colour says how it is going
                 let (body, bar) = if sub.agent {
-                    let steps = this
+                    let mut steps = this
                         .agent_msgs
                         .iter()
                         .filter(|o| {
@@ -38304,16 +38370,23 @@ impl Storm {
                                 if s.parent.as_deref() == Some(id.as_str()))
                         })
                         .count();
+                    let (state, bg) = this.sub_state(status, sub);
+                    if let Some(b) = &bg {
+                        steps = steps.max(b.steps);
+                    }
                     (
-                        render_sub_head(m, steps, this.agent_spin, open).into_any_element(),
-                        Some(sub_color(status)),
+                        render_sub_head(m, &state, bg.as_ref(), steps, this.agent_spin, open)
+                            .into_any_element(),
+                        None,
                     )
                 } else if let Some(p) = &sub.parent {
                     let color = this
                         .agent_msgs
                         .iter()
                         .find_map(|o| match o {
-                            AgentMsg::Tool { id, status, .. } if id == p => Some(sub_color(status)),
+                            AgentMsg::Tool {
+                                id, status, sub, ..
+                            } if id == p => Some(sub_color(&this.sub_state(status, sub).0)),
                             _ => None,
                         })
                         .unwrap_or(ACCENT);
@@ -40557,6 +40630,82 @@ fn user_images(imgs: &[SentImage], ix: usize) -> Option<impl IntoElement> {
     Some(row)
 }
 
+/// What a background subagent's transcript says: how many calls it has made,
+/// and once it has finished, its last reply.
+#[derive(Clone, Default)]
+struct BgSub {
+    len: u64,
+    steps: usize,
+    done: bool,
+    report: String,
+}
+
+/// Read a subagent transcript. Each line is one content block; a call is a
+/// `tool_use` block, and the subagent is done when the last message in the
+/// file is its reply with `stop_reason` `end_turn`. A subagent sent another
+/// message later starts again, which this sees as more lines after that one.
+fn read_sub_log(path: &str) -> BgSub {
+    let Ok(body) = std::fs::read_to_string(path) else {
+        return BgSub::default();
+    };
+    let mut calls = HashSet::new();
+    let mut last: Option<(String, String, bool)> = None; // role, message id, end_turn
+    let mut texts: Vec<(String, String)> = Vec::new(); // message id, text
+    for line in body.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(msg) = v.get("message") else {
+            continue;
+        };
+        let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("");
+        let id = msg
+            .get("id")
+            .and_then(|r| r.as_str())
+            .unwrap_or("")
+            .to_string();
+        let end = msg.get("stop_reason").and_then(|r| r.as_str()) == Some("end_turn");
+        for b in msg
+            .get("content")
+            .and_then(|c| c.as_array())
+            .into_iter()
+            .flatten()
+        {
+            match b.get("type").and_then(|t| t.as_str()) {
+                Some("tool_use") => {
+                    if let Some(cid) = b.get("id").and_then(|i| i.as_str()) {
+                        calls.insert(cid.to_string());
+                    }
+                }
+                Some("text") if role == "assistant" => {
+                    if let Some(t) = b.get("text").and_then(|t| t.as_str()) {
+                        texts.push((id.clone(), t.to_string()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        last = Some((role.to_string(), id, end));
+    }
+    let (done, report) = match last {
+        Some((role, id, true)) if role == "assistant" => {
+            let report: Vec<&str> = texts
+                .iter()
+                .filter(|(m, _)| *m == id)
+                .map(|(_, t)| t.as_str())
+                .collect();
+            (true, report.join("\n"))
+        }
+        _ => (false, String::new()),
+    };
+    BgSub {
+        len: body.len() as u64,
+        steps: calls.len(),
+        done,
+        report,
+    }
+}
+
 /// The colour of a subagent's bar: blue while it works, green when it is
 /// done, red when it failed or was called off.
 fn sub_color(status: &str) -> u32 {
@@ -40571,11 +40720,17 @@ fn sub_color(status: &str) -> u32 {
 /// which model, how many steps it has taken. Under it, while it runs, the
 /// start of its brief; once it is done, the start of its report. Open, more
 /// of either.
-fn render_sub_head(m: &AgentMsg, steps: usize, spin: usize, open: bool) -> impl IntoElement {
+fn render_sub_head(
+    m: &AgentMsg,
+    status: &str,
+    bg: Option<&BgSub>,
+    steps: usize,
+    spin: usize,
+    open: bool,
+) -> impl IntoElement {
     const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
     let AgentMsg::Tool {
         title,
-        status,
         detail,
         started,
         sub,
@@ -40584,9 +40739,9 @@ fn render_sub_head(m: &AgentMsg, steps: usize, spin: usize, open: bool) -> impl 
     else {
         return div().into_any_element();
     };
-    let running = matches!(status.as_str(), "pending" | "in_progress");
+    let running = matches!(status, "pending" | "in_progress");
     let color = sub_color(status);
-    let (glyph, state) = match status.as_str() {
+    let (glyph, state) = match status {
         "completed" => ("✓", "done"),
         "failed" => ("✕", "failed"),
         "cancelled" => ("✕", "stopped"),
@@ -40599,6 +40754,9 @@ fn render_sub_head(m: &AgentMsg, steps: usize, spin: usize, open: bool) -> impl 
     if let Some(model) = &sub.model {
         label.push_str(&format!(" · {model}"));
     }
+    if bg.is_some() {
+        label.push_str(" · background");
+    }
     let mut facts = format!(
         "{state}  ·  {steps} step{}",
         if steps == 1 { "" } else { "s" }
@@ -40606,15 +40764,29 @@ fn render_sub_head(m: &AgentMsg, steps: usize, spin: usize, open: bool) -> impl 
     if running {
         facts.push_str(&format!("  ·  {}", human_secs(started.elapsed().as_secs())));
     }
-    let lines: Vec<&str> = detail.lines().filter(|l| !l.trim().is_empty()).collect();
+    // a background one's call result is the launch notice, which says
+    // nothing; its transcript has the report
+    let shown = match bg {
+        Some(b) if b.done => b.report.as_str(),
+        Some(_) => "",
+        None => detail.as_str(),
+    };
+    let lines: Vec<&str> = shown.lines().filter(|l| !l.trim().is_empty()).collect();
     let note = match open {
         true => lines.join("\n"),
         false => lines.first().copied().unwrap_or_default().to_string(),
     };
+    // framed like a tool call, in the colour of how it is going
     div()
         .flex()
         .flex_col()
         .gap(px(2.))
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .bg(rgb(BG))
+        .border_1()
+        .border_color(rgb(color))
         .child(
             div()
                 .flex()
@@ -56382,6 +56554,48 @@ mod md_note_tests {
         let note = rows.iter().find(|r| r.note > 0).expect("an alert row");
         assert!(note.note_first && note.note_last);
         assert_eq!(note.note, 4);
+    }
+}
+
+#[cfg(test)]
+mod sub_log_tests {
+    use super::*;
+
+    fn line(role: &str, id: &str, stop: Option<&str>, block: serde_json::Value) -> String {
+        serde_json::json!({"message": {"role": role, "id": id, "stop_reason": stop, "content": [block]}})
+            .to_string()
+    }
+
+    /// Calls are counted once each, and the subagent is done only when its
+    /// last message is a reply that ended its turn. That reply is the report.
+    #[test]
+    fn a_subagent_log_says_how_far_it_got() {
+        let dir = std::env::temp_dir().join(format!("tide-sublog-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let p = dir.join("agent.jsonl");
+        let call = serde_json::json!({"type": "tool_use", "id": "c1"});
+        let mut body = vec![
+            line("assistant", "m1", Some("tool_use"), call.clone()),
+            line("assistant", "m1", Some("tool_use"), call),
+            line("user", "", None, serde_json::json!({"type": "tool_result"})),
+            r#"{"type":"api-request"}"#.to_string(),
+        ];
+        std::fs::write(&p, body.join("\n")).unwrap();
+        let b = read_sub_log(p.to_str().unwrap());
+        assert_eq!(b.steps, 1);
+        assert!(!b.done);
+        body.push(line(
+            "assistant",
+            "m2",
+            Some("end_turn"),
+            serde_json::json!({"type": "text", "text": "All fixed."}),
+        ));
+        body.push(r#"{"attachment":{"hookEvent":"SubagentStop"}}"#.to_string());
+        std::fs::write(&p, body.join("\n")).unwrap();
+        let b = read_sub_log(p.to_str().unwrap());
+        assert!(b.done);
+        assert_eq!(b.report, "All fixed.");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
