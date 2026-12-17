@@ -203,6 +203,8 @@ enum AgentMsg {
         status: String,
         detail: String,
         started: std::time::Instant,
+        /// Whether this call starts a subagent, or was made by one.
+        sub: acp::Sub,
     },
 }
 
@@ -33166,6 +33168,7 @@ impl Storm {
                     status: "failed".into(),
                     detail: String::new(),
                     started: std::time::Instant::now(),
+                    sub: acp::Sub::default(),
                 }),
             }
         }
@@ -33300,6 +33303,7 @@ impl Storm {
                 title,
                 status,
                 detail,
+                sub,
             } => {
                 let detail = tool_note(&detail);
                 self.agent_cur = None; // text after a tool call starts a fresh bubble
@@ -33310,6 +33314,7 @@ impl Storm {
                     status,
                     detail,
                     started: std::time::Instant::now(),
+                    sub,
                 });
             }
             ToolUpdate {
@@ -33317,6 +33322,7 @@ impl Storm {
                 title,
                 status,
                 detail,
+                sub,
             } => {
                 for m in self.agent_msgs.iter_mut() {
                     if let AgentMsg::Tool {
@@ -33324,12 +33330,14 @@ impl Storm {
                         title: t,
                         status: st,
                         detail: d,
+                        sub: was,
                         ..
                     } = m
                     {
                         if *mid != id {
                             continue;
                         }
+                        was.merge(&sub);
                         if let Some(status) = &status {
                             *st = status.clone();
                         }
@@ -33400,6 +33408,7 @@ impl Storm {
                     status: "failed".into(),
                     detail: String::new(),
                     started: std::time::Instant::now(),
+                    sub: acp::Sub::default(),
                 });
             }
         }
@@ -38277,15 +38286,64 @@ impl Storm {
             }
             // a tool call opens on a click and shuts on the next one. The
             // whole row is the target: there is nothing else in it to hit
-            if let AgentMsg::Tool { id, .. } = m {
+            if let AgentMsg::Tool {
+                id, status, sub, ..
+            } = m
+            {
                 let key = id.clone();
                 let open = this.tool_open.contains(&key);
-                return div()
-                    .id(("tool-row", ix))
-                    .px_3()
-                    .py_1()
-                    .cursor_pointer()
-                    .child(render_agent_msg(m, ix, this.shot_width(), open))
+                // a subagent's call is the head of its card, and the calls it
+                // made hang off the same bar, so its work reads as one block
+                // and its colour says how it is going
+                let (body, bar) = if sub.agent {
+                    let steps = this
+                        .agent_msgs
+                        .iter()
+                        .filter(|o| {
+                            matches!(o, AgentMsg::Tool { sub: s, .. }
+                                if s.parent.as_deref() == Some(id.as_str()))
+                        })
+                        .count();
+                    (
+                        render_sub_head(m, steps, this.agent_spin, open).into_any_element(),
+                        Some(sub_color(status)),
+                    )
+                } else if let Some(p) = &sub.parent {
+                    let color = this
+                        .agent_msgs
+                        .iter()
+                        .find_map(|o| match o {
+                            AgentMsg::Tool { id, status, .. } if id == p => Some(sub_color(status)),
+                            _ => None,
+                        })
+                        .unwrap_or(ACCENT);
+                    (
+                        div()
+                            .pl(px(14.))
+                            .child(render_agent_msg(m, ix, this.shot_width(), open))
+                            .into_any_element(),
+                        Some(color),
+                    )
+                } else {
+                    (
+                        render_agent_msg(m, ix, this.shot_width(), open).into_any_element(),
+                        None,
+                    )
+                };
+                let row = div().id(("tool-row", ix)).px_3().cursor_pointer();
+                let row = match bar {
+                    // no gap between rows, so the bar runs unbroken down the card
+                    Some(c) => row.child(
+                        div()
+                            .py_1()
+                            .pl_2()
+                            .border_l_2()
+                            .border_color(rgb(c))
+                            .child(body),
+                    ),
+                    None => row.py_1().child(body),
+                };
+                return row
                     .on_click(cx.listener(move |this, _e, _w, cx| {
                         if !this.tool_open.remove(&key) {
                             this.tool_open.insert(key.clone());
@@ -40497,6 +40555,112 @@ fn user_images(imgs: &[SentImage], ix: usize) -> Option<impl IntoElement> {
         );
     }
     Some(row)
+}
+
+/// The colour of a subagent's bar: blue while it works, green when it is
+/// done, red when it failed or was called off.
+fn sub_color(status: &str) -> u32 {
+    match status {
+        "completed" => GIT_NEW,
+        "failed" | "cancelled" => GIT_DELETED,
+        _ => ACCENT,
+    }
+}
+
+/// The head of a subagent's card: that it is one, what it was asked to do, on
+/// which model, how many steps it has taken. Under it, while it runs, the
+/// start of its brief; once it is done, the start of its report. Open, more
+/// of either.
+fn render_sub_head(m: &AgentMsg, steps: usize, spin: usize, open: bool) -> impl IntoElement {
+    const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    let AgentMsg::Tool {
+        title,
+        status,
+        detail,
+        started,
+        sub,
+        ..
+    } = m
+    else {
+        return div().into_any_element();
+    };
+    let running = matches!(status.as_str(), "pending" | "in_progress");
+    let color = sub_color(status);
+    let (glyph, state) = match status.as_str() {
+        "completed" => ("✓", "done"),
+        "failed" => ("✕", "failed"),
+        "cancelled" => ("✕", "stopped"),
+        _ => (SPIN[spin % SPIN.len()], "working"),
+    };
+    let mut label = "Subagent".to_string();
+    if let Some(k) = sub.kind.as_deref().filter(|k| *k != "general-purpose") {
+        label.push_str(&format!(" · {k}"));
+    }
+    if let Some(model) = &sub.model {
+        label.push_str(&format!(" · {model}"));
+    }
+    let mut facts = format!(
+        "{state}  ·  {steps} step{}",
+        if steps == 1 { "" } else { "s" }
+    );
+    if running {
+        facts.push_str(&format!("  ·  {}", human_secs(started.elapsed().as_secs())));
+    }
+    let lines: Vec<&str> = detail.lines().filter(|l| !l.trim().is_empty()).collect();
+    let note = match open {
+        true => lines.join("\n"),
+        false => lines.first().copied().unwrap_or_default().to_string(),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .text_size(px(12.))
+                .child(div().flex_shrink_0().text_color(rgb(color)).child(glyph))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(color))
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .flex_grow(1.0)
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_color(rgb(TEXT))
+                        .child(title.trim().lines().next().unwrap_or_default().to_string()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(11.))
+                        .text_color(rgb(LINE_NUMBER))
+                        .child(facts),
+                ),
+        )
+        .when(!note.is_empty(), |d| {
+            d.child(
+                div()
+                    .pl(px(18.))
+                    .text_size(px(11.5))
+                    .text_color(rgb(if status == "failed" {
+                        GIT_DELETED
+                    } else {
+                        MUTED
+                    }))
+                    .when(!open, |d| d.truncate())
+                    .child(note),
+            )
+        })
+        .into_any_element()
 }
 
 fn render_agent_msg(m: &AgentMsg, ix: usize, shot_w: f32, open: bool) -> impl IntoElement {
@@ -56238,6 +56402,7 @@ mod waiting_tests {
             started: Instant::now()
                 .checked_sub(Duration::from_secs(ago))
                 .unwrap(),
+            sub: acp::Sub::default(),
         }
     }
 

@@ -87,6 +87,70 @@ pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
 }
 
 /// One thing that happened in the agent conversation, drained by the UI poll.
+/// What a tool call has to do with subagents, read off the adapter's
+/// `_meta.claudeCode` and the call's input. A call that starts one is
+/// `agent`; a call a subagent made names the call that started it in
+/// `parent`. Both empty for the main agent's ordinary calls.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sub {
+    pub agent: bool,
+    pub parent: Option<String>,
+    /// The model the subagent was asked to run on (`sonnet`, `haiku`). `None`
+    /// when the call didn't say, and the subagent runs on the main one's.
+    pub model: Option<String>,
+    /// Its `subagent_type` (`Explore`, `general-purpose`).
+    pub kind: Option<String>,
+}
+
+impl Sub {
+    /// Fold what a later update learned into what is already known. An update
+    /// resends only what changed, so a missing field keeps its value.
+    pub fn merge(&mut self, more: &Sub) {
+        self.agent |= more.agent;
+        if more.parent.is_some() {
+            self.parent = more.parent.clone();
+        }
+        if more.model.is_some() {
+            self.model = more.model.clone();
+        }
+        if more.kind.is_some() {
+            self.kind = more.kind.clone();
+        }
+    }
+}
+
+fn sub_of(update: &Value) -> Sub {
+    let meta = update.get("_meta").and_then(|m| m.get("claudeCode"));
+    let input = update.get("rawInput");
+    let text = |v: Option<&Value>, k: &str| {
+        v.and_then(|v| v.get(k))
+            .and_then(|s| s.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let kind = text(input, "subagent_type");
+    let agent = matches!(
+        meta.and_then(|m| m.get("toolName"))
+            .and_then(|s| s.as_str()),
+        Some("Agent" | "Task")
+    ) || kind.is_some();
+    Sub {
+        agent,
+        parent: text(meta, "parentToolUseId"),
+        model: if agent { text(input, "model") } else { None },
+        kind,
+    }
+}
+
+/// Whether an update came from inside a subagent rather than the main agent.
+fn from_subagent(update: &Value) -> bool {
+    update
+        .get("_meta")
+        .and_then(|m| m.get("claudeCode"))
+        .and_then(|m| m.get("parentToolUseId"))
+        .is_some_and(|p| p.is_string())
+}
+
 pub enum AcpEvent {
     /// Session established; the client is now accepting prompts.
     Ready,
@@ -102,6 +166,7 @@ pub enum AcpEvent {
         title: String,
         status: String,
         detail: String,
+        sub: Sub,
     },
     /// A tool call changed. Every field is optional: the adapter announces a
     /// call the moment it sees one, while the tool's input is still streaming,
@@ -112,6 +177,7 @@ pub enum AcpEvent {
         title: Option<String>,
         status: Option<String>,
         detail: Option<String>,
+        sub: Sub,
     },
     /// The current prompt turn finished.
     TurnEnd,
@@ -752,6 +818,11 @@ impl Acp {
             .get("sessionUpdate")
             .and_then(|s| s.as_str())
             .unwrap_or("");
+        // a subagent's own words are its working notes; what it found comes
+        // back as its call's result, which its card shows
+        if matches!(kind, "agent_message_chunk" | "agent_thought_chunk") && from_subagent(update) {
+            return;
+        }
         match kind {
             "agent_message_chunk" => {
                 if let Some(t) = update.get("content").and_then(text_of) {
@@ -789,6 +860,7 @@ impl Acp {
                     title,
                     status,
                     detail,
+                    sub: sub_of(update),
                 });
             }
             "user_message_chunk" => {
@@ -834,6 +906,7 @@ impl Acp {
                         .and_then(|s| s.as_str())
                         .map(|s| s.to_string()),
                     detail: tool_text(update),
+                    sub: sub_of(update),
                 });
             }
             // available_commands_update / plan / others: ignored for now.
@@ -1114,5 +1187,46 @@ mod tests {
         assert_eq!(base64(b"foob"), "Zm9vYg==");
         // bytes above 0x7f must not sign-extend
         assert_eq!(base64(&[0xff, 0xfe, 0xfd]), "//79");
+    }
+}
+
+#[cfg(test)]
+mod sub_tests {
+    use super::*;
+
+    #[test]
+    fn a_subagent_call_and_its_steps_are_told_apart() {
+        let start = json!({
+            "toolCallId": "t1",
+            "_meta": {"claudeCode": {"toolName": "Agent"}},
+            "rawInput": {"description": "Fix build", "model": "sonnet", "subagent_type": "general-purpose"}
+        });
+        let s = sub_of(&start);
+        assert!(s.agent);
+        assert_eq!(s.model.as_deref(), Some("sonnet"));
+        assert_eq!(s.parent, None);
+        let step = json!({
+            "toolCallId": "t2",
+            "_meta": {"claudeCode": {"toolName": "Bash", "parentToolUseId": "t1"}},
+            "rawInput": {"command": "cargo build", "model": "not a subagent's"}
+        });
+        let s = sub_of(&step);
+        assert!(!s.agent);
+        assert_eq!(s.parent.as_deref(), Some("t1"));
+        assert_eq!(s.model, None);
+        assert!(from_subagent(&step));
+        assert_eq!(sub_of(&json!({"toolCallId": "t3"})), Sub::default());
+    }
+
+    #[test]
+    fn an_update_keeps_what_it_does_not_resend() {
+        let mut s = Sub {
+            agent: true,
+            model: Some("haiku".into()),
+            ..Default::default()
+        };
+        s.merge(&Sub::default());
+        assert!(s.agent);
+        assert_eq!(s.model.as_deref(), Some("haiku"));
     }
 }
