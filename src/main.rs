@@ -24168,12 +24168,12 @@ impl Storm {
                             .text_color(rgb(LINE_NUMBER))
                             .child(match span {
                                 TokenSpan::Window => {
-                                    "weighted at the published ratios: cache reads count a tenth, \
+                                    "weighted at the published ratios: cache reads count a twentieth, \
                                  cache writes a quarter over input, output five times it  \u{b7}  \
                                  counted by the hour, so it starts at the nearest one"
                                 }
                                 _ => {
-                                    "weighted at the published ratios: cache reads count a tenth, \
+                                    "weighted at the published ratios: cache reads count a twentieth, \
                                  cache writes a quarter over input, output five times it"
                                 }
                             }),
@@ -50968,7 +50968,7 @@ fn print_spend(span: TokenSpan) {
     // that gets pasted somewhere else to be read, so it carries its own key
     for line in [
         "",
-        "  weighted = in + 1.25 x cache written + 0.1 x cache read + 5 x out, at the",
+        "  weighted = in + 1.25 x cache written + 0.05 x cache read + 5 x out, at the",
         "  published price ratios. An estimate of what a stretch of work was worth,",
         "  not a bill.",
         "",

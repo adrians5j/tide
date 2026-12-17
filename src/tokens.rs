@@ -45,11 +45,11 @@ impl Use {
     }
 
     /// One number to sort and draw by, at the published price ratios: cache
-    /// reads a tenth of input, cache writes a quarter above it, output five
+    /// reads a twentieth of input, cache writes a quarter above it, output five
     /// times it. An estimate of what a stretch of work was worth, not a bill,
     /// and not what the plan's own meter counts.
     pub fn weighted(&self) -> u64 {
-        self.input + self.cache_write * 5 / 4 + self.cache_read / 10 + self.output * 5
+        self.input + self.cache_write * 5 / 4 + self.cache_read / 20 + self.output * 5
     }
 
     /// Everything the model read for one request: the fresh part, the part
@@ -956,7 +956,7 @@ mod tests {
             calls: 1,
         };
         assert_eq!(u.tokens(), 1300);
-        assert_eq!(u.weighted(), 100 + 125 + 100 + 500);
+        assert_eq!(u.weighted(), 100 + 125 + 50 + 500);
         assert!(Use::default().is_empty());
     }
 
