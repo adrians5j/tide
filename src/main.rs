@@ -9878,6 +9878,20 @@ fn dir_tail(dir: &str, parts: usize) -> String {
     format!("…/{}", all[all.len() - parts..].join("/"))
 }
 
+/// What "back up" writes, for when plainer words are not enough because the
+/// reader is missing what came before: the problem, the pieces, the terms.
+const BACKUP_NOTE: &str = "I don't have the background to follow this. Take \
+     it a few steps back before you explain this step. What is this part of the \
+     code for, and what problem does it solve? What are the pieces involved, and \
+     how do they fit together? Define every term or name I'd need, in a line \
+     each. Then explain this step again in plain words, building on that. \
+     Assume I'm new to this area of the code.";
+const SLIDE_BACKUP_NOTE: &str = "I don't have the background to follow this \
+     slide. Take it a few steps back: what part of the system is this about, \
+     what problem does it solve, and what are the pieces involved? Define every \
+     term or name I'd need, in a line each. Then say what the slide means again \
+     in plain words, building on that. Assume I'm new to this area of the code.";
+
 /// What the clarify button writes. It is the note that gets typed out most
 /// often on a walk, and typing it twenty times is twenty chances to say it
 /// less clearly than this.
@@ -32325,6 +32339,29 @@ impl Storm {
                                     this.tour_ask.set(CLARIFY_NOTE.to_string());
                                     this.ask_about_stop(window, cx);
                                 })),
+                        )
+                        .child(
+                            div()
+                                .id("card-backup")
+                                .flex_shrink_0()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded_md()
+                                .cursor_pointer()
+                                .text_size(px(11.))
+                                .border_1()
+                                .border_color(rgb(BORDER))
+                                .text_color(rgb(MUTED))
+                                .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                                .child("back up")
+                                .tooltip(tip(
+                                    "Lost? Ask for the background first: what this code is \
+                                     for, the pieces, the terms. Then this step again",
+                                ))
+                                .on_click(cx.listener(|this, _e, window, cx| {
+                                    this.tour_ask.set(BACKUP_NOTE.to_string());
+                                    this.ask_about_stop(window, cx);
+                                })),
                         ),
                 )
                 // the same grip the comment box has: the bottom edge makes the
@@ -45500,6 +45537,16 @@ impl Storm {
                 this.brief_ask.set(SLIDE_CLARIFY_NOTE.to_string());
                 this.ask_about_slide(ix, cx);
             }));
+        let backup = chip("brief-backup", "back up")
+            .tooltip(tip(
+                "Lost? Ask for the background first: what this is about, the pieces, \
+                 the terms. Then this slide again",
+            ))
+            .on_click(cx.listener(move |this, _e, _w, cx| {
+                this.brief_ask_at = Some(ix);
+                this.brief_ask.set(SLIDE_BACKUP_NOTE.to_string());
+                this.ask_about_slide(ix, cx);
+            }));
         // the key is on the button, not only in the tooltip: ⌘↩ is what you
         // press after typing, and a hint you have to hover to find is one you
         // read once and then forget
@@ -45583,7 +45630,8 @@ impl Storm {
                         .gap_1p5()
                         .child(div().flex_grow(1.0))
                         .child(send)
-                        .child(clarify),
+                        .child(clarify)
+                        .child(backup),
                 )
         } else {
             box_.child(
@@ -45600,7 +45648,8 @@ impl Storm {
                             .text_color(rgb(LINE_NUMBER))
                             .child("Ask about this slide…  ⌘↩"),
                     )
-                    .child(clarify),
+                    .child(clarify)
+                    .child(backup),
             )
         };
         // The shape the slide's prose and `brief_thread` are both drawn in:
@@ -54646,6 +54695,8 @@ mod tour_group_tests {
     fn clarify_asks_for_something() {
         assert!(CLARIFY_NOTE.contains("isn't clear"));
         assert!(CLARIFY_NOTE.contains("plainer terms"));
+        assert!(BACKUP_NOTE.contains("few steps back"));
+        assert!(SLIDE_BACKUP_NOTE.contains("few steps back"));
         assert!(
             !CLARIFY_NOTE.contains("  "),
             "no double spaces from the line continuations"
