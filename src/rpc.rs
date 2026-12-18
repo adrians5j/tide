@@ -168,6 +168,182 @@ pub struct Summary {
     pub text: String,
     /// Which conversation's agent posted it. See `Shot::from`.
     pub from: String,
+    /// Set when this came from `/explain` rather than `/summary`. The two
+    /// arrive and land the same way, so they share a queue.
+    pub explain: Option<Explain>,
+}
+
+/// An explanation of a change, posted to `/explain`: a short message from a
+/// senior developer to a teammate, drawn as a chat card.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Explain {
+    /// Posting again with the same id replaces the card. TIDE makes one up
+    /// when the agent sends none.
+    pub id: String,
+    pub pr: Option<u64>,
+    /// The style's slug, as in the voices file. `slack-teammate` by default.
+    pub voice: String,
+    /// The name on the message. Always drawn with "style of" beside it.
+    pub author: String,
+    pub title: String,
+    pub sections: Vec<ExplainSection>,
+    pub tldr: String,
+    /// Unix seconds it arrived. TIDE writes it; the agent never sends it.
+    pub at: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExplainSection {
+    pub label: String,
+    /// Markdown.
+    pub text: String,
+    pub code: Option<ExplainCode>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ExplainCode {
+    pub lang: String,
+    /// `path:line`, drawn as a link under the block. May be empty.
+    pub file: String,
+    pub source: String,
+}
+
+impl Explain {
+    /// The shape it is posted in, which is also the shape TIDE keeps it in.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "id": self.id,
+            "pr": self.pr,
+            "voice": self.voice,
+            "author": self.author,
+            "title": self.title,
+            "tldr": self.tldr,
+            "at": self.at,
+            "sections": self.sections.iter().map(|x| {
+                let mut o = serde_json::json!({ "label": x.label, "text": x.text });
+                if let Some(c) = &x.code {
+                    o["code"] = serde_json::json!({
+                        "lang": c.lang, "file": c.file, "source": c.source,
+                    });
+                }
+                o
+            }).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Slack's own markup: `*bold*`, and code in triple backticks.
+    pub fn to_slack(&self) -> String {
+        let mut out = String::new();
+        if !self.title.is_empty() {
+            out.push_str(&format!("*{}*\n\n", self.title));
+        }
+        for x in &self.sections {
+            out.push_str(&format!("*{}:* {}\n", x.label, md_to_slack(&x.text)));
+            if let Some(c) = &x.code {
+                out.push_str(&format!("```\n{}\n```\n", c.source.trim_end()));
+                if !c.file.is_empty() {
+                    out.push_str(&format!("`{}`\n", c.file));
+                }
+            }
+            out.push('\n');
+        }
+        if !self.tldr.is_empty() {
+            out.push_str(&format!("*tl;dr:* {}\n", md_to_slack(&self.tldr)));
+        }
+        out.trim_end().to_string()
+    }
+
+    /// The same message as plain markdown.
+    pub fn to_markdown(&self) -> String {
+        let mut out = String::new();
+        if !self.title.is_empty() {
+            out.push_str(&format!("### {}\n\n", self.title));
+        }
+        for x in &self.sections {
+            out.push_str(&format!("**{}:** {}\n", x.label, x.text));
+            if let Some(c) = &x.code {
+                out.push_str(&format!("\n```{}\n{}\n```\n", c.lang, c.source.trim_end()));
+                if !c.file.is_empty() {
+                    out.push_str(&format!("`{}`\n", c.file));
+                }
+            }
+            out.push('\n');
+        }
+        if !self.tldr.is_empty() {
+            out.push_str(&format!("**tl;dr:** {}\n", self.tldr));
+        }
+        out.trim_end().to_string()
+    }
+}
+
+/// Markdown's `**bold**` is Slack's `*bold*`. Code spans and fences are the
+/// same in both, so that is all there is to change.
+fn md_to_slack(s: &str) -> String {
+    s.replace("**", "*")
+}
+
+/// Read an explanation from its JSON. `None` when it has no sections, which
+/// is the one part it can't be drawn without.
+pub fn parse_explain(v: &serde_json::Value) -> Option<Explain> {
+    let clean = |s: &str, cap: usize| -> String {
+        s.chars()
+            .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+            .take(cap)
+            .collect::<String>()
+            .trim()
+            .to_string()
+    };
+    let st = |o: &serde_json::Value, k: &str, cap: usize| -> String {
+        clean(o.get(k).and_then(|x| x.as_str()).unwrap_or(""), cap)
+    };
+    let sections: Vec<ExplainSection> = v
+        .get("sections")?
+        .as_array()?
+        .iter()
+        .take(8)
+        .filter_map(|x| {
+            let text = st(x, "text", 3000);
+            let code = x.get("code").filter(|c| c.is_object()).and_then(|c| {
+                let source = c
+                    .get("source")
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.chars().take(4000).collect::<String>())
+                    .unwrap_or_default();
+                (!source.trim().is_empty()).then(|| ExplainCode {
+                    lang: st(c, "lang", 20),
+                    file: st(c, "file", 300),
+                    source: source.trim_matches('\n').to_string(),
+                })
+            });
+            (!text.is_empty() || code.is_some()).then(|| ExplainSection {
+                label: st(x, "label", 60).to_lowercase(),
+                text,
+                code,
+            })
+        })
+        .collect();
+    if sections.is_empty() {
+        return None;
+    }
+    let pr = match v.get("pr") {
+        Some(serde_json::Value::Number(n)) => n.as_u64(),
+        Some(serde_json::Value::String(s)) => s.trim().trim_start_matches('#').parse().ok(),
+        _ => None,
+    };
+    let voice = match st(v, "voice", 40) {
+        x if x.is_empty() => "slack-teammate".to_string(),
+        x => x.to_lowercase(),
+    };
+    Some(Explain {
+        id: st(v, "id", 80),
+        pr,
+        voice,
+        author: st(v, "author", 60),
+        title: st(v, "title", 160),
+        sections,
+        tldr: st(v, "tldr", 600),
+        at: v.get("at").and_then(|x| x.as_u64()).unwrap_or(0),
+    })
 }
 
 /// A task an agent filed on the todo list.
@@ -326,6 +502,9 @@ pub struct Brief {
     /// Slides you have read, by index. Written into the copy TIDE keeps, the
     /// same bargain as `made` and `oid`: the agent never sends it.
     pub read: Vec<usize>,
+    /// The same change told as a short chat message, drawn under the short
+    /// version. Written with the brief, in the `lee-robinson` voice.
+    pub explain: Option<Explain>,
 }
 
 /// A name proposed for the workspace.
@@ -754,6 +933,47 @@ fn handle(
         respond(&mut stream, 200, "{\"ok\":true}");
         return;
     }
+    // a change told as a chat message from a teammate
+    if path == "/explain" {
+        let parsed = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| parse_explain(&v));
+        let Some(mut ex) = parsed else {
+            respond(
+                &mut stream,
+                400,
+                "{\"error\":\"want {\\\"sections\\\":[{\\\"label\\\":\\\"the bug\\\",\\\"text\\\":\\\"...\\\"}]}\"}",
+            );
+            return;
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if ex.id.is_empty() {
+            ex.id = format!("ex-{now}-{}", ex.sections.len());
+        }
+        ex.at = now;
+        let id = ex.id.clone();
+        if let Ok(mut q) = summaries.lock() {
+            if q.len() > 32 {
+                q.remove(0);
+            }
+            q.push(Summary {
+                title: ex.title.clone(),
+                text: String::new(),
+                from: from.clone(),
+                explain: Some(ex),
+            });
+        }
+        dirty.store(true, Ordering::Relaxed);
+        respond(
+            &mut stream,
+            200,
+            &serde_json::json!({ "ok": true, "id": id }).to_string(),
+        );
+        return;
+    }
     // the closing word on a job TIDE handed over
     if path == "/summary" {
         // not `parse_field`: that caps at 120 characters and strips newlines,
@@ -793,6 +1013,7 @@ fn handle(
                 title,
                 text,
                 from: from.clone(),
+                explain: None,
             });
         }
         dirty.store(true, Ordering::Relaxed);
@@ -1435,6 +1656,7 @@ pub fn parse_brief(body: &str) -> Option<Brief> {
         oid: clean(v.get("oid").and_then(|x| x.as_str()).unwrap_or(""), 40),
         raw: body.to_string(),
         read,
+        explain: v.get("explain").and_then(parse_explain),
     })
 }
 
@@ -3240,6 +3462,36 @@ mod tests {
         assert_eq!(back.slides.len(), 1);
         // read back sorted, with duplicates and slides that aren't there dropped
         assert_eq!(back.read, vec![0]);
+    }
+
+    #[test]
+    fn an_explanation_comes_through_whole() {
+        let s = Server::start("tok".into()).unwrap();
+        let body = r#"{"pr":6462,"voice":"lee-robinson","author":"Lee Robinson",
+            "title":"Avatar shared","sections":[
+            {"label":"The Bug","text":"Anna is in **two** tenants."},
+            {"label":"the fix","text":"Keep it.","code":{"lang":"ts",
+              "file":"a/b.ts:23","source":"return ok();"}}],
+            "tldr":"Check first."}"#;
+        let got = post(s.port, "/explain", Some("tok"), body);
+        assert!(got.starts_with("HTTP/1.1 200"), "{got}");
+        assert!(got.contains("\"id\":\"ex-"), "{got}");
+        let q = s.drain_summaries();
+        let ex = q[0].explain.clone().unwrap();
+        assert_eq!(ex.sections[0].label, "the bug");
+        assert_eq!(ex.sections[1].code.as_ref().unwrap().file, "a/b.ts:23");
+        assert!(ex.at > 0);
+        let slack = ex.to_slack();
+        assert!(
+            slack.contains("*the bug:* Anna is in *two* tenants."),
+            "{slack}"
+        );
+        assert!(slack.contains("```\nreturn ok();\n```"), "{slack}");
+        // it reads back the way it was kept
+        assert_eq!(parse_explain(&ex.to_json()), Some(ex));
+        assert!(
+            post(s.port, "/explain", Some("tok"), "{\"sections\":[]}").starts_with("HTTP/1.1 400")
+        );
     }
 
     /// A summary comes back as markdown, so it keeps its line breaks where the

@@ -175,6 +175,8 @@ enum AgentMsg {
     /// The agent's closing word on a job TIDE handed it — the answer to "so what
     /// happened?", drawn as a card instead of being the tail of a long turn.
     Summary { title: String, text: String },
+    /// A change told as a chat message from a teammate, posted to `/explain`.
+    Explain(rpc::Explain),
     /// A picture the agent put on screen: a browser screenshot, with its note.
     /// `dims` is the picture's own size in pixels, so its frame can be worked
     /// out exactly rather than left to a layout rule to approximate.
@@ -632,6 +634,37 @@ fn is_test_path(p: &Path) -> bool {
         || stem.ends_with("_test")
         || stem.ends_with("_spec")
         || (stem.starts_with("test_") && name.ends_with(".py"))
+}
+
+#[cfg(test)]
+mod explain_tests {
+    use super::*;
+
+    #[test]
+    fn the_voices_file_lists_its_headings() {
+        let v = parse_voices(DEFAULT_VOICES);
+        assert_eq!(v[0], ("slack-teammate".into(), "Slack teammate".into()));
+        assert!(v.iter().any(|(s, n)| s == "lee-robinson" && n == "Lee Robinson"));
+        assert_eq!(v.len(), 7);
+        assert_eq!(parse_voices("## pirate\nArr."), [("pirate".into(), "pirate".into())]);
+    }
+
+    #[test]
+    fn the_small_helpers() {
+        assert_eq!(initials_of("Lee Robinson"), "LR");
+        assert_eq!(initials_of("Kent C. Dodds"), "KC");
+        assert_eq!(split_file_line("a/b.ts:23"), ("a/b.ts".into(), 23));
+        assert_eq!(split_file_line("a/b.ts"), ("a/b.ts".into(), 0));
+    }
+
+    #[test]
+    fn the_agent_is_told_about_explain() {
+        let b = Storm::tide_briefing_body();
+        assert!(b.contains("$TIDE_RPC/explain"), "{b}");
+        assert!(b.contains("{\"pr\":6462,"), "{b}");
+        let spec = brief_spec(7);
+        assert!(spec.contains("\"explain\":{\"voice\":\"lee-robinson\""), "{spec}");
+    }
 }
 
 #[cfg(test)]
@@ -6034,6 +6067,140 @@ fn brief_cached(number: u64) -> Option<Brief> {
     Some(brief_from(rpc::parse_brief(&raw)?))
 }
 
+/// Where this workspace's explanations are kept, newest last. One file per
+/// workspace, like the tour, so the PR pane can list them after a restart.
+fn explain_path(root: &Path) -> Option<PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    Some(PathBuf::from(home).join(format!(
+        ".config/tide/explain/{}.json",
+        usage::project_slug(root)
+    )))
+}
+
+fn load_explains(root: &Path) -> Vec<rpc::Explain> {
+    let Some(raw) = explain_path(root).and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<serde_json::Value>(&raw)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(rpc::parse_explain)
+        .collect()
+}
+
+fn save_explains(root: &Path, list: &[rpc::Explain]) {
+    let Some(path) = explain_path(root) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let all: Vec<serde_json::Value> = list.iter().map(rpc::Explain::to_json).collect();
+    if let Ok(raw) = serde_json::to_string_pretty(&all) {
+        let _ = std::fs::write(path, raw);
+    }
+}
+
+/// The voices an explanation can be written in. A file of its own, so a new
+/// one is a few lines of text rather than a rebuild. The agent reads it too.
+fn voices_path() -> Option<PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    Some(PathBuf::from(home).join(".config/tide/voices.md"))
+}
+
+const DEFAULT_VOICES: &str = "# Voices for Explain
+
+Each `## slug: Name` heading is one voice. The text under it is the style guide
+the agent reads before it writes. Add a voice by adding a heading. A voice is a
+style, never an impersonation: no made-up quotes, and never \"X wrote this\".
+
+## slack-teammate: Slack teammate
+Casual, short lines. Start with the bug the user sees. One concrete example, one
+code snippet, one thing to watch, then the tl;dr.
+
+## lee-robinson: Lee Robinson
+Practical and focused on shipping. Start from what the user sees. Show the
+smallest code that explains the fix. Skip theory. End with a takeaway.
+
+## kent-c-dodds: Kent C. Dodds
+Testing first. Show the test that fails on the old code. Say why it checks
+outcomes rather than implementation details. Cover the edge cases. Mention AHA
+(Avoid Hasty Abstractions) when the change adds an abstraction.
+
+## uncle-bob: Uncle Bob
+Structure first. Name the business rule and ask where it lives. Talk about single
+responsibility, dependency inversion and duplicated policy. End with honest
+pushback.
+
+## dan-abramov: Dan Abramov
+Mental model first. Build the idea step by step from a small example, and say why
+it works.
+
+## julia-evans: Julia Evans
+Curious and plain. Ask the basic question out loud and answer it with a tiny
+example.
+
+## teacher: Teacher
+A concrete example, then the model, then the bug, then the fix, then the general
+lesson.
+";
+
+/// `(slug, name)` for every `## slug: Name` heading.
+fn parse_voices(raw: &str) -> Vec<(String, String)> {
+    raw.lines()
+        .filter_map(|l| l.strip_prefix("## "))
+        .map(|h| match h.split_once(':') {
+            Some((slug, name)) => (slug.trim().to_lowercase(), name.trim().to_string()),
+            None => (h.trim().to_lowercase(), h.trim().to_string()),
+        })
+        .filter(|(slug, _)| !slug.is_empty())
+        .collect()
+}
+
+/// The voices on file, writing the starting set the first time.
+fn load_voices() -> Vec<(String, String)> {
+    let Some(path) = voices_path() else {
+        return parse_voices(DEFAULT_VOICES);
+    };
+    if !path.exists() {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(&path, DEFAULT_VOICES);
+    }
+    parse_voices(&std::fs::read_to_string(&path).unwrap_or_else(|_| DEFAULT_VOICES.into()))
+}
+
+/// "LR" for "Lee Robinson", for the avatar circle.
+fn initials_of(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+/// `path/File.ts:23` as the path and the line. No line is line 0.
+fn split_file_line(s: &str) -> (String, usize) {
+    match s.rsplit_once(':') {
+        Some((p, n)) if n.trim().parse::<usize>().is_ok() => {
+            (p.to_string(), n.trim().parse().unwrap_or(0))
+        }
+        _ => (s.to_string(), 0),
+    }
+}
+
+/// What every explain request ends with: where to post and which voice.
+fn explain_ask(what: &str, voice: &str) -> String {
+    format!(
+        "Explain {what}. Use the `{voice}` voice from ~/.config/tide/voices.md \
+         and post it to `$TIDE_RPC/explain` as your briefing says. Then say in \
+         one line that it is up."
+    )
+}
+
 /// Where this workspace's tour is kept between runs.
 ///
 /// A tour used to live only as long as the app did, which made restarting TIDE
@@ -7149,7 +7316,18 @@ fn brief_spec(number: u64) -> String {
          it as `path/to/File.ts:84`, pointing at the line the box is named \
          after, and put one on every box that is really a place in the code — \
          seeing where a box lives is half of what the picture is for. Leave it \
-         off boxes that are ideas rather than code.\n\n"
+         off boxes that are ideas rather than code.\n\n\
+         Put `explain` on the brief as well: the same change told as a short \
+         chat message, in the `lee-robinson` voice from \
+         `~/.config/tide/voices.md`. It is the body `/explain` takes, as your \
+         briefing describes it, and TIDE draws it under `tldr`:\n\
+         \x20 \"explain\":{{\"voice\":\"lee-robinson\",\"author\":\"Lee Robinson\",\
+         \"title\":\"Tasks that die halfway get picked up\",\"sections\":[\
+         {{\"label\":\"the bug\",\"text\":\"…\"}},{{\"label\":\"the fix\",\
+         \"text\":\"…\",\"code\":{{\"lang\":\"ts\",\"file\":\"path/File.ts:23\",\
+         \"source\":\"…\"}}}},{{\"label\":\"one thing to watch\",\"text\":\"…\"}}],\
+         \"tldr\":\"…\"}}\n\
+         Don't post it to `/explain` separately.\n\n"
     )
 }
 
@@ -8211,6 +8389,9 @@ enum BranchAction {
 /// the source.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Cmd {
+    ExplainPr,
+    ExplainFile,
+    ExplainSelection,
     WipCommit,
     WipPush,
     OpenPr,
@@ -8310,6 +8491,9 @@ const PALETTE: &[(Cmd, &str, &str, &str)] = &[
         "",
     ),
     (Cmd::AgentBriefing, "Show the Agent Briefing", IC_GEAR, ""),
+    (Cmd::ExplainPr, "Explain this PR", IC_AGENT, ""),
+    (Cmd::ExplainFile, "Explain this file", IC_AGENT, ""),
+    (Cmd::ExplainSelection, "Explain selection", IC_AGENT, ""),
     (Cmd::PhoneLink, "Copy the Phone Link", IC_BROWSER, ""),
     (
         Cmd::PhoneLinkIp,
@@ -10421,6 +10605,8 @@ struct Brief {
     /// a brief written before this existed, and on one whose author skipped it.
     tldr: Vec<String>,
     slides: Vec<Slide>,
+    /// The change told as a chat message, drawn under the short version.
+    explain: Option<rpc::Explain>,
 }
 
 /// The files a diagram's boxes stand for, in the order they are drawn. The
@@ -10445,6 +10631,7 @@ fn brief_from(b: rpc::Brief) -> Brief {
         made: b.made,
         oid: b.oid,
         tldr: b.tldr,
+        explain: b.explain,
         slides: b
             .slides
             .into_iter()
@@ -11577,6 +11764,14 @@ struct Storm {
     agent_title: Option<String>, // the adapter's title for this session
     /// Tab names by session id, which win over the adapter's title.
     tab_names: HashMap<String, String>,
+    /// Every explanation posted in this workspace, oldest first, kept on disk.
+    explains: Vec<rpc::Explain>,
+    /// The card whose "Re-explain as…" list is open, by id.
+    explain_pick: Option<String>,
+    /// An explanation opened from the PR pane's list, by id.
+    explain_view: Option<String>,
+    /// The PR pane shows the explanations instead of the files.
+    pr_explain_tab: bool,
     /// The agent tab being renamed, by conversation index, while its prompt
     /// is open.
     tn_conv: Option<usize>,
@@ -12068,6 +12263,9 @@ impl Storm {
         // the tour this folder was on, and everything asked at its stops. A
         // tour is read over days and TIDE is restarted inside them, which
         // used to be a reason to put the restart off
+        let explains_at_open = load_explains(&root);
+        // written now, so the agent finds the file the first time it looks
+        let _ = load_voices();
         let (tour_at_open, stop_asks_at_open) = match load_tour_rec(&root) {
             Some((rec, asks)) => (Some(rec), asks),
             None => (None, HashMap::new()),
@@ -12393,6 +12591,10 @@ impl Storm {
             agent_brief_text: String::new(),
             agent_title: None,
             tab_names: load_tab_names(),
+            explains: explains_at_open,
+            explain_pick: None,
+            explain_view: None,
+            pr_explain_tab: false,
             tn_conv: None,
             tn_query: Field::default(),
             tn_focus: cx.focus_handle(),
@@ -13664,6 +13866,429 @@ impl Storm {
     /// Put a message in the transcript it belongs to: the live one, or a tab
     /// behind it. A tab's list is spliced up to its message count when you
     /// switch to it, so there is nothing else to keep in step here.
+    /// An explanation the agent posted. One with an id already on screen
+    /// replaces that card where it is; a new one goes on the end.
+    fn take_explain(&mut self, ex: rpc::Explain, at: Option<usize>, cx: &mut Context<Self>) {
+        fn swap(msgs: &mut [AgentMsg], ex: &rpc::Explain) -> bool {
+            for m in msgs.iter_mut() {
+                if let AgentMsg::Explain(old) = m {
+                    if old.id == ex.id {
+                        *old = ex.clone();
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        let replaced = swap(&mut self.agent_msgs, &ex)
+            || self.convs.iter_mut().any(|c| swap(&mut c.msgs, &ex));
+        match self.explains.iter_mut().find(|x| x.id == ex.id) {
+            Some(x) => *x = ex.clone(),
+            None => self.explains.push(ex.clone()),
+        }
+        save_explains(&self.root, &self.explains);
+        if !replaced {
+            if at.is_none() {
+                self.agent_cur = None;
+            }
+            self.push_to_conv(at, AgentMsg::Explain(ex), cx);
+        }
+        cx.notify();
+    }
+
+    /// Ask the agent for an explanation. `shown` is what the bubble says.
+    fn ask_explain(&mut self, prompt: String, shown: String, cx: &mut Context<Self>) {
+        self.agent_open = true;
+        self.send_agent_prompt_by(prompt, Some(shown), Sender::You, cx);
+    }
+
+    /// The pull request on this branch, or the branch itself when it has none.
+    fn explain_pr(&mut self, number: Option<u64>, cx: &mut Context<Self>) {
+        let number = number.or_else(|| self.pr_link.as_ref().map(|l| l.0));
+        let base = match self.pr_base.trim() {
+            "" => String::new(),
+            b => format!(" (its base is origin/{})", b.trim_start_matches("origin/")),
+        };
+        let (what, shown) = match number {
+            Some(n) => (format!("pull request #{n}{base}"), format!("Explain #{n}")),
+            None => (
+                format!("the changes on this branch{base}"),
+                "Explain this branch".to_string(),
+            ),
+        };
+        self.ask_explain(explain_ask(&what, "slack-teammate"), shown, cx);
+    }
+
+    fn explain_file(&mut self, selection: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            self.show_flash("Open a file to explain it", cx);
+            return;
+        };
+        let rel = self.rel(&tab.path);
+        let (a, b) = tab.editor.read(cx).selected_lines();
+        let (what, shown) = match selection {
+            true if b > a => (
+                format!("lines {a}-{b} of `{rel}`: what they do and why"),
+                format!("Explain {rel}:{a}-{b}"),
+            ),
+            true => (
+                format!("line {a} of `{rel}` and the code around it"),
+                format!("Explain {rel}:{a}"),
+            ),
+            false => (
+                format!("the file `{rel}`: what it is for and how it works"),
+                format!("Explain {rel}"),
+            ),
+        };
+        self.ask_explain(explain_ask(&what, "slack-teammate"), shown, cx);
+    }
+
+    /// The same explanation again, in another voice, as a new card.
+    fn reexplain(&mut self, ex: &rpc::Explain, slug: &str, name: &str, cx: &mut Context<Self>) {
+        let about = match (ex.pr, ex.title.is_empty()) {
+            (Some(n), false) => format!("#{n}, \"{}\"", ex.title),
+            (Some(n), true) => format!("#{n}"),
+            (None, false) => format!("\"{}\"", ex.title),
+            (None, true) => "the last explanation".to_string(),
+        };
+        let prompt = format!(
+            "Explain {about} again, as {name}. Same facts and the same example \
+             user, told in the `{slug}` voice from ~/.config/tide/voices.md. Post \
+             it to `$TIDE_RPC/explain` as a new card, with no id, and say in one \
+             line that it is up."
+        );
+        self.ask_explain(prompt, format!("Explain it again as {name}"), cx);
+    }
+
+    /// An explanation as a Slack message: the avatar, the name with "style
+    /// of" beside it so nobody takes it for a quote, the sections, the tl;dr,
+    /// and the three things you do with one.
+    fn explain_card(&self, ex: &rpc::Explain, cx: &mut Context<Self>) -> AnyElement {
+        let id = ex.id.clone();
+        let author = match ex.author.trim() {
+            "" => ex.voice.replace('-', " "),
+            a => a.to_string(),
+        };
+        let when = clock_label(ex.at as i64, tokens::local_offset());
+        let key = |what: &str| SharedString::from(format!("ex-{what}-{id}"));
+        let mut body = div().flex().flex_col().gap_2().min_w(px(0.));
+        if !ex.title.is_empty() {
+            body = body.child(
+                div()
+                    .text_size(px(14.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(SEL_TEXT))
+                    .child(ex.title.clone()),
+            );
+        }
+        for (i, x) in ex.sections.iter().enumerate() {
+            let text = match x.label.is_empty() {
+                true => x.text.clone(),
+                false => format!("**{}:** {}", x.label, x.text),
+            };
+            let mut sec = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w(px(0.))
+                .child(md_doc(&text));
+            if let Some(c) = &x.code {
+                sec = sec.child(md_doc(&format!("```{}\n{}\n```", c.lang, c.source)));
+                if !c.file.is_empty() {
+                    let (path, line) = split_file_line(&c.file);
+                    sec = sec.child(
+                        div()
+                            .id(SharedString::from(format!("ex-file-{id}-{i}")))
+                            .text_size(px(11.))
+                            .font_family("Menlo")
+                            .text_color(rgb(ACCENT))
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(rgb(TEXT)))
+                            .child(c.file.clone())
+                            .tooltip(tip("Open the file at this line  (⌘click: quick look)"))
+                            .on_click(cx.listener(move |this, _e, window, cx| {
+                                this.open_file_ref(&path, line, window, cx)
+                            })),
+                    );
+                }
+            }
+            body = body.child(sec);
+        }
+        if !ex.tldr.is_empty() {
+            body = body.child(md_doc(&format!("**tl;dr:** {}", ex.tldr)));
+        }
+        let action = |what: &str, label: &'static str| {
+            div()
+                .id(key(what))
+                .px_1p5()
+                .py(px(1.))
+                .rounded_md()
+                .cursor_pointer()
+                .text_size(px(11.))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .text_color(rgb(MUTED))
+                .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                .child(label)
+        };
+        let (slack, md) = (ex.to_slack(), ex.to_markdown());
+        let picking = self.explain_pick.as_deref() == Some(id.as_str());
+        let pick_id = id.clone();
+        let actions = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1p5()
+            .pt_1()
+            .child(action("slack", "Copy as Slack").on_click(cx.listener(
+                move |this, _e, _w, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(slack.clone()));
+                    this.show_flash("Copied for Slack", cx);
+                },
+            )))
+            .child(action("md", "Copy as markdown").on_click(cx.listener(
+                move |this, _e, _w, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(md.clone()));
+                    this.show_flash("Copied as markdown", cx);
+                },
+            )))
+            .child(
+                action(
+                    "again",
+                    if picking {
+                        "Re-explain as… ▴"
+                    } else {
+                        "Re-explain as… ▾"
+                    },
+                )
+                .on_click(cx.listener(move |this, _e, _w, cx| {
+                    this.explain_pick = match this.explain_pick.as_deref() == Some(&pick_id) {
+                        true => None,
+                        false => Some(pick_id.clone()),
+                    };
+                    cx.notify();
+                })),
+            );
+        let picker = picking.then(|| {
+            let mut list = div().flex().flex_row().flex_wrap().gap_1().pt_1();
+            for (slug, name) in load_voices() {
+                let on = slug == ex.voice;
+                let ex2 = ex.clone();
+                let (s2, n2) = (slug.clone(), name.clone());
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("ex-voice-{id}-{slug}")))
+                        .px_1p5()
+                        .py(px(1.))
+                        .rounded_md()
+                        .cursor_pointer()
+                        .text_size(px(11.))
+                        .border_1()
+                        .border_color(rgb(if on { ACCENT } else { BORDER }))
+                        .text_color(rgb(if on { TEXT } else { MUTED }))
+                        .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                        .child(name)
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.explain_pick = None;
+                            this.reexplain(&ex2, &s2, &n2, cx);
+                        })),
+                );
+            }
+            list
+        });
+        div()
+            .w_full()
+            .min_w(px(0.))
+            .flex()
+            .flex_row()
+            .gap_3()
+            .p_3()
+            .rounded_md()
+            .bg(rgb(PANEL_BG))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .size(px(32.))
+                    .rounded_full()
+                    .bg(rgb(ACCENT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(SEL_TEXT))
+                    .child(initials_of(&author)),
+            )
+            .child(
+                div()
+                    .flex_grow(1.0)
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .text_size(px(12.))
+                            .child(
+                                div()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .text_size(px(10.))
+                                    .text_color(rgb(MUTED))
+                                    .child("style of"),
+                            )
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(SEL_TEXT))
+                                    .child(author),
+                            )
+                            .child(div().text_color(rgb(MUTED)).child(when)),
+                    )
+                    .child(body)
+                    .child(actions)
+                    .children(picker),
+            )
+            .into_any_element()
+    }
+
+    /// The PR pane's list of explanations, newest first. A click opens one.
+    fn render_explain_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.explains.is_empty() {
+            return div()
+                .flex_grow(1.0)
+                .px_3()
+                .py_2()
+                .text_size(px(12.))
+                .text_color(rgb(MUTED))
+                .child("No explanations yet. Ask \"explain this\", or press Explain on the PR.")
+                .into_any_element();
+        }
+        let (now, off) = (now_secs() as i64, tokens::local_offset());
+        let mut list = div()
+            .id("explain-list")
+            .flex()
+            .flex_col()
+            .flex_grow(1.0)
+            .overflow_y_scroll()
+            .py_1();
+        for ex in self.explains.iter().rev() {
+            let id = ex.id.clone();
+            let title = match ex.title.is_empty() {
+                false => ex.title.clone(),
+                true => ex
+                    .sections
+                    .first()
+                    .map(|x| x.text.clone())
+                    .unwrap_or_default(),
+            };
+            let who = match ex.author.is_empty() {
+                false => ex.author.clone(),
+                true => ex.voice.clone(),
+            };
+            let pr = ex.pr.map(|n| format!("#{n}  ·  ")).unwrap_or_default();
+            let when = format!(
+                "{} {}",
+                when_day(ex.at as i64, now, off),
+                clock_label(ex.at as i64, off)
+            );
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("explain-row-{id}")))
+                    .px_3()
+                    .py_1()
+                    .flex()
+                    .flex_col()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(HOVER)))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(TEXT))
+                            .truncate()
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(MUTED))
+                            .truncate()
+                            .child(format!("{pr}style of {who}  ·  {when}")),
+                    )
+                    .on_click(cx.listener(move |this, _e, _w, cx| {
+                        this.explain_view = Some(id.clone());
+                        cx.notify();
+                    })),
+            );
+        }
+        list.into_any_element()
+    }
+
+    /// One explanation, opened from the list, over the window.
+    fn render_explain_view(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let id = self.explain_view.clone()?;
+        let ex = self.explains.iter().find(|x| x.id == id)?.clone();
+        let w = (self.win_width - 80.).clamp(320., 760.);
+        let left = ((self.win_width - w) / 2.0).max(0.);
+        let card = self.explain_card(&ex, cx);
+        Some(
+            div()
+                .absolute()
+                .top(px(60.))
+                .left(px(left))
+                .w(px(w))
+                .max_h(px((self.win_height - 120.).max(200.)))
+                .flex()
+                .flex_col()
+                .bg(rgb(BG))
+                .border_1()
+                .border_color(rgb(ACCENT))
+                .rounded_md()
+                .shadow_lg()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .px_3()
+                        .py_1()
+                        .text_size(px(11.))
+                        .text_color(rgb(MUTED))
+                        .child(div().flex_grow(1.0).child("EXPLANATION"))
+                        .child(
+                            div()
+                                .id("explain-view-close")
+                                .px_1()
+                                .rounded_md()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                                .child("close  ×")
+                                .on_click(cx.listener(|this, _e, _w, cx| {
+                                    this.explain_view = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("explain-view-body")
+                        .overflow_y_scroll()
+                        .px_3()
+                        .pb_3()
+                        .child(card),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn push_to_conv(&mut self, at: Option<usize>, msg: AgentMsg, cx: &mut Context<Self>) {
         match at.and_then(|i| self.convs.get_mut(i)) {
             Some(c) => c.msgs.push(msg),
@@ -13885,6 +14510,11 @@ impl Storm {
                 AgentMsg::Thought(t) => {
                     serde_json::json!({ "k": "tool", "w": "thinking", "t": t })
                 }
+                AgentMsg::Explain(ex) => serde_json::json!({
+                    "k": "sum",
+                    "w": if ex.title.is_empty() { "explanation" } else { ex.title.as_str() },
+                    "t": ex.to_markdown(),
+                }),
                 AgentMsg::Summary { title, text } => serde_json::json!({
                     "k": "sum",
                     "w": if title.trim().is_empty() { "summary" } else { title.as_str() },
@@ -14039,6 +14669,10 @@ impl Storm {
                         .unwrap_or_default();
                     for summary in summaries {
                         let at = this.arrival_conv_from(&summary.from);
+                        if let Some(ex) = summary.explain {
+                            this.take_explain(ex, at, cx);
+                            continue;
+                        }
                         if at.is_none() {
                             this.agent_cur = None; // anything after it is a new bubble
                         }
@@ -19833,6 +20467,9 @@ impl Storm {
             }
             // what TIDE says to the agent before your first word: not a secret,
             // just not worth a button
+            Cmd::ExplainPr => self.explain_pr(None, cx),
+            Cmd::ExplainFile => self.explain_file(false, cx),
+            Cmd::ExplainSelection => self.explain_file(true, cx),
             Cmd::AgentBriefing => {
                 self.agent_open = true;
                 self.agent_brief_text = self.tide_briefing();
@@ -21976,6 +22613,9 @@ impl Render for Storm {
         }
         if self.tn_conv.is_some() {
             root = root.child(self.render_tab_rename(cx));
+        }
+        if let Some(view) = self.render_explain_view(cx) {
+            root = root.child(view);
         }
         if self.mc_open {
             root = root.child(self.render_conflicts(cx));
@@ -25677,6 +26317,7 @@ impl Storm {
                         .child(label)
                         .on_click(cx.listener(move |this, _e, _w, cx| {
                             this.pr_commits_tab = commits;
+                            this.pr_explain_tab = false;
                             cx.notify();
                         }))
                 };
@@ -25693,7 +26334,7 @@ impl Storm {
                     // what you filter by sits on the left, where the list it
                     // filters begins; which list you're looking at sits on the
                     // right
-                    .when(!self.pr_commits_tab, |d| {
+                    .when(!self.pr_commits_tab && !self.pr_explain_tab, |d| {
                         d.child(self.pr_filter_chip("pr-vf-all", "All", PrViewFilter::All, cx))
                             .child(self.pr_filter_chip(
                                 "pr-vf-unviewed",
@@ -25713,19 +26354,40 @@ impl Storm {
                     .child(tab(
                         "pr-tab-files",
                         format!("Files  {total}"),
-                        !self.pr_commits_tab,
+                        !self.pr_commits_tab && !self.pr_explain_tab,
                         false,
                         cx,
                     ))
                     .child(tab(
                         "pr-tab-commits",
                         format!("Commits  {n}"),
-                        self.pr_commits_tab,
+                        self.pr_commits_tab && !self.pr_explain_tab,
                         true,
                         cx,
                     ))
+                    .child({
+                        let on = self.pr_explain_tab;
+                        div()
+                            .id("pr-tab-explain")
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_md()
+                            .cursor_pointer()
+                            .text_size(px(11.))
+                            .bg(rgb(if on { SELECTED_BG } else { BG }))
+                            .border_1()
+                            .border_color(rgb(if on { ACCENT } else { BORDER }))
+                            .text_color(rgb(if on { SEL_TEXT } else { MUTED }))
+                            .child(format!("Explanations  {}", self.explains.len()))
+                            .on_click(cx.listener(|this, _e, _w, cx| {
+                                this.pr_explain_tab = true;
+                                cx.notify();
+                            }))
+                    })
             })
-            .child(if self.pr_commits_tab {
+            .child(if self.pr_explain_tab {
+                self.render_explain_list(cx)
+            } else if self.pr_commits_tab {
                 self.render_pr_commits(cx).into_any_element()
             } else if shown == 0 {
                 div()
@@ -34149,6 +34811,37 @@ impl Storm {
          so name what is being waited on. A wait nothing has confirmed for \
          four hours stops being believed, which is the only thing that clears \
          it by itself.\n\n\
+         \"Explain this\", \"explain #6462\", \"explain it like Lee Robinson\", \
+         \"explain it as a Slack message\": all of these mean one thing. Write a \
+         short message from a senior developer to a teammate and post it to \
+         TIDE, which draws it as a chat card:\n\
+         \x20 curl -s -X POST \"$TIDE_RPC/explain\" -H \"X-Tide-Token: $TIDE_TOKEN\" \\\n\
+         \x20   -d @\"$TIDE_TMP/explain.json\"\n\
+         with a body like:\n\
+         \x20 {\"pr\":6462,\"voice\":\"lee-robinson\",\"author\":\"Lee Robinson\",\
+         \"title\":\"Avatar shared across tenants\",\"sections\":[\
+         {\"label\":\"the bug\",\"text\":\"Anna is in two tenants. …\"},\
+         {\"label\":\"the fix\",\"text\":\"…\",\"code\":{\"lang\":\"ts\",\
+         \"file\":\"path/to/File.ts:23\",\"source\":\"…\"}},\
+         {\"label\":\"one thing to watch\",\"text\":\"…\"}],\
+         \"tldr\":\"Check who else uses a file before you delete it.\"}\n\
+         `voice` is a slug from `~/.config/tide/voices.md`. Read that voice's \
+         section first: it says how the voice writes. Use `slack-teammate` when \
+         I named none. `author` is the voice's name. TIDE marks it as a style, \
+         so never write a quote and never say the person wrote it. Write two to \
+         five sections. Each `label` is short and lowercase, and each `text` is \
+         markdown. A section has at most one `code`, trimmed to the lines that \
+         matter, and its `file` is `path:line`. Always include \"one thing to \
+         watch\": the cost, the risk, or what is left undone. `tldr` is one or two \
+         sentences.\n\
+         For every voice: read the diff first, against `origin/<base>`, not a \
+         local branch. Start from one concrete case with a named example user, \
+         not from the abstraction. Explain a word that only means something in \
+         this repo the first time you use it. Write short sentences in plain \
+         English, one idea each, with no idioms: I am not a native speaker. \
+         Every name, path and number comes from the diff or the code.\n\
+         The answer gives an `id`. Post again with that `id` to replace the card. \
+         Then say in one line that it is up, and don't repeat it in the chat.\n\n\
          \"todo it\", \"note that down\", \"park it\", \"backlog this\", \"add it to \
          the list\" — all mean one thing: put it on TIDE's todo list, not in a \
          file and not in your answer:\n\
@@ -38250,6 +38943,14 @@ impl Storm {
                 let card = reviewing_card(&this.reviewers, cx);
                 return div().px_3().py_1().child(card).into_any_element();
             }
+            if let AgentMsg::Explain(ex) = m {
+                let ex = ex.clone();
+                return div()
+                    .px_3()
+                    .py_1()
+                    .child(this.explain_card(&ex, cx))
+                    .into_any_element();
+            }
             if let AgentMsg::Summary { title, text } = m {
                 let (title, text) = (title.clone(), text.clone());
                 return div()
@@ -41059,6 +41760,8 @@ fn render_agent_msg(m: &AgentMsg, ix: usize, shot_w: f32, open: bool) -> impl In
         AgentMsg::Agent(t) => md_doc(t).into_any_element(),
         // drawn by the transcript itself (right-click menu, no hover preview)
         AgentMsg::Summary { title, text } => summary_card(title, text).into_any_element(),
+        // drawn by the transcript itself: its buttons need the window
+        AgentMsg::Explain(_) => div().into_any_element(),
         // drawn by the transcript itself, which has the live reviewer list
         AgentMsg::Reviewing => div().into_any_element(),
         // same: the row has a click on it
@@ -44790,6 +45493,25 @@ impl Storm {
             if let Some(tldr) = Self::brief_tldr(&brief.tldr) {
                 deck = deck.child(tldr);
             }
+            // the same change as a teammate would tell it, before the slides
+            if let Some(ex) = brief.explain.clone() {
+                deck = deck.child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(px(760.))
+                        .pb(px(28.))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(rgb(LINE_NUMBER))
+                                .child("AS A TEAMMATE WOULD TELL IT"),
+                        )
+                        .child(self.explain_card(&ex, cx)),
+                );
+            }
             for (ix, slide) in brief.slides.iter().enumerate() {
                 deck = deck.child(self.brief_slide(ix, slide, n, pr.unwrap_or(0), me.clone(), cx));
             }
@@ -46310,6 +47032,27 @@ impl Storm {
                         }))
                         .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _w, cx| {
                             this.brief_pr(number, brief_base.clone(), e.modifiers().alt, cx)
+                        })),
+                )
+                // the change in two minutes, as a teammate would tell it
+                .child(
+                    div()
+                        .id("pr-doc-explain")
+                        .px_1p5()
+                        .py(px(1.))
+                        .rounded_md()
+                        .text_size(px(11.))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .text_color(rgb(MUTED))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                        .child("Explain")
+                        .tooltip(tip(
+                            "Ask for this change as a short chat message from a teammate",
+                        ))
+                        .on_click(cx.listener(move |this, _e, _w, cx| {
+                            this.explain_pr(Some(number), cx)
                         })),
                 )
             })
@@ -55017,6 +55760,7 @@ mod code_tour_tests {
             oid: String::new(),
             raw: String::new(),
             read: Vec::new(),
+            explain: None,
         });
         let kinds: Vec<DiaKind> = b
             .slides
@@ -55575,6 +56319,7 @@ mod code_tour_tests {
             oid: String::new(),
             tldr: Vec::new(),
             slides: slides.clone(),
+            explain: None,
         };
         let fresh = vec![
             slide("Where the values come from", "A new opening slide."),
