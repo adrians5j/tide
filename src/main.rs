@@ -609,6 +609,58 @@ mod cli_tests {
     }
 }
 
+/// True for a file that holds tests rather than the code they test:
+/// `x.test.ts`, `x.spec.js`, `x_test.go`, `test_x.py`, or anything under a
+/// `__tests__`, `tests` or `test` folder.
+fn is_test_path(p: &Path) -> bool {
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let stem = name.split('.').next().unwrap_or("");
+    let in_dir = p.parent().is_some_and(|d| {
+        d.components().any(|c| {
+            matches!(
+                c.as_os_str().to_string_lossy().as_ref(),
+                "__tests__" | "tests" | "test" | "__test__"
+            )
+        })
+    });
+    in_dir
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || stem.ends_with("_test")
+        || stem.ends_with("_spec")
+        || (stem.starts_with("test_") && name.ends_with(".py"))
+}
+
+#[cfg(test)]
+mod test_path_tests {
+    use super::*;
+
+    #[test]
+    fn test_files_are_told_from_source() {
+        for t in [
+            "packages/a/src/UserUpload.test.ts",
+            "packages/a/__tests__/helpers.ts",
+            "src/x.spec.tsx",
+            "pkg/handler_test.go",
+            "app/test_models.py",
+            "crate/tests/it.rs",
+        ] {
+            assert!(is_test_path(Path::new(t)), "{t}");
+        }
+        for s in [
+            "packages/a/src/UserUploadFolder.ts",
+            "src/testing/latest.ts",
+            "src/contest.ts",
+            "src/attestation.py",
+        ] {
+            assert!(!is_test_path(Path::new(s)), "{s}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod search_query_tests {
     use super::*;
@@ -6823,6 +6875,9 @@ change as well.\n\n\
 Go and get it — run the commands again now and show what they print. Don't \
 change any code for this. Where a claim can't be proved, say which one in a \
 line and say what would prove it.";
+const TITLE_PROMPT: &str = "Update the workspace title so it says what this \
+conversation is working on now. Post it to `$TIDE_RPC/title` the way the briefing \
+says. Keep the current icon if it still fits. Don't change anything else.";
 /// The Status chip, in full. It used to carry four sentences of rules about
 /// how to answer, which is a page of instructions to ask a question anyone can
 /// type in four words.
@@ -18883,6 +18938,33 @@ impl Storm {
         self.push_pr_viewed(paths);
     }
 
+    /// Mark every test file in the PR viewed, or unviewed when they all are
+    /// already. Tests rarely need the same read as the code they cover.
+    fn toggle_pr_tests_viewed(&mut self, cx: &mut Context<Self>) {
+        let tests: Vec<PathBuf> = self
+            .pr_files
+            .iter()
+            .map(|(p, _)| p.clone())
+            .filter(|p| is_test_path(p))
+            .collect();
+        if tests.is_empty() {
+            self.show_flash("No test files in this PR", cx);
+            return;
+        }
+        self.toggle_pr_viewed_all(&tests);
+        let on = tests.iter().all(|p| self.pr_viewed.contains(p));
+        let n = tests.len();
+        self.show_flash(
+            &format!(
+                "{n} test file{} marked {}",
+                if n == 1 { "" } else { "s" },
+                if on { "viewed" } else { "unviewed" }
+            ),
+            cx,
+        );
+        cx.notify();
+    }
+
     /// Mirror the local viewed-state of `paths` onto the GitHub PR (fire-and-forget).
     fn push_pr_viewed(&self, paths: &[PathBuf]) {
         if paths.is_empty() {
@@ -25033,6 +25115,48 @@ impl Storm {
             }))
     }
 
+    /// "✓ Tests": marks every test file viewed. Hidden when the PR has none;
+    /// green once they are all viewed, and a click then unmarks them.
+    fn pr_tests_btn(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let tests: Vec<&PathBuf> = self
+            .pr_files
+            .iter()
+            .map(|(p, _)| p)
+            .filter(|p| is_test_path(p))
+            .collect();
+        if tests.is_empty() {
+            return None;
+        }
+        let done = tests.iter().all(|p| self.pr_viewed.contains(*p));
+        let left = tests
+            .iter()
+            .filter(|p| !self.pr_viewed.contains(**p))
+            .count();
+        Some(
+            div()
+                .id("pr-tests-viewed")
+                .ml_1()
+                .px_2()
+                .py(px(2.))
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(if done { GIT_NEW } else { BORDER }))
+                .cursor_pointer()
+                .text_size(px(11.))
+                .text_color(rgb(if done { GIT_NEW } else { MUTED }))
+                .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
+                .child(match done {
+                    true => "✓ Tests".to_string(),
+                    false => format!("✓ Tests  {left}"),
+                })
+                .tooltip(tip(
+                    "Mark every test file viewed (.test., .spec., _test., __tests__/). \
+                     Click again to unmark",
+                ))
+                .on_click(cx.listener(|this, _e, _w, cx| this.toggle_pr_tests_viewed(cx))),
+        )
+    }
+
     fn commit_filter_chip(
         &self,
         id: &'static str,
@@ -25569,6 +25693,7 @@ impl Storm {
                                 PrViewFilter::Viewed,
                                 cx,
                             ))
+                            .when_some(self.pr_tests_btn(cx), |d, b| d.child(b))
                     })
                     .child(div().flex_grow(1.0))
                     .child(tab(
@@ -39884,6 +40009,17 @@ impl Storm {
                         None,
                         None,
                         true,
+                        cx,
+                    ))
+                    .child(self.quick_prompt(
+                        "quick-title",
+                        "Title",
+                        MUTED,
+                        "Ask the agent to update the workspace title to what it is working on now",
+                        || TITLE_PROMPT.to_string(),
+                        None,
+                        None,
+                        false,
                         cx,
                     ))
                     .child(self.quick_prompt(
