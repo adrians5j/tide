@@ -265,7 +265,8 @@ pub struct Acp {
     stdin: Arc<Mutex<ChildStdin>>,
     next_id: AtomicI64,
     session: Arc<Mutex<Option<String>>>,
-    queued: Arc<Mutex<Vec<String>>>, // prompts sent before the session existed
+    // prompts sent before the session existed, with their pictures
+    queued: Arc<Mutex<Vec<(String, Vec<(String, String)>)>>>,
     list_id: Arc<Mutex<Option<i64>>>, // id of the in-flight session/list request
     /// What each in-flight request asked for, so an error can name it. An
     /// adapter that answers "Invalid request" and dies says nothing about
@@ -567,15 +568,15 @@ impl Acp {
     }
 
     /// Send a user turn with image attachments: `(mime type, base64 bytes)`.
-    /// Images are dropped if the session isn't up yet — only the text is queued,
-    /// since the queue is a plain string list.
+    /// Before the session is up, both wait in the queue. Only the text used
+    /// to: the first message in a new workspace lost its pictures.
     pub fn prompt_with(&self, text: &str, images: &[(String, String)]) {
         let sid = self.session.lock().ok().and_then(|s| s.clone());
         match sid {
             Some(sid) => self.send_prompt_with(&sid, text, images),
             None => {
                 if let Ok(mut q) = self.queued.lock() {
-                    q.push(text.to_string());
+                    q.push((text.to_string(), images.to_vec()));
                 }
             }
         }
@@ -695,10 +696,6 @@ impl Acp {
                 "mcpServers": []
             }
         }));
-    }
-
-    fn send_prompt(&self, sid: &str, text: &str) {
-        self.send_prompt_with(sid, text, &[]);
     }
 
     fn send_prompt_with(&self, sid: &str, text: &str, images: &[(String, String)]) {
@@ -1019,8 +1016,8 @@ impl Acp {
                 .lock()
                 .map(|mut q| std::mem::take(&mut *q))
                 .unwrap_or_default();
-            for text in pending {
-                self.send_prompt(sid, &text);
+            for (text, images) in pending {
+                self.send_prompt_with(sid, &text, &images);
             }
             self.push(AcpEvent::Ready);
         } else if result.get("stopReason").is_some() {
