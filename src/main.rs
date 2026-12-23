@@ -22675,7 +22675,8 @@ impl Render for Storm {
         if let Some(pos) = self.editor_ctx {
             root = root.child(self.render_editor_ctx_menu(pos, cx));
         }
-        if let Some(pos) = self.tree_ctx {
+        // over the picture viewer, the menu is drawn after it, further down
+        if let Some(pos) = self.tree_ctx.filter(|_| self.shots.is_none()) {
             root = root.child(self.render_tree_ctx_menu(pos, cx));
         }
         if self.palette_open {
@@ -22702,6 +22703,9 @@ impl Render for Storm {
                 window.focus(&self.shots_focus, cx);
             }
             root = root.children(self.render_shots(window, cx));
+            if let Some(pos) = self.tree_ctx {
+                root = root.child(self.render_tree_ctx_menu(pos, cx));
+            }
         }
         // one bottom-right column, so a flash and the run toast stack instead of
         // landing on top of each other
@@ -38737,6 +38741,25 @@ impl Storm {
 
     /// The viewer: one picture filling the window, the rest of its batch down
     /// the side, and what the agent said each one shows.
+    /// The screenshot menu (Copy Image, Copy Path, Open, Reveal in Finder)
+    /// for one picture, at the pointer.
+    fn open_shot_menu(
+        &mut self,
+        image: Arc<gpui::Image>,
+        path: PathBuf,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.tree_ctx_focus, cx);
+        self.ctx_shot = Some(image);
+        self.tree_ctx_path = Some(path);
+        self.tree_ctx_kind = CtxKind::Shot;
+        self.tree_ctx = Some((f32::from(at.x), f32::from(at.y)));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     fn render_shots(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let v = self.shots.as_ref()?;
         let pic = v.pics.get(v.at)?;
@@ -38809,7 +38832,19 @@ impl Storm {
                             v.at = i;
                         }
                         cx.notify();
-                    })),
+                    }))
+                    .on_mouse_down(MouseButton::Right, {
+                        let (image, path) = (p.image.clone(), p.path.clone());
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            this.open_shot_menu(
+                                image.clone(),
+                                path.clone(),
+                                ev.position,
+                                window,
+                                cx,
+                            )
+                        })
+                    }),
             );
         }
 
@@ -38851,7 +38886,11 @@ impl Storm {
                 // a click on the backdrop puts it away, the way every other
                 // picture viewer does
                 .on_click(cx.listener(|this, _e, _w, cx| {
-                    this.shots = None;
+                    // a click away from an open menu closes the menu only
+                    match this.tree_ctx.is_some() {
+                        true => this.tree_ctx = None,
+                        false => this.shots = None,
+                    }
                     cx.notify();
                 }))
                 .child(
@@ -38910,7 +38949,23 @@ impl Storm {
                                         .overflow_hidden()
                                         .border_1()
                                         .border_color(rgb(BORDER))
-                                        .child(img),
+                                        .child(img)
+                                        // the same menu the thumbnails have
+                                        .on_mouse_down(MouseButton::Right, {
+                                            let (image, path) =
+                                                (pic.image.clone(), pic.path.clone());
+                                            cx.listener(
+                                                move |this, ev: &MouseDownEvent, window, cx| {
+                                                    this.open_shot_menu(
+                                                        image.clone(),
+                                                        path.clone(),
+                                                        ev.position,
+                                                        window,
+                                                        cx,
+                                                    )
+                                                },
+                                            )
+                                        }),
                                 )
                                 .child(
                                     div()
