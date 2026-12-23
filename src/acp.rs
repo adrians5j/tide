@@ -299,7 +299,7 @@ pub struct Acp {
 /// Renamed from `@zed-industries/claude-code-acp`, which is deprecated and
 /// frozen at 0.16.
 const ADAPTER: &str = "@agentclientprotocol/claude-agent-acp";
-const ADAPTER_VERSION: &str = "0.95.0";
+const ADAPTER_VERSION: &str = "0.119.2";
 
 /// Where this version of the adapter is installed. One directory per version,
 /// so a bump installs beside the old one instead of over it, and a revert finds
