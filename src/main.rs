@@ -6200,6 +6200,14 @@ fn split_file_line(s: &str) -> (String, usize) {
     }
 }
 
+/// The name a card is signed with: its author, or its voice's slug.
+fn explain_author(ex: &rpc::Explain) -> String {
+    match ex.author.trim() {
+        "" => ex.voice.replace('-', " "),
+        a => a.to_string(),
+    }
+}
+
 /// What every explain request ends with: where to post and which voice.
 fn explain_ask(what: &str, voice: &str) -> String {
     format!(
@@ -10632,6 +10640,15 @@ fn slide_files_from(d: Option<&rpc::BriefDiagram>) -> Vec<(String, usize)> {
 }
 
 fn brief_from(b: rpc::Brief) -> Brief {
+    // the brief's card needs an id that stays the same across restarts, so the
+    // answers to questions asked under it find it again
+    let explain = b.explain.map(|mut e| {
+        if e.id.is_empty() {
+            let oid: String = b.oid.chars().take(12).collect();
+            e.id = format!("brief-{}-{oid}", b.pr.unwrap_or(0));
+        }
+        e
+    });
     Brief {
         read: b.read.iter().copied().collect(),
         pr: b.pr,
@@ -10639,7 +10656,7 @@ fn brief_from(b: rpc::Brief) -> Brief {
         made: b.made,
         oid: b.oid,
         tldr: b.tldr,
-        explain: b.explain,
+        explain,
         slides: b
             .slides
             .into_iter()
@@ -11776,6 +11793,13 @@ struct Storm {
     explains: Vec<rpc::Explain>,
     /// The card whose "Re-explain as…" list is open, by id.
     explain_pick: Option<String>,
+    /// The card whose "Ask …" box is open, and the box itself.
+    explain_q_for: Option<rpc::Explain>,
+    explain_q: Field,
+    explain_q_focus: FocusHandle,
+    explain_q_focus_pending: bool,
+    /// Questions sent and not answered yet: (card id, question).
+    explain_waiting: Vec<(String, String)>,
     /// An explanation opened from the PR pane's list, by id.
     explain_view: Option<String>,
     /// The PR pane shows the explanations instead of the files.
@@ -12601,6 +12625,11 @@ impl Storm {
             tab_names: load_tab_names(),
             explains: explains_at_open,
             explain_pick: None,
+            explain_q_for: None,
+            explain_q: Field::default(),
+            explain_q_focus: cx.focus_handle(),
+            explain_q_focus_pending: false,
+            explain_waiting: Vec::new(),
             explain_view: None,
             pr_explain_tab: false,
             tn_conv: None,
@@ -13877,6 +13906,24 @@ impl Storm {
     /// An explanation the agent posted. One with an id already on screen
     /// replaces that card where it is; a new one goes on the end.
     fn take_explain(&mut self, ex: rpc::Explain, at: Option<usize>, cx: &mut Context<Self>) {
+        // an answer to a question asked under a card is drawn under that
+        // card, not as a new one in the conversation
+        if !ex.reply_to.is_empty() {
+            if let Some(i) = self
+                .explain_waiting
+                .iter()
+                .position(|(p, _)| *p == ex.reply_to)
+            {
+                self.explain_waiting.remove(i);
+            }
+            match self.explains.iter_mut().find(|x| x.id == ex.id) {
+                Some(x) => *x = ex,
+                None => self.explains.push(ex),
+            }
+            save_explains(&self.root, &self.explains);
+            cx.notify();
+            return;
+        }
         fn swap(msgs: &mut [AgentMsg], ex: &rpc::Explain) -> bool {
             for m in msgs.iter_mut() {
                 if let AgentMsg::Explain(old) = m {
@@ -13951,6 +13998,83 @@ impl Storm {
         self.ask_explain(explain_ask(&what, "slack-teammate"), shown, cx);
     }
 
+    /// Send the question in a card's "Ask …" box. The answer comes back in
+    /// the card's own voice and is drawn under it.
+    fn ask_explainer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let q = self.explain_q.text.trim().to_string();
+        let Some(ex) = self.explain_q_for.clone() else {
+            return;
+        };
+        if q.is_empty() {
+            return;
+        }
+        let author = explain_author(&ex);
+        let about = match (ex.pr, ex.title.is_empty()) {
+            (Some(n), false) => format!(" #{n}, \"{}\"", ex.title),
+            (Some(n), true) => format!(" #{n}"),
+            (None, false) => format!(" \"{}\"", ex.title),
+            (None, true) => String::new(),
+        };
+        let earlier: String = self
+            .explains
+            .iter()
+            .filter(|r| r.reply_to == ex.id)
+            .map(|r| format!("\nQ: {}\nA: {}\n", r.title, r.to_markdown()))
+            .collect();
+        let earlier = match earlier.is_empty() {
+            true => String::new(),
+            false => format!("\nWhat I asked before, and the answers:\n{earlier}"),
+        };
+        let prompt = format!(
+            "You explained{about} to me in the style of {author} (the `{voice}` \
+             voice in ~/.config/tide/voices.md). This is what you wrote:\n\n\
+             {body}\n{earlier}\n\
+             My follow-up question: {q}\n\n\
+             Answer it as {author} would: their voice, their way of reasoning, \
+             and what they would point at first. Read the code if the answer \
+             needs it. Keep it short, one to three sections. Post it to \
+             `$TIDE_RPC/explain` as your briefing says, with \"reply_to\": \"{id}\", \
+             \"voice\": \"{voice}\", \"author\": \"{author}\", \"title\" set to my \
+             question word for word, and no id. Then say in one line that it is up.",
+            voice = ex.voice,
+            body = ex.to_markdown(),
+            id = ex.id,
+        );
+        self.explain_waiting.push((ex.id.clone(), q.clone()));
+        self.explain_q.clear();
+        self.agent_open = true;
+        self.job_next = Some(format!("Question for {author}"));
+        self.send_agent_prompt_by(prompt, Some(q), Sender::You, cx);
+        // the next question is usually a follow-up
+        window.focus(&self.explain_q_focus, cx);
+        cx.notify();
+    }
+
+    /// Keys in a card's "Ask …" box: ↩ sends, esc closes it.
+    fn explain_q_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let ks = &ev.keystroke;
+        let empty = self.explain_q.text.trim().is_empty();
+        if let Some(text) = Self::dictated_paste(ks, empty, cx) {
+            self.explain_q.clear();
+            self.explain_q.insert_text(&text);
+            self.ask_explainer(window, cx);
+            return;
+        }
+        match ks.key.as_str() {
+            "escape" => {
+                self.explain_q_for = None;
+                self.focus_active(window, cx);
+            }
+            "enter" => self.ask_explainer(window, cx),
+            _ => {
+                if !Self::text_comes_via_input_handler(ks) {
+                    Self::field_input(&mut self.explain_q, ks, cx, |_| true);
+                }
+            }
+        }
+        cx.notify();
+    }
+
     /// The same explanation again, in another voice, as a new card.
     fn reexplain(&mut self, ex: &rpc::Explain, slug: &str, name: &str, cx: &mut Context<Self>) {
         let about = match (ex.pr, ex.title.is_empty()) {
@@ -13973,10 +14097,8 @@ impl Storm {
     /// and the three things you do with one.
     fn explain_card(&self, ex: &rpc::Explain, cx: &mut Context<Self>) -> AnyElement {
         let id = ex.id.clone();
-        let author = match ex.author.trim() {
-            "" => ex.voice.replace('-', " "),
-            a => a.to_string(),
-        };
+        let author = explain_author(ex);
+        let first = author.split_whitespace().next().unwrap_or("").to_string();
         let when = clock_label(ex.at as i64, tokens::local_offset());
         let key = |what: &str| SharedString::from(format!("ex-{what}-{id}"));
         let mut body = div().w_full().flex().flex_col().gap_2().min_w(px(0.));
@@ -14078,6 +14200,123 @@ impl Storm {
                     cx.notify();
                 })),
             );
+        let asking = self.explain_q_for.as_ref().map(|x| x.id.as_str()) == Some(id.as_str());
+        let ex_q = ex.clone();
+        let actions = actions.child(
+            action("ask", "Ask…")
+                .child(format!(" {first}"))
+                .tooltip(tip("Ask a follow-up question. The answer comes in this voice."))
+                .on_click(cx.listener(move |this, _e, _w, cx| {
+                    this.explain_q_for = match this.explain_q_for.as_ref().map(|x| &x.id)
+                        == Some(&ex_q.id)
+                    {
+                        true => None,
+                        false => {
+                            this.explain_q_focus_pending = true;
+                            Some(ex_q.clone())
+                        }
+                    };
+                    cx.notify();
+                })),
+        );
+        // the questions asked under this card, each with its answer, or with a
+        // line saying the answer is on its way
+        let mut thread = div().w_full().flex().flex_col().gap_2().min_w(px(0.));
+        let mut asked = false;
+        let mut replies: Vec<&rpc::Explain> =
+            self.explains.iter().filter(|r| r.reply_to == id).collect();
+        replies.sort_by_key(|r| r.at);
+        for r in replies {
+            asked = true;
+            let mut a = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w(px(0.))
+                .pl_3()
+                .border_l_2()
+                .border_color(rgb(BORDER))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(MUTED))
+                        .child(format!("You: {}", r.title)),
+                );
+            for x in &r.sections {
+                let text = match x.label.is_empty() {
+                    true => x.text.clone(),
+                    false => format!("**{}:** {}", x.label, x.text),
+                };
+                a = a.child(md_doc(&text));
+                if let Some(c) = &x.code {
+                    a = a.child(md_doc(&format!("```{}\n{}\n```", c.lang, c.source)));
+                }
+            }
+            if !r.tldr.is_empty() {
+                a = a.child(md_doc(&format!("**tl;dr:** {}", r.tldr)));
+            }
+            thread = thread.child(a);
+        }
+        for (_, q) in self.explain_waiting.iter().filter(|(p, _)| *p == id) {
+            asked = true;
+            thread = thread.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .pl_3()
+                    .border_l_2()
+                    .border_color(rgb(ACCENT))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .child(format!("You: {q}")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(rgb(MUTED))
+                            .italic()
+                            .child(format!("{author} is writing…")),
+                    ),
+            );
+        }
+        let input = asking.then(|| {
+            let empty = self.explain_q.is_empty();
+            div()
+                .id(key("ask-box"))
+                .w_full()
+                .min_w(px(0.))
+                .px_1p5()
+                .py(px(2.))
+                .rounded_md()
+                .bg(rgb(BG))
+                .border_1()
+                .border_color(rgb(ACCENT))
+                .text_size(px(13.))
+                .text_color(rgb(TEXT))
+                .track_focus(&self.explain_q_focus)
+                .on_key_down(cx.listener(Self::explain_q_key))
+                .relative()
+                .child(input_sink(self.explain_q_focus.clone(), cx.entity()))
+                .on_click(cx.listener(|this, _e, _w, cx| {
+                    this.explain_q_focus_pending = true;
+                    cx.notify();
+                }))
+                .child(if empty {
+                    div()
+                        .text_color(rgb(MUTED))
+                        .child(format!("Ask {first} a question…  ↩"))
+                        .into_any_element()
+                } else {
+                    self.explain_q
+                        .render(self.caret(), SELECTION)
+                        .into_any_element()
+                })
+        });
         let picker = picking.then(|| {
             let mut list = div().flex().flex_row().flex_wrap().gap_1().pt_1();
             for (slug, name) in load_voices() {
@@ -14163,8 +14402,10 @@ impl Storm {
                             .child(div().text_color(rgb(MUTED)).child(when)),
                     )
                     .child(body)
+                    .when(asked, |d| d.child(thread))
                     .child(actions)
-                    .children(picker),
+                    .children(picker)
+                    .children(input),
             )
             .into_any_element()
     }
@@ -14189,7 +14430,7 @@ impl Storm {
             .flex_grow(1.0)
             .overflow_y_scroll()
             .py_1();
-        for ex in self.explains.iter().rev() {
+        for ex in self.explains.iter().rev().filter(|x| x.reply_to.is_empty()) {
             let id = ex.id.clone();
             let title = match ex.title.is_empty() {
                 false => ex.title.clone(),
@@ -22129,6 +22370,9 @@ impl Storm {
         if self.tour_ask_focus.is_focused(window) {
             return Some(&mut self.tour_ask);
         }
+        if self.explain_q_focus.is_focused(window) {
+            return Some(&mut self.explain_q);
+        }
         if self.brief_ask_focus.is_focused(window) {
             return Some(&mut self.brief_ask);
         }
@@ -22306,6 +22550,9 @@ impl Render for Storm {
         }
         if std::mem::take(&mut self.brief_ask_focus_pending) {
             window.focus(&self.brief_ask_focus, cx);
+        }
+        if std::mem::take(&mut self.explain_q_focus_pending) {
+            window.focus(&self.explain_q_focus, cx);
         }
         // a tour just arrived from the agent: stand on its first stop. The poll
         // that received it had no Window to open a file with; this does — after
@@ -26391,7 +26638,10 @@ impl Storm {
                             .border_1()
                             .border_color(rgb(if on { ACCENT } else { BORDER }))
                             .text_color(rgb(if on { SEL_TEXT } else { MUTED }))
-                            .child(format!("Explanations  {}", self.explains.len()))
+                            .child(format!(
+                                "Explanations  {}",
+                                self.explains.iter().filter(|x| x.reply_to.is_empty()).count()
+                            ))
                             .on_click(cx.listener(|this, _e, _w, cx| {
                                 this.pr_explain_tab = true;
                                 cx.notify();
@@ -35097,7 +35347,12 @@ impl Storm {
          `#18191a`, boxes `#222426` with a `#2b2d30` border, text `#bcbec4`, \
          arrows and their labels `#7a7e85`, and `#3574f0` on the one or two \
          boxes the answer is actually about. Never a transparent background; \
-         it comes out as whatever happens to be behind it.\n\
+         it comes out as whatever happens to be behind it.\
+         A changelog image is the one exception: a board that shows a set of \
+         changes side by side, such as the states of a screen or before and \
+         after. Draw that one light: background `#f6f7f9`, panels `#ffffff` \
+         with a `#e3e5e8` border, titles `#1f2328`, notes `#6b7280`. It is \
+         made to be shared, and it reads better light.\n\
          Write the drawing as an HTML page or an SVG in $TIDE_TMP, render it, \
          and screenshot that:\n\
          \x20 agent-browser viewport 1200 760\n\
@@ -55442,6 +55697,7 @@ mod briefing_tests {
         );
         assert!(b.contains("`+`, `-` and `|`"), "no ascii art either");
         assert!(b.contains("Draw it dark"), "the theme");
+        assert!(b.contains("A changelog image is the one exception"), "changelog boards are light");
         assert!(b.contains("`#18191a`"), "the background it is read on");
         assert!(
             b.contains("agent-browser screenshot \"$TIDE_TMP/diagram.png\""),

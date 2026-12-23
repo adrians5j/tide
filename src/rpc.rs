@@ -190,6 +190,9 @@ pub struct Explain {
     pub tldr: String,
     /// Unix seconds it arrived. TIDE writes it; the agent never sends it.
     pub at: u64,
+    /// Set on an answer to a follow-up question: the id of the card it
+    /// answers. Its title is the question.
+    pub reply_to: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -219,6 +222,7 @@ impl Explain {
             "title": self.title,
             "tldr": self.tldr,
             "at": self.at,
+            "reply_to": self.reply_to,
             "sections": self.sections.iter().map(|x| {
                 let mut o = serde_json::json!({ "label": x.label, "text": x.text });
                 if let Some(c) = &x.code {
@@ -343,6 +347,7 @@ pub fn parse_explain(v: &serde_json::Value) -> Option<Explain> {
         sections,
         tldr: st(v, "tldr", 600),
         at: v.get("at").and_then(|x| x.as_u64()).unwrap_or(0),
+        reply_to: st(v, "reply_to", 80),
     })
 }
 
