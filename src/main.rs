@@ -14101,6 +14101,16 @@ impl Storm {
         let first = author.split_whitespace().next().unwrap_or("").to_string();
         let when = clock_label(ex.at as i64, tokens::local_offset());
         let key = |what: &str| SharedString::from(format!("ex-{what}-{id}"));
+        // the lines get their wrap width on their own node. Without one they
+        // were measured at one width and painted at another: text ran past
+        // the card, or stood one letter to a line (see `brief_tldr`)
+        let doc = |text: &str| {
+            div()
+                .w_full()
+                .max_w(px(660.))
+                .min_w(px(0.))
+                .child(md_doc(text))
+        };
         let mut body = div().w_full().flex().flex_col().gap_2().min_w(px(0.));
         if !ex.title.is_empty() {
             body = body.child(
@@ -14122,9 +14132,9 @@ impl Storm {
                 .flex_col()
                 .gap_1()
                 .min_w(px(0.))
-                .child(md_doc(&text));
+                .child(doc(&text));
             if let Some(c) = &x.code {
-                sec = sec.child(md_doc(&format!("```{}\n{}\n```", c.lang, c.source)));
+                sec = sec.child(doc(&format!("```{}\n{}\n```", c.lang, c.source)));
                 if !c.file.is_empty() {
                     let (path, line) = split_file_line(&c.file);
                     sec = sec.child(
@@ -14146,15 +14156,17 @@ impl Storm {
             body = body.child(sec);
         }
         if !ex.tldr.is_empty() {
-            body = body.child(md_doc(&format!("**tl;dr:** {}", ex.tldr)));
+            body = body.child(doc(&format!("**tl;dr:** {}", ex.tldr)));
         }
-        let action = |what: &str, label: &'static str| {
+        let action = |what: &str, label: SharedString| {
             div()
                 .id(key(what))
                 .px_1p5()
                 .py(px(1.))
                 .rounded_md()
                 .cursor_pointer()
+                .flex_shrink_0()
+                .whitespace_nowrap()
                 .text_size(px(11.))
                 .border_1()
                 .border_color(rgb(BORDER))
@@ -14171,13 +14183,13 @@ impl Storm {
             .items_center()
             .gap_1p5()
             .pt_1()
-            .child(action("slack", "Copy as Slack").on_click(cx.listener(
+            .child(action("slack", "Copy as Slack".into()).on_click(cx.listener(
                 move |this, _e, _w, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(slack.clone()));
                     this.show_flash("Copied for Slack", cx);
                 },
             )))
-            .child(action("md", "Copy as markdown").on_click(cx.listener(
+            .child(action("md", "Copy as markdown".into()).on_click(cx.listener(
                 move |this, _e, _w, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(md.clone()));
                     this.show_flash("Copied as markdown", cx);
@@ -14187,9 +14199,9 @@ impl Storm {
                 action(
                     "again",
                     if picking {
-                        "Re-explain as… ▴"
+                        "Re-explain as… ▴".into()
                     } else {
-                        "Re-explain as… ▾"
+                        "Re-explain as… ▾".into()
                     },
                 )
                 .on_click(cx.listener(move |this, _e, _w, cx| {
@@ -14203,8 +14215,7 @@ impl Storm {
         let asking = self.explain_q_for.as_ref().map(|x| x.id.as_str()) == Some(id.as_str());
         let ex_q = ex.clone();
         let actions = actions.child(
-            action("ask", "Ask…")
-                .child(format!(" {first}"))
+            action("ask", format!("Ask {first}…").into())
                 .tooltip(tip("Ask a follow-up question. The answer comes in this voice."))
                 .on_click(cx.listener(move |this, _e, _w, cx| {
                     this.explain_q_for = match this.explain_q_for.as_ref().map(|x| &x.id)
@@ -14248,13 +14259,13 @@ impl Storm {
                     true => x.text.clone(),
                     false => format!("**{}:** {}", x.label, x.text),
                 };
-                a = a.child(md_doc(&text));
+                a = a.child(doc(&text));
                 if let Some(c) = &x.code {
-                    a = a.child(md_doc(&format!("```{}\n{}\n```", c.lang, c.source)));
+                    a = a.child(doc(&format!("```{}\n{}\n```", c.lang, c.source)));
                 }
             }
             if !r.tldr.is_empty() {
-                a = a.child(md_doc(&format!("**tl;dr:** {}", r.tldr)));
+                a = a.child(doc(&format!("**tl;dr:** {}", r.tldr)));
             }
             thread = thread.child(a);
         }
