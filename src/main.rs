@@ -644,9 +644,14 @@ mod explain_tests {
     fn the_voices_file_lists_its_headings() {
         let v = parse_voices(DEFAULT_VOICES);
         assert_eq!(v[0], ("slack-teammate".into(), "Slack teammate".into()));
-        assert!(v.iter().any(|(s, n)| s == "lee-robinson" && n == "Lee Robinson"));
+        assert!(v
+            .iter()
+            .any(|(s, n)| s == "lee-robinson" && n == "Lee Robinson"));
         assert_eq!(v.len(), 7);
-        assert_eq!(parse_voices("## pirate\nArr."), [("pirate".into(), "pirate".into())]);
+        assert_eq!(
+            parse_voices("## pirate\nArr."),
+            [("pirate".into(), "pirate".into())]
+        );
     }
 
     #[test]
@@ -663,7 +668,10 @@ mod explain_tests {
         assert!(b.contains("$TIDE_RPC/explain"), "{b}");
         assert!(b.contains("{\"pr\":6462,"), "{b}");
         let spec = brief_spec(7);
-        assert!(spec.contains("\"explain\":{\"voice\":\"lee-robinson\""), "{spec}");
+        assert!(
+            spec.contains("\"explain\":{\"voice\":\"lee-robinson\""),
+            "{spec}"
+        );
     }
 }
 

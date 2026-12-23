@@ -2,9 +2,9 @@ use gpui::{
     actions, div, fill, font, point, prelude::*, px, relative, rgb, rgba, size, App, Bounds,
     ClipboardItem, Context, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
-    KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, ScrollWheelEvent, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
-    Window,
+    KeyDownEvent, LayoutId, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, ScrollWheelEvent, ShapedLine, SharedString, Style,
+    TextRun, UTF16Selection, Window,
 };
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -292,6 +292,9 @@ pub struct Editor {
     hover: Option<(String, f32, f32)>, // (text, x, y)
     hover_gen: u64,
     link: Option<Range<usize>>, // token shown as a cmd-clickable link
+    /// Where the pointer last was over the text, so pressing ⌘ without
+    /// moving the mouse can still show what a click would open.
+    last_mouse: Option<Point<Pixels>>,
 
     // in-file search (cmd+f)
     search_open: bool,
@@ -318,6 +321,7 @@ impl Editor {
             hover: None,
             hover_gen: 0,
             link: None,
+            last_mouse: None,
             search_open: false,
             search_focus: cx.focus_handle(),
             search_query: Field::default(),
@@ -1694,6 +1698,95 @@ impl Editor {
 
     /// If `offset` sits inside a quoted relative import path, resolve it (with
     /// the ESM `.js`→`.ts` rewrite) and open it in a tab. Returns true on a hit.
+    /// The file an imported name at `offset` comes from, and the name. Only
+    /// relative imports: a package name needs node's resolution.
+    fn import_symbol_at(&self, offset: usize) -> Option<(Range<usize>, PathBuf, String)> {
+        let r = self.word_at(offset);
+        if r.is_empty() {
+            return None;
+        }
+        let name = self.content[r.clone()].to_string();
+        if matches!(
+            name.as_str(),
+            "import" | "export" | "from" | "type" | "as" | "default" | "typeof"
+        ) || !name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
+        {
+            return None;
+        }
+        let (row, _) = self.offset_to_pos(offset);
+        let lines: Vec<&str> = self.content.split('\n').collect();
+        let spec = import_spec_for(&lines, row)?;
+        if !(spec.starts_with("./") || spec.starts_with("../")) {
+            return None;
+        }
+        let dir = self.path.as_deref().and_then(Path::parent)?;
+        Some((r, resolve_import(dir, &spec)?, name))
+    }
+
+    /// Open the file an imported name comes from, at its declaration.
+    fn open_import_symbol_at(&mut self, offset: usize, cx: &mut Context<Self>) -> bool {
+        let Some((_, path, name)) = self.import_symbol_at(offset) else {
+            return false;
+        };
+        let (line, col) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|src| decl_pos(&src, &name))
+            .unwrap_or((1, 1));
+        cx.emit(OpenLocation { path, line, col });
+        true
+    }
+
+    /// What a ⌘-click at `offset` would follow, as the span to underline: a
+    /// relative import path that resolves to a file, else the symbol under
+    /// the pointer when a language server can look it up.
+    fn link_at(&self, offset: usize) -> Option<Range<usize>> {
+        if let Some(r) = self.string_range_at(offset) {
+            let spec = &self.content[r.clone()];
+            let dir = self.path.as_deref().and_then(Path::parent);
+            if (spec.starts_with("./") || spec.starts_with("../"))
+                && dir.and_then(|d| resolve_import(d, spec)).is_some()
+            {
+                return Some(r);
+            }
+        }
+        if let Some((r, _, _)) = self.import_symbol_at(offset) {
+            return Some(r);
+        }
+        if self.lsp.is_none() || self.uri.is_empty() {
+            return None;
+        }
+        let r = self.word_at(offset);
+        (!r.is_empty()).then_some(r)
+    }
+
+    /// Show or clear the ⌘ link for the pointer at `pos`.
+    fn update_link(&mut self, pos: Option<Point<Pixels>>, cmd: bool, cx: &mut Context<Self>) {
+        let new_link = match (cmd, pos) {
+            (true, Some(pos)) => self
+                .last_bounds
+                .filter(|b| f32::from(pos.x - b.left()) >= f32::from(self.last_gutter_width))
+                .and_then(|_| self.offset_at(pos))
+                .and_then(|off| self.link_at(off)),
+            _ => None,
+        };
+        if new_link != self.link {
+            self.link = new_link;
+            cx.notify();
+        }
+    }
+
+    fn on_modifiers_changed(
+        &mut self,
+        ev: &ModifiersChangedEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_link(self.last_mouse, ev.modifiers.platform, cx);
+    }
+
     fn open_path_at(&mut self, offset: usize, cx: &mut Context<Self>) -> bool {
         let Some(spec) = self.string_literal_at(offset) else {
             return false;
@@ -1719,6 +1812,12 @@ impl Editor {
     /// The contents of the quote-delimited string spanning `offset` on its line,
     /// or None if the offset isn't inside one.
     fn string_literal_at(&self, offset: usize) -> Option<String> {
+        let r = self.string_range_at(offset)?;
+        Some(self.content[r].to_string())
+    }
+
+    /// Where the string spanning `offset` sits in the buffer, quotes left out.
+    fn string_range_at(&self, offset: usize) -> Option<Range<usize>> {
         let starts = self.line_starts();
         let row = match starts.binary_search(&offset) {
             Ok(r) => r,
@@ -1739,7 +1838,7 @@ impl Editor {
                 if let Some(rel_end) = line[i + 1..].find(c as char) {
                     let (cs, ce) = (i + 1, i + 1 + rel_end);
                     if local >= cs && local <= ce {
-                        return Some(line[cs..ce].to_string());
+                        return Some(line_start + cs..line_start + ce);
                     }
                     i = ce + 1;
                     continue;
@@ -2575,6 +2674,90 @@ fn file_mtime(path: &Path) -> Option<SystemTime> {
 /// writes `.js` in import paths that actually point at `.ts` sources, so we try
 /// the TS siblings first, then the literal path, then extensionless + index
 /// resolution. Returns the first candidate that exists.
+/// The `from "…"` of the import or re-export statement that line `row` is
+/// part of, for statements that run over several lines too. `None` when the
+/// line is not inside one.
+fn import_spec_for(lines: &[&str], row: usize) -> Option<String> {
+    let opens = |l: &str| {
+        let t = l.trim_start();
+        t.starts_with("import ") || t.starts_with("import{") || t.starts_with("export ")
+    };
+    let mut start = None;
+    for k in (row.saturating_sub(40)..=row).rev() {
+        let l = lines.get(k)?;
+        if k < row && l.trim_end().ends_with(';') {
+            break;
+        }
+        if opens(l) {
+            start = Some(k);
+            break;
+        }
+    }
+    let start = start?;
+    for l in lines.iter().skip(start).take(40) {
+        if let Some(i) = l.find("from ") {
+            let rest = l[i + 5..].trim_start();
+            let q = rest.chars().next()?;
+            if q == '"' || q == '\'' {
+                let end = rest[1..].find(q)?;
+                return Some(rest[1..1 + end].to_string());
+            }
+        }
+        if l.trim_end().ends_with(';') {
+            break;
+        }
+    }
+    None
+}
+
+/// Where `name` is declared in `src`, as a 1-based line and column. An
+/// exported declaration wins over a local one of the same name.
+fn decl_pos(src: &str, name: &str) -> Option<(usize, usize)> {
+    const KW: [&str; 11] = [
+        "function",
+        "function*",
+        "async function",
+        "const",
+        "let",
+        "var",
+        "class",
+        "interface",
+        "type",
+        "enum",
+        "namespace",
+    ];
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let find = |line: &str| -> Option<usize> {
+        for kw in KW {
+            let pat = format!("{kw} {name}");
+            let mut from = 0;
+            while let Some(i) = line[from..].find(&pat) {
+                let at = from + i;
+                let before_ok = line[..at].chars().next_back().is_none_or(|c| !ident(c));
+                let after = line[at + pat.len()..].chars().next();
+                if before_ok && after.is_none_or(|c| !ident(c)) {
+                    return Some(at + kw.len() + 1);
+                }
+                from = at + pat.len();
+            }
+        }
+        None
+    };
+    let lines: Vec<&str> = src.lines().collect();
+    let pos = |i: usize, byte: usize| (i + 1, lines[i][..byte].chars().count() + 1);
+    for exported in [true, false] {
+        for (i, l) in lines.iter().enumerate() {
+            if exported != l.trim_start().starts_with("export") {
+                continue;
+            }
+            if let Some(b) = find(l) {
+                return Some(pos(i, b));
+            }
+        }
+    }
+    None
+}
+
 fn resolve_import(dir: &Path, spec: &str) -> Option<PathBuf> {
     let base = dir.join(spec);
     let mut cands: Vec<PathBuf> = Vec::new();
@@ -2750,6 +2933,10 @@ impl Editor {
             self.gutter_hover = over;
             cx.notify();
         }
+        // before the language-server checks below: an import path is a link
+        // whether or not a server is running
+        self.last_mouse = Some(ev.position);
+        self.update_link(Some(ev.position), ev.modifiers.platform, cx);
         let Some(b) = self.last_bounds else { return };
         let Some(lsp) = self.lsp.clone() else { return };
         if self.uri.is_empty() {
@@ -2766,24 +2953,6 @@ impl Editor {
             return;
         };
         let (row, col) = self.offset_to_pos(offset);
-
-        // cmd held → show the hovered identifier as a clickable link
-        {
-            let new_link = if ev.modifiers.platform {
-                let r = self.word_at(offset);
-                if r.is_empty() {
-                    None
-                } else {
-                    Some(r)
-                }
-            } else {
-                None
-            };
-            if new_link != self.link {
-                self.link = new_link;
-                cx.notify();
-            }
-        }
 
         // popup coords are relative to the editor div (anchored at the pointer's row)
         let vi = self.voffset(offset);
@@ -2888,7 +3057,7 @@ impl Editor {
 
         // cmd+click → follow an import path, else go to definition at the symbol
         if event.modifiers.platform {
-            if self.open_path_at(offset, cx) {
+            if self.open_path_at(offset, cx) || self.open_import_symbol_at(offset, cx) {
                 return;
             }
             let (r, c) = self.offset_to_pos(offset);
@@ -3028,6 +3197,7 @@ impl Render for Editor {
             .on_action(cx.listener(Self::act_move_line_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
             .child(EditorElement {
                 editor: cx.entity(),
@@ -3379,6 +3549,29 @@ fn kind_icon(kind: u8) -> &'static str {
         14 => "K",    // keyword
         21 => "k",    // constant
         _ => "·",
+    }
+}
+
+#[cfg(test)]
+mod import_link_tests {
+    use super::*;
+
+    #[test]
+    fn an_import_says_where_it_comes_from() {
+        let src = "import { a } from \"./a.js\";\nimport {\n    B,\n    type C\n} from '../b.js';\nconst x = 1;";
+        let lines: Vec<&str> = src.split('\n').collect();
+        assert_eq!(import_spec_for(&lines, 0).as_deref(), Some("./a.js"));
+        assert_eq!(import_spec_for(&lines, 2).as_deref(), Some("../b.js"));
+        assert_eq!(import_spec_for(&lines, 3).as_deref(), Some("../b.js"));
+        assert_eq!(import_spec_for(&lines, 5), None);
+    }
+
+    #[test]
+    fn a_name_is_found_where_it_is_declared() {
+        let src = "const getDb = 1;\n\nexport async function getDb(x) {}\nexport class Other {}";
+        assert_eq!(decl_pos(src, "getDb"), Some((3, 23)));
+        assert_eq!(decl_pos(src, "Other"), Some((4, 14)));
+        assert_eq!(decl_pos("export const getDbX = 1;", "getDb"), None);
     }
 }
 
