@@ -4885,7 +4885,11 @@ fn handoff_tail(msgs: &[AgentMsg]) -> Option<String> {
 /// now, on the step where the chip turns amber rather than under it: what the
 /// reset is for is the tail above 400k, and asking earlier than that was
 /// cutting conversations that still had somewhere to go.
-const FRESH_AT: u64 = 400_000;
+///
+/// On 12-23 it moved to 800k, and the next message no longer starts a new
+/// session by itself. Long loops go to subagents now (248014b), which cut the
+/// cost per turn, and the window is 1M: the line only says the end is near.
+const FRESH_AT: u64 = 800_000;
 
 /// How a context size reads: quiet while a session is cheap to carry, amber
 /// once every turn is paying for a few hundred thousand tokens of history, red
@@ -34555,16 +34559,9 @@ impl Storm {
                 self.acp_state = Some(AgentState::Done);
                 self.agent_cur = None;
                 self.agent_cur_thought = None;
-                // nothing queued behind it and nothing in the context worth
-                // keeping: the next question starts somewhere cheap. Not when
-                // you have said "stay in this one", and not with messages
-                // still waiting, since they were typed for this conversation
-                if self.agent_queue.is_empty()
-                    && !self.fresh_hint_off
-                    && self.agent_context.is_some_and(|c| c >= FRESH_AT)
-                {
-                    self.fresh_pending = true;
-                }
+                // a big context no longer starts the next question in a new
+                // session by itself: the line above the box says so, and
+                // "New session" is one click
                 self.agent_next_queued();
             }
             Error(e) => {
@@ -52777,10 +52774,8 @@ fn print_spend(span: TokenSpan) {
         "",
         "  ctx/req is the middle turn of the group, not the average: a mean is pulled",
         "  up by the heavy turns until it describes none of them. `worst` is the",
-        "  biggest single turn, and `over` counts the turns past 400k, where TIDE",
-        "  starts the next question in a session of its own. A row with turns over",
-        "  that line and nothing in the `over` column of `by what sent it` under",
-        "  \"job\" is a send that never got the offer.",
+        "  biggest single turn, and `over` counts the turns past 800k, where TIDE",
+        "  says the 1M window is close and offers a new session.",
         "",
         "  `long` counts the turns of 50 requests or more in the main session. They",
         "  are few and cost the most, so they are what subagents are for. `sub` is",
