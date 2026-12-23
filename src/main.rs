@@ -13979,7 +13979,7 @@ impl Storm {
         };
         let when = clock_label(ex.at as i64, tokens::local_offset());
         let key = |what: &str| SharedString::from(format!("ex-{what}-{id}"));
-        let mut body = div().flex().flex_col().gap_2().min_w(px(0.));
+        let mut body = div().w_full().flex().flex_col().gap_2().min_w(px(0.));
         if !ex.title.is_empty() {
             body = body.child(
                 div()
@@ -13995,6 +13995,7 @@ impl Storm {
                 false => format!("**{}:** {}", x.label, x.text),
             };
             let mut sec = div()
+                .w_full()
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -14131,7 +14132,7 @@ impl Storm {
             )
             .child(
                 div()
-                    .flex_grow(1.0)
+                    .flex_1()
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
@@ -45561,6 +45562,7 @@ impl Storm {
                 deck = deck.child(
                     div()
                         .flex_shrink_0()
+                        .w_full()
                         .max_w(px(760.))
                         .pb(px(28.))
                         .flex()
