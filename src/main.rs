@@ -14214,22 +14214,6 @@ impl Storm {
             );
         let asking = self.explain_q_for.as_ref().map(|x| x.id.as_str()) == Some(id.as_str());
         let ex_q = ex.clone();
-        let actions = actions.child(
-            action("ask", format!("Ask {first}…").into())
-                .tooltip(tip("Ask a follow-up question. The answer comes in this voice."))
-                .on_click(cx.listener(move |this, _e, _w, cx| {
-                    this.explain_q_for = match this.explain_q_for.as_ref().map(|x| &x.id)
-                        == Some(&ex_q.id)
-                    {
-                        true => None,
-                        false => {
-                            this.explain_q_focus_pending = true;
-                            Some(ex_q.clone())
-                        }
-                    };
-                    cx.notify();
-                })),
-        );
         // the questions asked under this card, each with its answer, or with a
         // line saying the answer is on its way
         let mut thread = div().w_full().flex().flex_col().gap_2().min_w(px(0.));
@@ -14295,8 +14279,10 @@ impl Storm {
                     ),
             );
         }
-        let input = asking.then(|| {
-            let empty = self.explain_q.is_empty();
+        // always there, under every card: one box is shared, and it belongs
+        // to the card it was last clicked in
+        let input = {
+            let empty = !asking || self.explain_q.is_empty();
             div()
                 .id(key("ask-box"))
                 .w_full()
@@ -14306,14 +14292,21 @@ impl Storm {
                 .rounded_md()
                 .bg(rgb(BG))
                 .border_1()
-                .border_color(rgb(ACCENT))
+                .border_color(rgb(if asking { ACCENT } else { BORDER }))
                 .text_size(px(13.))
                 .text_color(rgb(TEXT))
-                .track_focus(&self.explain_q_focus)
+                .when(asking, |d| d.track_focus(&self.explain_q_focus))
                 .on_key_down(cx.listener(Self::explain_q_key))
                 .relative()
-                .child(input_sink(self.explain_q_focus.clone(), cx.entity()))
-                .on_click(cx.listener(|this, _e, _w, cx| {
+                .when(asking, |d| {
+                    d.child(input_sink(self.explain_q_focus.clone(), cx.entity()))
+                })
+                .on_click(cx.listener(move |this, _e, _w, cx| {
+                    // a box in another card starts empty
+                    if this.explain_q_for.as_ref().map(|x| &x.id) != Some(&ex_q.id) {
+                        this.explain_q.clear();
+                        this.explain_q_for = Some(ex_q.clone());
+                    }
                     this.explain_q_focus_pending = true;
                     cx.notify();
                 }))
@@ -14327,7 +14320,7 @@ impl Storm {
                         .render(self.caret(), SELECTION)
                         .into_any_element()
                 })
-        });
+        };
         let picker = picking.then(|| {
             let mut list = div().flex().flex_row().flex_wrap().gap_1().pt_1();
             for (slug, name) in load_voices() {
@@ -14416,7 +14409,7 @@ impl Storm {
                     .when(asked, |d| d.child(thread))
                     .child(actions)
                     .children(picker)
-                    .children(input),
+                    .child(input),
             )
             .into_any_element()
     }
