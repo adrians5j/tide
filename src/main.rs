@@ -35352,7 +35352,11 @@ impl Storm {
          changes side by side, such as the states of a screen or before and \
          after. Draw that one light: background `#f6f7f9`, panels `#ffffff` \
          with a `#e3e5e8` border, titles `#1f2328`, notes `#6b7280`. It is \
-         made to be shared, and it reads better light.\n\
+         made to be shared, and it reads better light. Make it big enough to \
+         read the UI in it: a page 2400px wide, at most two panels in a row, \
+         and each screenshot in it at least 1100px wide. Crop a screenshot to \
+         the part that changed rather than shrinking a whole page. With many \
+         items, add rows; never make the panels smaller to fit.\n\
          Write the drawing as an HTML page or an SVG in $TIDE_TMP, render it, \
          and screenshot that:\n\
          \x20 agent-browser viewport 1200 760\n\
@@ -55698,6 +55702,7 @@ mod briefing_tests {
         assert!(b.contains("`+`, `-` and `|`"), "no ascii art either");
         assert!(b.contains("Draw it dark"), "the theme");
         assert!(b.contains("A changelog image is the one exception"), "changelog boards are light");
+        assert!(b.contains("never make the panels smaller"), "changelog boards stay readable");
         assert!(b.contains("`#18191a`"), "the background it is read on");
         assert!(
             b.contains("agent-browser screenshot \"$TIDE_TMP/diagram.png\""),
