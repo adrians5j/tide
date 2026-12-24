@@ -14099,7 +14099,13 @@ impl Storm {
     /// An explanation as a Slack message: the avatar, the name with "style
     /// of" beside it so nobody takes it for a quote, the sections, the tl;dr,
     /// and the three things you do with one.
-    fn explain_card(&self, ex: &rpc::Explain, cx: &mut Context<Self>) -> AnyElement {
+    /// `card_w` is the width the card is drawn at. Its text is given an exact
+    /// width from it: a text node with only a maximum was measured at one
+    /// width and painted at another, so the card reserved less height than
+    /// it drew and whatever came next was laid over its bottom.
+    fn explain_card(&self, ex: &rpc::Explain, card_w: f32, cx: &mut Context<Self>) -> AnyElement {
+        // the card's padding, border, avatar and the gap beside it
+        let text_w = (card_w - 74.0).max(160.0);
         let id = ex.id.clone();
         let author = explain_author(ex);
         let first = author.split_whitespace().next().unwrap_or("").to_string();
@@ -14110,10 +14116,9 @@ impl Storm {
         // the card, or stood one letter to a line (see `brief_tldr`)
         let doc = |text: &str| {
             div()
-                .w_full()
-                .max_w(px(660.))
+                .w(px(text_w))
                 .min_w(px(0.))
-                .child(md_doc(text))
+                .child(md_doc_w(text, text_w))
         };
         let mut body = div().w_full().flex().flex_col().gap_2().min_w(px(0.));
         if !ex.title.is_empty() {
@@ -14353,7 +14358,7 @@ impl Storm {
             list
         });
         div()
-            .w_full()
+            .w(px(card_w))
             .min_w(px(0.))
             .flex()
             .flex_row()
@@ -14496,7 +14501,8 @@ impl Storm {
         let ex = self.explains.iter().find(|x| x.id == id)?.clone();
         let w = (self.win_width - 80.).clamp(320., 760.);
         let left = ((self.win_width - w) / 2.0).max(0.);
-        let card = self.explain_card(&ex, cx);
+        // the body's own padding comes off the overlay's width
+        let card = self.explain_card(&ex, w - 26.0, cx);
         Some(
             div()
                 .absolute()
@@ -39272,7 +39278,7 @@ impl Storm {
                 return div()
                     .px_3()
                     .py_1()
-                    .child(this.explain_card(&ex, cx))
+                    .child(this.explain_card(&ex, (this.term_width - 50.0).max(240.0), cx))
                     .into_any_element();
             }
             if let AgentMsg::Summary { title, text } = m {
@@ -45819,6 +45825,11 @@ impl Storm {
             }
             // the same change as a teammate would tell it, before the slides
             if let Some(ex) = brief.explain.clone() {
+                // the slides' measured width, up to the card's own 760
+                let card_w = match self.brief_w {
+                    w if w > 200.0 => w.min(760.0),
+                    _ => 760.0,
+                };
                 deck = deck.child(
                     div()
                         .flex_shrink_0()
@@ -45834,7 +45845,7 @@ impl Storm {
                                 .text_color(rgb(LINE_NUMBER))
                                 .child("AS A TEAMMATE WOULD TELL IT"),
                         )
-                        .child(self.explain_card(&ex, cx)),
+                        .child(self.explain_card(&ex, card_w, cx)),
                 );
             }
             for (ix, slide) in brief.slides.iter().enumerate() {
