@@ -243,6 +243,13 @@ fn model_config(result: &Value) -> Option<(Vec<(String, String)>, String)> {
             .and_then(|n| n.as_str())
             .unwrap_or(&id)
             .to_string();
+        // "Default (recommended)" says nothing about which model it is; the
+        // adapter puts that in the description
+        let desc = o.get("description").and_then(|d| d.as_str()).unwrap_or("");
+        let name = match id == "default" && !desc.is_empty() {
+            true => format!("Default \u{b7} {desc}"),
+            false => name,
+        };
         Some((id, name))
     };
     let mut list = Vec::new();
