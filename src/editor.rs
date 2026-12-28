@@ -1719,7 +1719,7 @@ impl Editor {
         let (row, _) = self.offset_to_pos(offset);
         let lines: Vec<&str> = self.content.split('\n').collect();
         let spec = import_spec_for(&lines, row)?;
-        if !(spec.starts_with("./") || spec.starts_with("../")) {
+        if !is_local_spec(&spec) {
             return None;
         }
         let dir = self.path.as_deref().and_then(Path::parent)?;
@@ -1746,8 +1746,7 @@ impl Editor {
         if let Some(r) = self.string_range_at(offset) {
             let spec = &self.content[r.clone()];
             let dir = self.path.as_deref().and_then(Path::parent);
-            if (spec.starts_with("./") || spec.starts_with("../"))
-                && dir.and_then(|d| resolve_import(d, spec)).is_some()
+            if is_local_spec(spec) && dir.and_then(|d| resolve_import(d, spec)).is_some()
             {
                 return Some(r);
             }
@@ -1791,8 +1790,9 @@ impl Editor {
         let Some(spec) = self.string_literal_at(offset) else {
             return false;
         };
-        // only relative specifiers; bare package imports need node resolution
-        if !(spec.starts_with("./") || spec.starts_with("../")) {
+        // relative specifiers and `~/`; bare package imports need node
+        // resolution
+        if !is_local_spec(&spec) {
             return false;
         }
         let Some(dir) = self.path.as_deref().and_then(Path::parent) else {
@@ -2758,8 +2758,25 @@ fn decl_pos(src: &str, name: &str) -> Option<(usize, usize)> {
     None
 }
 
+/// An import that names a file in this repo rather than a package: a
+/// relative path, or `~/`, which Webiny packages map to their own `src/`.
+fn is_local_spec(spec: &str) -> bool {
+    spec.starts_with("./") || spec.starts_with("../") || spec.starts_with("~/")
+}
+
+/// `~/a/b` is `<package>/src/a/b`, where the package is the nearest folder
+/// above `dir` with a `package.json`. That is the `"~/*": ["./src/*"]` path
+/// every Webiny package's tsconfig sets.
+fn tilde_base(dir: &Path, rest: &str) -> Option<PathBuf> {
+    let pkg = dir.ancestors().find(|d| d.join("package.json").is_file())?;
+    Some(pkg.join("src").join(rest))
+}
+
 fn resolve_import(dir: &Path, spec: &str) -> Option<PathBuf> {
-    let base = dir.join(spec);
+    let base = match spec.strip_prefix("~/") {
+        Some(rest) => tilde_base(dir, rest)?,
+        None => dir.join(spec),
+    };
     let mut cands: Vec<PathBuf> = Vec::new();
     let mut push = |v: PathBuf| {
         if !cands.contains(&v) {
@@ -3555,6 +3572,23 @@ fn kind_icon(kind: u8) -> &'static str {
 #[cfg(test)]
 mod import_link_tests {
     use super::*;
+
+    #[test]
+    fn a_tilde_import_is_the_package_src() {
+        let root = std::env::temp_dir().join(format!("tide-tilde-{}", std::process::id()));
+        let deep = root.join("src/features/wcp");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::create_dir_all(root.join("src/utils")).unwrap();
+        std::fs::write(root.join("package.json"), "{}").unwrap();
+        std::fs::write(root.join("src/utils/getDb.ts"), "").unwrap();
+        assert_eq!(
+            resolve_import(&deep, "~/utils/getDb.js"),
+            Some(root.join("src/utils/getDb.ts"))
+        );
+        assert!(is_local_spec("~/utils"));
+        assert!(!is_local_spec("@webiny/api"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn an_import_says_where_it_comes_from() {
