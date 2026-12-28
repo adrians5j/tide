@@ -10656,6 +10656,13 @@ fn slide_files_from(d: Option<&rpc::BriefDiagram>) -> Vec<(String, usize)> {
     out
 }
 
+/// What comes before slide one, in both readings of a brief: the short of it,
+/// then the teammate's card. Each is one child of the deck and one card of
+/// the presentation, so a position means the same thing in both.
+fn brief_lead_of(b: &Brief) -> usize {
+    usize::from(!b.tldr.is_empty()) + usize::from(b.explain.is_some())
+}
+
 fn brief_from(b: rpc::Brief) -> Brief {
     // the brief's card needs an id that stays the same across restarts, so the
     // answers to questions asked under it find it again
@@ -12708,7 +12715,9 @@ impl Storm {
             card_thread: gpui::ScrollHandle::new(),
             pkg_names: HashMap::new(),
             brief_scroll: gpui::ScrollHandle::new(),
-            brief_present: false,
+            // a brief opens as a deck of cards, one at a time; `p` or the
+            // Deck button goes back to the scrolling page
+            brief_present: true,
             brief_pos: 0,
             brief_stage: gpui::ScrollHandle::new(),
             reading: None,
@@ -37782,12 +37791,10 @@ impl Storm {
     /// The deck's first child is the TL;DR when there is one, so the slide at
     /// the top of the view is one row further down than its own number.
     fn brief_lead(&self) -> usize {
-        usize::from(
-            self.tabs
-                .get(self.active)
-                .and_then(|t| t.brief.as_ref())
-                .is_some_and(|b| !b.tldr.is_empty()),
-        )
+        self.tabs
+            .get(self.active)
+            .and_then(|t| t.brief.as_ref())
+            .map_or(0, brief_lead_of)
     }
 
     /// Switch between the scrolling deck and one card at a time.
@@ -45945,14 +45952,34 @@ impl Storm {
     /// it, so the gutter the deck needs for a number and a checkbox is room
     /// the prose gets instead.
     fn brief_stage_view(&self, brief: &Brief, pr: u64, cx: &mut Context<Self>) -> AnyElement {
-        let lead = usize::from(!brief.tldr.is_empty());
+        let lead = brief_lead_of(brief);
         let n = brief.slides.len();
         let pos = self.brief_pos.min((lead + n).saturating_sub(1));
         // the TL;DR opens the presentation the way it opens the deck. A
         // reading that starts on slide one skips the part written to be read
         // when you only read one part.
         if pos < lead {
-            return self.brief_stage_wrap(pos, self.brief_stage_tldr(&brief.tldr, cx));
+            let tldr_first = !brief.tldr.is_empty();
+            if pos == 0 && tldr_first {
+                return self.brief_stage_wrap(pos, self.brief_stage_tldr(&brief.tldr, cx));
+            }
+            // then the same change as a teammate would tell it
+            if let Some(ex) = brief.explain.as_ref() {
+                let card = div()
+                    .flex()
+                    .flex_col()
+                    .gap_5()
+                    .max_w(px(860.))
+                    .child(
+                        div()
+                            .text_size(px(30.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(TEXT))
+                            .child("As a teammate would tell it"),
+                    )
+                    .child(self.explain_card(ex, 760.0, cx));
+                return self.brief_stage_wrap(pos, card);
+            }
         }
         let ix = pos - lead;
         let Some(slide) = brief.slides.get(ix) else {
@@ -46063,14 +46090,15 @@ impl Storm {
     fn brief_progress(&self, brief: &Brief) -> Div {
         let n = brief.slides.len();
         if self.brief_present && n > 0 {
-            let lead = usize::from(!brief.tldr.is_empty());
+            let lead = brief_lead_of(brief);
             let total = lead + n;
             let pos = self.brief_pos.min(total - 1);
             return Self::brief_bar(
                 (pos + 1) * 100 / total,
                 match pos >= lead {
                     true => format!("{:02} / {:02}", pos + 1 - lead, n),
-                    false => "the short of it".to_string(),
+                    false if pos == 0 && !brief.tldr.is_empty() => "the short of it".to_string(),
+                    false => "as a teammate would tell it".to_string(),
                 },
                 match brief.slides.get((pos + 1).saturating_sub(lead)) {
                     Some(s) if pos + 1 < total => format!("next  \u{b7}  {}", s.title),
@@ -46079,8 +46107,9 @@ impl Storm {
             );
         }
         // the TL;DR is the deck's first child but not its first slide, so the
-        // counter would read 02 while slide one is on screen
-        let lead = usize::from(!brief.tldr.is_empty());
+        // counter would read 02 while slide one is on screen. The teammate's
+        // card is a child before the slides too
+        let lead = brief_lead_of(brief);
         let at = self
             .brief_scroll
             .top_item()
