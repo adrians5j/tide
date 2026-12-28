@@ -1792,6 +1792,49 @@ fn waiting_on(msgs: &[AgentMsg], busy: bool) -> Option<(&str, u64)> {
         .max_by_key(|(_, secs)| *secs)
 }
 
+/// A background command the agent started and is still waiting on, by its
+/// first line. A turn can end with one running ("I'll be notified when it
+/// ends"), and the workspace then read as done while a benchmark ran.
+///
+/// A command whose output file ends in `[exited with code N]` is over. One
+/// with no file known counts only in the last turn, and none counts after
+/// `WAIT_STALE`, so a wait nothing ends does not sit there all day.
+fn bg_wait(msgs: &[AgentMsg], busy: bool) -> Option<String> {
+    if busy {
+        return None;
+    }
+    let last_user = msgs
+        .iter()
+        .rposition(|m| matches!(m, AgentMsg::User { .. }))
+        .unwrap_or(0);
+    msgs.iter().enumerate().rev().find_map(|(i, m)| match m {
+        AgentMsg::Tool {
+            title, started, sub, ..
+        } if sub.bg_cmd && started.elapsed().as_secs() < WAIT_STALE => {
+            let running = match &sub.bg_out {
+                Some(p) => !bg_exited(Path::new(p)),
+                None => i > last_user,
+            };
+            running.then(|| cmd_head(title))
+        }
+        _ => None,
+    })
+}
+
+/// Whether a background command's output file says it is over.
+fn bg_exited(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else {
+        // no file: it was cleaned up, which only happens after the end
+        return true;
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let _ = f.seek(SeekFrom::Start(len.saturating_sub(200)));
+    let mut tail = String::new();
+    let _ = f.read_to_string(&mut tail);
+    tail.contains("[exited with code")
+}
+
 /// The first line of a command, short enough to sit in a tooltip beside the
 /// state it explains.
 fn cmd_head(cmd: &str) -> String {
@@ -15312,15 +15355,20 @@ impl Storm {
             // adapter is a child process and it can die without saying so.
             // What it is waiting on rides along, so the dot's tooltip says
             // "waiting on npm run test · 6m" rather than only "working"
-            .chain(
-                self.acp_live()
-                    .map(|s| (s, waiting_note(&self.agent_msgs, self.agent_busy))),
-            )
-            .chain(
-                self.convs
-                    .iter()
-                    .filter_map(|c| conv_live(c).map(|s| (s, waiting_note(&c.msgs, c.busy)))),
-            )
+            // a turn that ended with a background command still running is
+            // waiting on it, not done
+            .chain(self.acp_live().map(|s| {
+                match (s, bg_wait(&self.agent_msgs, self.agent_busy)) {
+                    (AgentState::Done, Some(cmd)) => (AgentState::Waiting, cmd),
+                    _ => (s, waiting_note(&self.agent_msgs, self.agent_busy)),
+                }
+            }))
+            .chain(self.convs.iter().filter_map(|c| {
+                conv_live(c).map(|s| match (s, bg_wait(&c.msgs, c.busy)) {
+                    (AgentState::Done, Some(cmd)) => (AgentState::Waiting, cmd),
+                    _ => (s, waiting_note(&c.msgs, c.busy)),
+                })
+            }))
             // and what was reported about the workspace rather than about a
             // pane of it
             .chain(

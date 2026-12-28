@@ -104,6 +104,12 @@ pub struct Sub {
     /// only place its progress and its end show up. The call itself comes
     /// back at once, with "Async agent launched" and this path.
     pub bg: Option<String>,
+    /// A command sent to the background (`run_in_background`, or a Monitor).
+    /// The turn can end while it runs, and the agent is woken when it exits.
+    pub bg_cmd: bool,
+    /// Where that command's output goes, read off the call's result. Its last
+    /// line says `[exited with code N]` once the command is over.
+    pub bg_out: Option<String>,
 }
 
 impl Sub {
@@ -123,6 +129,10 @@ impl Sub {
         if more.bg.is_some() {
             self.bg = more.bg.clone();
         }
+        self.bg_cmd |= more.bg_cmd;
+        if more.bg_out.is_some() {
+            self.bg_out = more.bg_out.clone();
+        }
     }
 }
 
@@ -141,13 +151,24 @@ fn sub_of(update: &Value) -> Sub {
             .and_then(|s| s.as_str()),
         Some("Agent" | "Task")
     ) || kind.is_some();
-    let bg = tool_text(update).and_then(|t| background_log(&t));
+    let result = tool_text(update);
+    let bg = result.as_deref().and_then(background_log);
+    let bg_cmd = input
+        .and_then(|v| v.get("run_in_background"))
+        .and_then(|b| b.as_bool())
+        .unwrap_or(false)
+        || matches!(
+            meta.and_then(|m| m.get("toolName")).and_then(|s| s.as_str()),
+            Some("Monitor")
+        );
     Sub {
         agent: agent || bg.is_some(),
         parent: text(meta, "parentToolUseId"),
         model: if agent { text(input, "model") } else { None },
         kind,
         bg,
+        bg_cmd,
+        bg_out: result.as_deref().and_then(background_out),
     }
 }
 
@@ -162,6 +183,21 @@ fn background_log(result: &str) -> Option<String> {
         .find_map(|l| l.trim().strip_prefix("output_file:"))
         .map(|p| p.trim().to_string())
         .filter(|p| !p.is_empty())
+}
+
+/// The output file a background command writes, from the notice its call
+/// returns: "… Output is being written to: <path>". The wording around it
+/// changes between versions; the path is the first word after that phrase.
+pub fn background_out(result: &str) -> Option<String> {
+    let low = result.to_lowercase();
+    let at = low.find("output is being written to")?;
+    let rest = &result[at + "output is being written to".len()..];
+    let path = rest
+        .trim_start_matches([':', ' '])
+        .split_whitespace()
+        .next()?
+        .trim_end_matches(['.', ',']);
+    path.starts_with('/').then(|| path.to_string())
 }
 
 /// Whether an update came from inside a subagent rather than the main agent.
@@ -1264,5 +1300,22 @@ mod sub_tests {
         s.merge(&Sub::default());
         assert!(s.agent);
         assert_eq!(s.model.as_deref(), Some("haiku"));
+    }
+
+    #[test]
+    fn a_background_command_is_seen_with_its_output_file() {
+        let u = json!({
+            "rawInput": {"command": "./poll.sh", "run_in_background": true},
+            "content": [{"type": "content", "content": {"type": "text", "text":
+                "Command running in background with ID: b1. Output is being written to: /tmp/t/tasks/b1.output"}}]
+        });
+        let s = sub_of(&u);
+        assert!(s.bg_cmd);
+        assert_eq!(s.bg_out.as_deref(), Some("/tmp/t/tasks/b1.output"));
+        assert_eq!(
+            background_out("It was moved to the background. Output is being written to: /x/y.output. You will be told."),
+            Some("/x/y.output".to_string())
+        );
+        assert!(!sub_of(&json!({"rawInput": {"command": "ls"}})).bg_cmd);
     }
 }
