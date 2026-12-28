@@ -46064,8 +46064,8 @@ impl Storm {
             body = body.child(self.brief_files(ix, &slide.files, cx));
         }
         body = body
-            .children(self.brief_thread(pr, ix, cx))
-            .child(self.brief_ask_row(ix, cx));
+            .children(self.brief_thread(pr, ix, 0., cx))
+            .child(self.brief_ask_row(ix, 0., cx));
         if ix + 1 == n {
             body = body.child(self.brief_end(cx));
         }
@@ -46407,8 +46407,8 @@ impl Storm {
             .when_some(slide.dia.clone().filter(|_| !folded), |d, dia| {
                 d.child(div().pl(px(40.)).child(self.brief_diagram(ix, &dia, cx)))
             })
-            .children((!folded).then(|| self.brief_thread(pr, ix, cx)).flatten())
-            .when(!folded, |d| d.child(self.brief_ask_row(ix, cx)));
+            .children((!folded).then(|| self.brief_thread(pr, ix, 40., cx)).flatten())
+            .when(!folded, |d| d.child(self.brief_ask_row(ix, 40., cx)));
 
         // not seen yet: laid out, and drawn at nothing. The padding it will
         // animate away is already spent here, so the reveal moves the words
@@ -46523,7 +46523,7 @@ impl Storm {
     /// a `flex_shrink_0` chip is measured at the row's full width and painted
     /// at what is left of it, so it came out a line short and the answer was
     /// drawn over its last line.
-    fn brief_thread(&self, pr: u64, ix: usize, cx: &mut Context<Self>) -> Option<Div> {
+    fn brief_thread(&self, pr: u64, ix: usize, indent: f32, cx: &mut Context<Self>) -> Option<Div> {
         let thread = self.slide_asks.get(&(pr, ix))?;
         if thread.turns.is_empty() {
             return None;
@@ -46645,15 +46645,18 @@ impl Storm {
         // slides under it, and narrow on a short one, which wrapped a question
         // into a column a third of the width. Zero until a slide has been
         // painted once, and the cap carries that one frame.
+        // The deck draws its prose from the slide's left edge, with no gutter,
+        // and 760 wide, so `indent` and the cap follow the mode.
+        let cap = brief_cap(indent);
         let box_w = match self.brief_w {
-            w if w > 60. => (w - 40.).min(680.),
+            w if w > 60. => (w - indent).min(cap),
             _ => 0.,
         };
         Some(
-            div().pl(px(40.)).child(
+            div().pl(px(indent)).child(
                 div()
                     .when(box_w > 0., |d| d.w(px(box_w)))
-                    .max_w(px(680.))
+                    .max_w(px(cap))
                     .min_w(px(0.))
                     .pl_3()
                     .py_2()
@@ -46671,13 +46674,14 @@ impl Storm {
     /// Asking under the slide, rather than scrolling to the agent pane and
     /// describing which slide you meant. The box is quiet until it is the one
     /// in use: a deck with an outlined input under every slide reads as a form.
-    fn brief_ask_row(&self, ix: usize, cx: &mut Context<Self>) -> Div {
+    fn brief_ask_row(&self, ix: usize, indent: f32, cx: &mut Context<Self>) -> Div {
         let here = self.brief_ask_at == Some(ix);
         // 40 is the indent, 680 the cap the prose uses, 14 the box's own
         // padding and border. Zero until a slide has been painted once, and
         // the box falls back to being sized by the layout for that one frame.
+        let cap = brief_cap(indent);
         let ask_w = match self.brief_w {
-            w if w > 60. => (w - 40.).min(680.) - 14.,
+            w if w > 60. => (w - indent).min(cap) - 14.,
             _ => 0.,
         };
         // the caret is only real when the box has the keyboard, so a box left
@@ -46784,7 +46788,7 @@ impl Storm {
                 // shape the slide's own prose is drawn in, two nodes above.
                 .child(
                     div()
-                        .min_h(px(44.))
+                        .min_h(px(56.))
                         .min_w(px(0.))
                         // the wrap width, said outright. Left to the layout it
                         // came out at a character a line; `brief_w` is the
@@ -46815,6 +46819,9 @@ impl Storm {
                         div()
                             .flex_grow(1.0)
                             .min_w(px(0.))
+                            // as tall as the open box, so it reads as a place
+                            // to write a few lines, not a one-line field
+                            .min_h(px(56.))
                             .truncate()
                             .text_color(rgb(LINE_NUMBER))
                             .child("Ask about this slide…  ⌘↩"),
@@ -46830,8 +46837,8 @@ impl Storm {
         // which the field never saw, so it was measured against nothing and
         // broke after every character.
         div()
-            .pl(px(40.))
-            .child(div().max_w(px(680.)).min_w(px(0.)).child(box_))
+            .pl(px(indent))
+            .child(div().max_w(px(cap)).min_w(px(0.)).child(box_))
     }
 
     /// The files a slide is about, as a row of links under its prose. A brief
@@ -58631,4 +58638,10 @@ mod switcher_grid_tests {
         // a selection that isn't in the grid lands on the first row
         assert_eq!(switcher_move(&cols, 99, 0, 1), 0);
     }
+}
+
+/// The width cap of the column under a slide: 760 in the deck, which has no
+/// gutter, and 680 in the list, which indents its prose by 40.
+fn brief_cap(indent: f32) -> f32 {
+    if indent > 0. { 680. } else { 760. }
 }
