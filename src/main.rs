@@ -6212,6 +6212,17 @@ fn explain_author(ex: &rpc::Explain) -> String {
     }
 }
 
+/// What the "Review what slowed the agents down" command asks for. A plan
+/// to read, not work to start: nothing goes to GitHub, and nothing changes
+/// until you pick.
+const FRICTION_REVIEW: &str = "Read the todo list and take the lines in the \
+`friction` group. Group the ones that are the same problem. For each group \
+say what it is, how often it was hit (count the \"hit again\" lines), what \
+it cost, and the smallest fix: a script, a doc, a test, or a line in TIDE's \
+briefing. Put the ones that cost the most first. Mark a fix as risky when it \
+touches product code. Don't change anything, and nothing goes to GitHub: no \
+issue, no branch, no PR. I pick which ones to fix.";
+
 /// What every explain request ends with: where to post and which voice.
 fn explain_ask(what: &str, voice: &str) -> String {
     format!(
@@ -8412,6 +8423,7 @@ enum Cmd {
     ExplainPr,
     ExplainFile,
     ExplainSelection,
+    ReviewFriction,
     WipCommit,
     WipPush,
     OpenPr,
@@ -8514,6 +8526,7 @@ const PALETTE: &[(Cmd, &str, &str, &str)] = &[
     (Cmd::ExplainPr, "Explain this PR", IC_AGENT, ""),
     (Cmd::ExplainFile, "Explain this file", IC_AGENT, ""),
     (Cmd::ExplainSelection, "Explain selection", IC_AGENT, ""),
+    (Cmd::ReviewFriction, "Review what slowed the agents down", IC_AGENT, ""),
     (Cmd::PhoneLink, "Copy the Phone Link", IC_BROWSER, ""),
     (
         Cmd::PhoneLinkIp,
@@ -20734,6 +20747,16 @@ impl Storm {
             Cmd::ExplainPr => self.explain_pr(None, cx),
             Cmd::ExplainFile => self.explain_file(false, cx),
             Cmd::ExplainSelection => self.explain_file(true, cx),
+            Cmd::ReviewFriction => {
+                self.agent_open = true;
+                self.job_next = Some("Review friction".to_string());
+                self.send_agent_prompt_by(
+                    FRICTION_REVIEW.to_string(),
+                    Some("Review what slowed the agents down".to_string()),
+                    Sender::You,
+                    cx,
+                );
+            }
             Cmd::AgentBriefing => {
                 self.agent_open = true;
                 self.agent_brief_text = self.tide_briefing();
@@ -35144,6 +35167,19 @@ impl Storm {
          is: name it in your answer when you file something or finish \
          it (\"it is on the list as drop-the-wcp-shim\") and TIDE makes \
          it a link to that line.\n\n\
+         When you finish a task, say what slowed you down, but only if \
+         something really cost you time: a flaky test, a broken script, a \
+         stale doc, a missing tool, a step in this briefing that was wrong or \
+         unclear. At most two per task, the worst ones. Most tasks have none, \
+         and then you file nothing. Put each on the todo list, never on \
+         GitHub: no issue, no PR, no comment. Read the list first. If the \
+         same thing is already there in the `friction` group, edit that line \
+         by its `id` and add a dated \"hit again\" line to its `details`. \
+         Otherwise file it with `\"category\":\"chore\"` and \
+         `\"group\":\"friction\"`. `text` names the problem in one line; \
+         `details` says what happened, how to reproduce it and what it cost \
+         you, in minutes or in retries. Don't fix it now. Say in one line of \
+         your answer that you filed it.\n\n\
          \"Insert this into content planner\", \"put these posts in the \
          planner\", \"schedule these\" — the posts go to the local bridge on \
          port 47400, not into a file and not into your answer. One event per \
@@ -55712,6 +55748,8 @@ mod briefing_tests {
         assert!(b.contains("`+`, `-` and `|`"), "no ascii art either");
         assert!(b.contains("Draw it dark"), "the theme");
         assert!(b.contains("A changelog image is the one exception"), "changelog boards are light");
+        assert!(b.contains("never on GitHub"), "friction stays off GitHub");
+        assert!(b.contains("\"group\":\"friction\""), "friction has its own group");
         assert!(b.contains("never make the panels smaller"), "changelog boards stay readable");
         assert!(b.contains("`#18191a`"), "the background it is read on");
         assert!(
