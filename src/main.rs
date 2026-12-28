@@ -6870,6 +6870,55 @@ fn stop_before_after(old: &str, new: &str, line: usize, end: usize, cap: usize) 
     out
 }
 
+/// Both files whole, paired the way `stop_before_after` pairs the stop's own
+/// lines, and the index of the first row at or past `line` on the new side.
+fn stop_full_rows(old: &str, new: &str, line: usize) -> (Vec<StopRow>, usize) {
+    let side = |no: Option<usize>, text: Option<String>| {
+        no.zip(text).map(|(no, text)| StopSide {
+            no,
+            text,
+            runs: Vec::new(),
+        })
+    };
+    let mut out = Vec::new();
+    let mut first = None;
+    let mut last_right = 0usize;
+    for r in diff::compute(old, new) {
+        let at = r.right_no.unwrap_or(last_right + 1);
+        if let Some(n) = r.right_no {
+            last_right = n;
+        }
+        if first.is_none() && at >= line {
+            first = Some(out.len());
+        }
+        out.push(StopRow {
+            left: side(r.left_no, r.left),
+            right: side(r.right_no, r.right),
+        });
+    }
+    let first = first.unwrap_or(out.len().saturating_sub(1));
+    (out, first)
+}
+
+/// Where each row of one side starts, and the total, in pixels. Wrapped, a
+/// row is as many lines as its text needs at `text_w`; that is an estimate,
+/// close enough to place the rows nobody is looking at.
+fn stop_row_tops(rows: &[StopRow], left: bool, wrap: bool, char_w: f32, text_w: f32) -> Vec<f32> {
+    let mut tops = Vec::with_capacity(rows.len() + 1);
+    let mut y = 0.0;
+    for r in rows {
+        tops.push(y);
+        let side = if left { &r.left } else { &r.right };
+        let lines = match (wrap, side) {
+            (true, Some(s)) => (s.text.chars().count() as f32 * char_w / text_w).ceil().max(1.0),
+            _ => 1.0,
+        };
+        y += lines * STOP_DIFF_ROW;
+    }
+    tops.push(y);
+    tops
+}
+
 /// Which halves of a before/after block carry a line the other one doesn't.
 /// A stop that only adds lines leaves the left side showing context, and the
 /// context is already on the right, so there is nothing over there to read.
@@ -6900,6 +6949,8 @@ fn stop_diff_side(
     handle: &ScrollHandle,
     id: &'static str,
     wrap: bool,
+    tops: &[f32],
+    view_h: f32,
 ) -> impl IntoElement {
     let mut area = div()
         .id(id)
@@ -6914,7 +6965,17 @@ fn stop_diff_side(
         .font_family("Menlo")
         .text_size(px(STOP_DIFF_FONT))
         .line_height(px(STOP_DIFF_ROW));
-    for row in rows {
+    // A whole file is thousands of rows, and the card is drawn every frame:
+    // only the rows within a screen of the view are built, and a spacer
+    // above and below stands in for the rest, so the scrollbar still
+    // measures the file.
+    let n = rows.len();
+    let top = -f32::from(handle.offset().y);
+    let (lo, hi) = (top - view_h, top + 2.0 * view_h);
+    let first = tops[..n].partition_point(|&y| y < lo).saturating_sub(1);
+    let last = tops[..n].partition_point(|&y| y < hi).max(first);
+    area = area.child(div().flex_shrink_0().h(px(tops[first])));
+    for row in &rows[first..last] {
         let side = if left { &row.left } else { &row.right };
         // a row where both sides carry the same text is one nothing happened
         // to: it draws plain, and only the halves that moved are tinted
@@ -6976,6 +7037,7 @@ fn stop_diff_side(
         }
         area = area.child(line);
     }
+    area = area.child(div().flex_shrink_0().h(px(tops[n] - tops[last])));
     div()
         .relative()
         .h_full()
@@ -12003,6 +12065,14 @@ struct Storm {
     /// frame, since it costs two `git show`s.
     stop_diff_key: Option<(PathBuf, usize, usize, String)>,
     stop_diff: Vec<StopRow>,
+    /// The whole file, both sides, paired the same way, and the row the stop
+    /// starts on. The block draws this and scrolls to that row, so the lines
+    /// around the change are a scroll away rather than a trip to ⌘D.
+    stop_full: std::rc::Rc<Vec<StopRow>>,
+    stop_full_at: usize,
+    /// Set when the block has new rows or new wrapping, and cleared once the
+    /// render has scrolled both sides to the stop.
+    stop_scroll_pending: bool,
     /// Each side of the block scrolls on its own, both ways: a stop can be
     /// twenty lines, and a line of real code is wider than half a card.
     stop_diff_left: gpui::ScrollHandle,
@@ -12753,6 +12823,9 @@ impl Storm {
             stop_asks: stop_asks_at_open,
             stop_diff_key: None,
             stop_diff: Vec::new(),
+            stop_full: std::rc::Rc::new(Vec::new()),
+            stop_full_at: 0,
+            stop_scroll_pending: false,
             stop_diff_left: gpui::ScrollHandle::new(),
             stop_diff_right: gpui::ScrollHandle::new(),
             card_thread: gpui::ScrollHandle::new(),
@@ -32618,6 +32691,18 @@ impl Storm {
             .min(rows_h * STOP_DIFF_ROW + 4.0)
             .max(STOP_DIFF_MIN_H)
             + grow_diff;
+        // the whole file, laid out per side, and scrolled to the stop the
+        // first frame it is drawn: three rows of what comes before it, so
+        // the change doesn't open flush against the top edge
+        let full = self.stop_full.clone();
+        let tops_l = stop_row_tops(&full, true, wrap, char_w, text_w);
+        let tops_r = stop_row_tops(&full, false, wrap, char_w, text_w);
+        if self.stop_scroll_pending && !full.is_empty() {
+            self.stop_scroll_pending = false;
+            let at = self.stop_full_at.saturating_sub(3).min(full.len());
+            self.stop_diff_left.set_offset(gpui::point(px(0.), px(-tops_l[at])));
+            self.stop_diff_right.set_offset(gpui::point(px(0.), px(-tops_r[at])));
+        }
         let w = self.walk.as_ref()?;
         let stop = w.stops.get(w.at)?;
         // the same count the panel keeps: an appendix numbers within itself
@@ -32942,6 +33027,8 @@ impl Storm {
                                          each, and you scroll sideways"))
                                     .on_click(cx.listener(|this, _e, _w, cx| {
                                         this.stop_wrap = !this.stop_wrap;
+                                        // the rows above the stop change height
+                                        this.stop_scroll_pending = true;
                                         cx.notify();
                                     })),
                             )
@@ -33161,8 +33248,7 @@ impl Storm {
                 // is the half that is gone from the screen
                 .when(!changed.is_empty(), |d| {
                     let widest = |pick: fn(&StopRow) -> &Option<StopSide>| {
-                        changed
-                            .iter()
+                        full.iter()
                             .map(|r| {
                                 pick(r)
                                     .as_ref()
@@ -33201,12 +33287,14 @@ impl Storm {
                             // of them isn't
                             .when(!only_right, |d| {
                                 d.child(stop_diff_side(
-                                    &changed,
+                                    &full,
                                     true,
                                     col(widest(|r| &r.left)),
                                     &left_h,
                                     "card-diff-left",
                                     wrap,
+                                    &tops_l,
+                                    diff_h,
                                 ))
                             })
                             .when(!one_side, |d| {
@@ -33214,12 +33302,14 @@ impl Storm {
                             })
                             .when(!only_left, |d| {
                                 d.child(stop_diff_side(
-                                    &changed,
+                                    &full,
                                     false,
                                     col(widest(|r| &r.right)),
                                     &right_h,
                                     "card-diff-right",
                                     wrap,
+                                    &tops_r,
+                                    diff_h,
                                 ))
                             }),
                     )
@@ -33714,6 +33804,7 @@ impl Storm {
         let Some(stop) = self.walk.as_ref().and_then(|w| w.stops.get(w.at)).cloned() else {
             self.stop_diff_key = None;
             self.stop_diff.clear();
+            self.stop_full = std::rc::Rc::new(Vec::new());
             return;
         };
         let (line, end) = (stop.line, stop.end.max(stop.line));
@@ -33746,7 +33837,13 @@ impl Storm {
         // tabs widened before the diff and the highlighter see the file, so
         // the runs, the text and the grid all count the same characters
         let (old, new) = (old.replace('\t', "    "), new.replace('\t', "    "));
-        let mut rows = stop_before_after(&old, &new, line, end, STOP_DIFF_LINES);
+        let rows = stop_before_after(&old, &new, line, end, STOP_DIFF_LINES);
+        // the snippet decides whether there is a block at all and how tall it
+        // opens; the whole file is what it holds
+        let (mut full, at) = match rows.is_empty() {
+            true => (Vec::new(), 0),
+            false => stop_full_rows(&old, &new, line),
+        };
         // the card draws the lines the way the editor behind it would, so the
         // colours come from the same highlighter, off whichever side of the
         // change the line actually belongs to
@@ -33760,12 +33857,15 @@ impl Storm {
                     }
                 }
             };
-            for r in &mut rows {
+            for r in &mut full {
                 paint(&mut r.left, &was);
                 paint(&mut r.right, &now);
             }
         }
         self.stop_diff = rows;
+        self.stop_full = std::rc::Rc::new(full);
+        self.stop_full_at = at;
+        self.stop_scroll_pending = true;
     }
 
     fn stop_thread(&self, stop: &Stop) -> Option<&ReviewComment> {
@@ -58637,6 +58737,23 @@ mod switcher_grid_tests {
         assert_eq!(switcher_move(&one, 0, 1, 0), 0);
         // a selection that isn't in the grid lands on the first row
         assert_eq!(switcher_move(&cols, 99, 0, 1), 0);
+    }
+
+    #[test]
+    fn a_stop_block_holds_the_whole_file_and_starts_at_the_stop() {
+        let old = "a\nb\nc\nd\ne\n";
+        let new = "a\nb\nC\nd\ne\nf\n";
+        let (rows, at) = stop_full_rows(old, new, 3);
+        // every line of both files is in there, not only the stop's
+        assert!(rows.iter().any(|r| r.right.as_ref().is_some_and(|s| s.text == "a")));
+        assert!(rows.iter().any(|r| r.right.as_ref().is_some_and(|s| s.text == "f")));
+        assert!(rows.iter().any(|r| r.left.as_ref().is_some_and(|s| s.text == "c")));
+        // and the block opens on the changed line
+        let r = &rows[at];
+        assert!(r.right.as_ref().is_some_and(|s| s.no == 3) || r.left.as_ref().is_some_and(|s| s.text == "c"));
+        let tops = stop_row_tops(&rows, false, false, 7.0, 100.0);
+        assert_eq!(tops.len(), rows.len() + 1);
+        assert_eq!(tops[rows.len()], rows.len() as f32 * STOP_DIFF_ROW);
     }
 }
 
