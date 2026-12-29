@@ -35818,8 +35818,10 @@ impl Storm {
                             .text_color(rgb(SEL_TEXT))
                             .child(q),
                     )
-                    .child(chip("ans-yes", "Yes", true))
-                    .child(chip("ans-no", "No", false)),
+                    // No first and Yes last, the way a dialog orders them:
+                    // the button that goes ahead sits at the far edge
+                    .child(chip("ans-no", "No", false))
+                    .child(chip("ans-yes", "Yes", true)),
             ),
         )
     }
