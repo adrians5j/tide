@@ -181,9 +181,10 @@ pub struct Explain {
     /// when the agent sends none.
     pub id: String,
     pub pr: Option<u64>,
-    /// The style's slug, as in the voices file. `slack-teammate` by default.
+    /// The style's slug. Always `slack-teammate` now; older cards may carry
+    /// another, and TIDE draws them all the same.
     pub voice: String,
-    /// The name on the message. Always drawn with "style of" beside it.
+    /// The name the agent signed with. TIDE signs every card "Slack teammate".
     pub author: String,
     pub title: String,
     pub sections: Vec<ExplainSection>,

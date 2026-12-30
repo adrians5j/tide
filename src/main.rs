@@ -641,17 +641,18 @@ mod explain_tests {
     use super::*;
 
     #[test]
-    fn the_voices_file_lists_its_headings() {
-        let v = parse_voices(DEFAULT_VOICES);
-        assert_eq!(v[0], ("slack-teammate".into(), "Slack teammate".into()));
-        assert!(v
-            .iter()
-            .any(|(s, n)| s == "lee-robinson" && n == "Lee Robinson"));
-        assert_eq!(v.len(), 7);
-        assert_eq!(
-            parse_voices("## pirate\nArr."),
-            [("pirate".into(), "pirate".into())]
-        );
+    fn every_explanation_is_the_slack_teammate() {
+        let ex = rpc::Explain {
+            author: "Lee Robinson".into(),
+            ..Default::default()
+        };
+        // an old card in another voice is signed the same way
+        assert_eq!(explain_author(&ex), "Slack teammate");
+        assert_eq!(initials_of(&explain_author(&ex)), "ST");
+        let b = Storm::tide_briefing_body();
+        assert!(!b.contains("voices.md"));
+        assert!(!b.contains("Lee Robinson"));
+        assert!(explain_ask("#1").contains("Slack"));
     }
 
     #[test]
@@ -669,7 +670,7 @@ mod explain_tests {
         assert!(b.contains("{\"pr\":6462,"), "{b}");
         let spec = brief_spec(7);
         assert!(
-            spec.contains("\"explain\":{\"voice\":\"lee-robinson\""),
+            spec.contains("\"explain\":{\"voice\":\"slack-teammate\"") && spec.contains("teammate on Slack"),
             "{spec}"
         );
     }
@@ -6158,77 +6159,16 @@ fn save_explains(root: &Path, list: &[rpc::Explain]) {
     }
 }
 
-/// The voices an explanation can be written in. A file of its own, so a new
-/// one is a few lines of text rather than a rebuild. The agent reads it too.
-fn voices_path() -> Option<PathBuf> {
-    let home = std::env::var("HOME").ok()?;
-    Some(PathBuf::from(home).join(".config/tide/voices.md"))
-}
+/// The one voice every explanation is written in, said in full in each
+/// prompt that asks for one, so the agent needs no file to find it.
+const EXPLAIN_STYLE: &str = "a senior developer writing to a teammate on \
+Slack: casual, short lines. Start with the bug the user sees. One concrete \
+example, one code snippet, one thing to watch, then the tl;dr";
 
-const DEFAULT_VOICES: &str = "# Voices for Explain
+/// The name every card is signed with.
+const EXPLAIN_NAME: &str = "Slack teammate";
 
-Each `## slug: Name` heading is one voice. The text under it is the style guide
-the agent reads before it writes. Add a voice by adding a heading. A voice is a
-style, never an impersonation: no made-up quotes, and never \"X wrote this\".
-
-## slack-teammate: Slack teammate
-Casual, short lines. Start with the bug the user sees. One concrete example, one
-code snippet, one thing to watch, then the tl;dr.
-
-## lee-robinson: Lee Robinson
-Practical and focused on shipping. Start from what the user sees. Show the
-smallest code that explains the fix. Skip theory. End with a takeaway.
-
-## kent-c-dodds: Kent C. Dodds
-Testing first. Show the test that fails on the old code. Say why it checks
-outcomes rather than implementation details. Cover the edge cases. Mention AHA
-(Avoid Hasty Abstractions) when the change adds an abstraction.
-
-## uncle-bob: Uncle Bob
-Structure first. Name the business rule and ask where it lives. Talk about single
-responsibility, dependency inversion and duplicated policy. End with honest
-pushback.
-
-## dan-abramov: Dan Abramov
-Mental model first. Build the idea step by step from a small example, and say why
-it works.
-
-## julia-evans: Julia Evans
-Curious and plain. Ask the basic question out loud and answer it with a tiny
-example.
-
-## teacher: Teacher
-A concrete example, then the model, then the bug, then the fix, then the general
-lesson.
-";
-
-/// `(slug, name)` for every `## slug: Name` heading.
-fn parse_voices(raw: &str) -> Vec<(String, String)> {
-    raw.lines()
-        .filter_map(|l| l.strip_prefix("## "))
-        .map(|h| match h.split_once(':') {
-            Some((slug, name)) => (slug.trim().to_lowercase(), name.trim().to_string()),
-            None => (h.trim().to_lowercase(), h.trim().to_string()),
-        })
-        .filter(|(slug, _)| !slug.is_empty())
-        .collect()
-}
-
-/// The voices on file, writing the starting set the first time.
-fn load_voices() -> Vec<(String, String)> {
-    let Some(path) = voices_path() else {
-        return parse_voices(DEFAULT_VOICES);
-    };
-    if !path.exists() {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(&path, DEFAULT_VOICES);
-    }
-    parse_voices(&std::fs::read_to_string(&path).unwrap_or_else(|_| DEFAULT_VOICES.into()))
-}
-
-/// "LR" for "Lee Robinson", for the avatar circle.
+/// "ST" for "Slack teammate", for the avatar circle.
 fn initials_of(name: &str) -> String {
     name.split_whitespace()
         .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
@@ -6247,12 +6187,10 @@ fn split_file_line(s: &str) -> (String, usize) {
     }
 }
 
-/// The name a card is signed with: its author, or its voice's slug.
-fn explain_author(ex: &rpc::Explain) -> String {
-    match ex.author.trim() {
-        "" => ex.voice.replace('-', " "),
-        a => a.to_string(),
-    }
+/// Always the Slack teammate. Cards written in other voices before there
+/// was only one are signed the same way, so no name on screen is a person's.
+fn explain_author(_ex: &rpc::Explain) -> String {
+    EXPLAIN_NAME.to_string()
 }
 
 /// What the "Review what slowed the agents down" command asks for. A plan
@@ -6267,10 +6205,9 @@ touches product code. Don't change anything, and nothing goes to GitHub: no \
 issue, no branch, no PR. I pick which ones to fix.";
 
 /// What every explain request ends with: where to post and which voice.
-fn explain_ask(what: &str, voice: &str) -> String {
+fn explain_ask(what: &str) -> String {
     format!(
-        "Explain {what}. Use the `{voice}` voice from ~/.config/tide/voices.md \
-         and post it to `$TIDE_RPC/explain` as your briefing says. Then say in \
+        "Explain {what}, as {EXPLAIN_STYLE}, and post it to `$TIDE_RPC/explain` as your briefing says. Then say in \
          one line that it is up."
     )
 }
@@ -7454,10 +7391,9 @@ fn brief_spec(number: u64) -> String {
          seeing where a box lives is half of what the picture is for. Leave it \
          off boxes that are ideas rather than code.\n\n\
          Put `explain` on the brief as well: the same change told as a short \
-         chat message, in the `lee-robinson` voice from \
-         `~/.config/tide/voices.md`. It is the body `/explain` takes, as your \
+         chat message, written as {EXPLAIN_STYLE}. It is the body `/explain` takes, as your \
          briefing describes it, and TIDE draws it under `tldr`:\n\
-         \x20 \"explain\":{{\"voice\":\"lee-robinson\",\"author\":\"Lee Robinson\",\
+         \x20 \"explain\":{{\"voice\":\"slack-teammate\",\"author\":\"Slack teammate\",\
          \"title\":\"Tasks that die halfway get picked up\",\"sections\":[\
          {{\"label\":\"the bug\",\"text\":\"…\"}},{{\"label\":\"the fix\",\
          \"text\":\"…\",\"code\":{{\"lang\":\"ts\",\"file\":\"path/File.ts:23\",\
@@ -11920,8 +11856,6 @@ struct Storm {
     tab_names: HashMap<String, String>,
     /// Every explanation posted in this workspace, oldest first, kept on disk.
     explains: Vec<rpc::Explain>,
-    /// The card whose "Re-explain as…" list is open, by id.
-    explain_pick: Option<String>,
     /// The card whose "Ask …" box is open, and the box itself.
     explain_q_for: Option<rpc::Explain>,
     explain_q: Field,
@@ -12433,8 +12367,6 @@ impl Storm {
         // tour is read over days and TIDE is restarted inside them, which
         // used to be a reason to put the restart off
         let explains_at_open = load_explains(&root);
-        // written now, so the agent finds the file the first time it looks
-        let _ = load_voices();
         let (tour_at_open, stop_asks_at_open) = match load_tour_rec(&root) {
             Some((rec, asks)) => (Some(rec), asks),
             None => (None, HashMap::new()),
@@ -12761,7 +12693,6 @@ impl Storm {
             agent_title: None,
             tab_names: load_tab_names(),
             explains: explains_at_open,
-            explain_pick: None,
             explain_q_for: None,
             explain_q: Field::default(),
             explain_q_focus: cx.focus_handle(),
@@ -14113,7 +14044,7 @@ impl Storm {
                 "Explain this branch".to_string(),
             ),
         };
-        self.ask_explain(explain_ask(&what, "slack-teammate"), shown, cx);
+        self.ask_explain(explain_ask(&what), shown, cx);
     }
 
     fn explain_file(&mut self, selection: bool, cx: &mut Context<Self>) {
@@ -14137,7 +14068,7 @@ impl Storm {
                 format!("Explain {rel}"),
             ),
         };
-        self.ask_explain(explain_ask(&what, "slack-teammate"), shown, cx);
+        self.ask_explain(explain_ask(&what), shown, cx);
     }
 
     /// Send the question in a card's "Ask …" box. The answer comes back in
@@ -14168,17 +14099,16 @@ impl Storm {
             false => format!("\nWhat I asked before, and the answers:\n{earlier}"),
         };
         let prompt = format!(
-            "You explained{about} to me in the style of {author} (the `{voice}` \
-             voice in ~/.config/tide/voices.md). This is what you wrote:\n\n\
+            "You explained{about} to me as a teammate on Slack. This is what \
+             you wrote:\n\n\
              {body}\n{earlier}\n\
              My follow-up question: {q}\n\n\
-             Answer it as {author} would: their voice, their way of reasoning, \
-             and what they would point at first. Read the code if the answer \
+             Answer it the same way: {EXPLAIN_STYLE}. Read the code if the answer \
              needs it. Keep it short, one to three sections. Post it to \
              `$TIDE_RPC/explain` as your briefing says, with \"reply_to\": \"{id}\", \
-             \"voice\": \"{voice}\", \"author\": \"{author}\", \"title\" set to my \
-             question word for word, and no id. Then say in one line that it is up.",
-            voice = ex.voice,
+             \"voice\": \"slack-teammate\", \"author\": \"{author}\", \"title\" set \
+             to my question word for word, and no id. Then say in one line that it \
+             is up.",
             body = ex.to_markdown(),
             id = ex.id,
         );
@@ -14217,26 +14147,8 @@ impl Storm {
         cx.notify();
     }
 
-    /// The same explanation again, in another voice, as a new card.
-    fn reexplain(&mut self, ex: &rpc::Explain, slug: &str, name: &str, cx: &mut Context<Self>) {
-        let about = match (ex.pr, ex.title.is_empty()) {
-            (Some(n), false) => format!("#{n}, \"{}\"", ex.title),
-            (Some(n), true) => format!("#{n}"),
-            (None, false) => format!("\"{}\"", ex.title),
-            (None, true) => "the last explanation".to_string(),
-        };
-        let prompt = format!(
-            "Explain {about} again, as {name}. Same facts and the same example \
-             user, told in the `{slug}` voice from ~/.config/tide/voices.md. Post \
-             it to `$TIDE_RPC/explain` as a new card, with no id, and say in one \
-             line that it is up."
-        );
-        self.ask_explain(prompt, format!("Explain it again as {name}"), cx);
-    }
-
-    /// An explanation as a Slack message: the avatar, the name with "style
-    /// of" beside it so nobody takes it for a quote, the sections, the tl;dr,
-    /// and the three things you do with one.
+    /// An explanation as a Slack message: the avatar, the name, the
+    /// sections, the tl;dr, and what you do with one.
     /// `card_w` is the width the card is drawn at. Its text is given an exact
     /// width from it: a text node with only a maximum was measured at one
     /// width and painted at another, so the card reserved less height than
@@ -14246,7 +14158,6 @@ impl Storm {
         let text_w = (card_w - 74.0).max(160.0);
         let id = ex.id.clone();
         let author = explain_author(ex);
-        let first = author.split_whitespace().next().unwrap_or("").to_string();
         let when = clock_label(ex.at as i64, tokens::local_offset());
         let key = |what: &str| SharedString::from(format!("ex-{what}-{id}"));
         // the lines get their wrap width on their own node. Without one they
@@ -14322,8 +14233,6 @@ impl Storm {
                 .child(label)
         };
         let (slack, md) = (ex.to_slack(), ex.to_markdown());
-        let picking = self.explain_pick.as_deref() == Some(id.as_str());
-        let pick_id = id.clone();
         let actions = div()
             .flex()
             .flex_row()
@@ -14341,24 +14250,7 @@ impl Storm {
                     cx.write_to_clipboard(ClipboardItem::new_string(md.clone()));
                     this.show_flash("Copied as markdown", cx);
                 },
-            )))
-            .child(
-                action(
-                    "again",
-                    if picking {
-                        "Re-explain as… ▴".into()
-                    } else {
-                        "Re-explain as… ▾".into()
-                    },
-                )
-                .on_click(cx.listener(move |this, _e, _w, cx| {
-                    this.explain_pick = match this.explain_pick.as_deref() == Some(&pick_id) {
-                        true => None,
-                        false => Some(pick_id.clone()),
-                    };
-                    cx.notify();
-                })),
-            );
+            )));
         let asking = self.explain_q_for.as_ref().map(|x| x.id.as_str()) == Some(id.as_str());
         let ex_q = ex.clone();
         // the questions asked under this card, each with its answer, or with a
@@ -14460,7 +14352,7 @@ impl Storm {
                 .child(if empty {
                     div()
                         .text_color(rgb(MUTED))
-                        .child(format!("Ask {first} a question…  ↩"))
+                        .child("Ask a question…  ↩")
                         .into_any_element()
                 } else {
                     self.explain_q
@@ -14468,33 +14360,6 @@ impl Storm {
                         .into_any_element()
                 })
         };
-        let picker = picking.then(|| {
-            let mut list = div().flex().flex_row().flex_wrap().gap_1().pt_1();
-            for (slug, name) in load_voices() {
-                let on = slug == ex.voice;
-                let ex2 = ex.clone();
-                let (s2, n2) = (slug.clone(), name.clone());
-                list = list.child(
-                    div()
-                        .id(SharedString::from(format!("ex-voice-{id}-{slug}")))
-                        .px_1p5()
-                        .py(px(1.))
-                        .rounded_md()
-                        .cursor_pointer()
-                        .text_size(px(11.))
-                        .border_1()
-                        .border_color(rgb(if on { ACCENT } else { BORDER }))
-                        .text_color(rgb(if on { TEXT } else { MUTED }))
-                        .hover(|s| s.bg(rgb(HOVER)).text_color(rgb(TEXT)))
-                        .child(name)
-                        .on_click(cx.listener(move |this, _e, _w, cx| {
-                            this.explain_pick = None;
-                            this.reexplain(&ex2, &s2, &n2, cx);
-                        })),
-                );
-            }
-            list
-        });
         div()
             .w(px(card_w))
             .min_w(px(0.))
@@ -14536,16 +14401,6 @@ impl Storm {
                             .text_size(px(12.))
                             .child(
                                 div()
-                                    .px_1()
-                                    .rounded_sm()
-                                    .border_1()
-                                    .border_color(rgb(BORDER))
-                                    .text_size(px(10.))
-                                    .text_color(rgb(MUTED))
-                                    .child("style of"),
-                            )
-                            .child(
-                                div()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(SEL_TEXT))
                                     .child(author),
@@ -14555,7 +14410,6 @@ impl Storm {
                     .child(body)
                     .when(asked, |d| d.child(thread))
                     .child(actions)
-                    .children(picker)
                     .child(input),
             )
             .into_any_element()
@@ -14591,10 +14445,6 @@ impl Storm {
                     .map(|x| x.text.clone())
                     .unwrap_or_default(),
             };
-            let who = match ex.author.is_empty() {
-                false => ex.author.clone(),
-                true => ex.voice.clone(),
-            };
             let pr = ex.pr.map(|n| format!("#{n}  ·  ")).unwrap_or_default();
             let when = format!(
                 "{} {}",
@@ -14622,7 +14472,7 @@ impl Storm {
                             .text_size(px(10.))
                             .text_color(rgb(MUTED))
                             .truncate()
-                            .child(format!("{pr}style of {who}  ·  {when}")),
+                            .child(format!("{pr}{when}")),
                     )
                     .on_click(cx.listener(move |this, _e, _w, cx| {
                         this.explain_view = Some(id.clone());
@@ -35261,24 +35111,23 @@ impl Storm {
          so name what is being waited on. A wait nothing has confirmed for \
          four hours stops being believed, which is the only thing that clears \
          it by itself.\n\n\
-         \"Explain this\", \"explain #6462\", \"explain it like Lee Robinson\", \
-         \"explain it as a Slack message\": all of these mean one thing. Write a \
+         \"Explain this\", \"explain #6462\", \"explain it as a Slack message\": all of these mean one thing. Write a \
          short message from a senior developer to a teammate and post it to \
          TIDE, which draws it as a chat card:\n\
          \x20 curl -s -X POST \"$TIDE_RPC/explain\" -H \"X-Tide-Token: $TIDE_TOKEN\" \\\n\
          \x20   -d @\"$TIDE_TMP/explain.json\"\n\
          with a body like:\n\
-         \x20 {\"pr\":6462,\"voice\":\"lee-robinson\",\"author\":\"Lee Robinson\",\
+         \x20 {\"pr\":6462,\"voice\":\"slack-teammate\",\"author\":\"Slack teammate\",\
          \"title\":\"Avatar shared across tenants\",\"sections\":[\
          {\"label\":\"the bug\",\"text\":\"Anna is in two tenants. …\"},\
          {\"label\":\"the fix\",\"text\":\"…\",\"code\":{\"lang\":\"ts\",\
          \"file\":\"path/to/File.ts:23\",\"source\":\"…\"}},\
          {\"label\":\"one thing to watch\",\"text\":\"…\"}],\
          \"tldr\":\"Check who else uses a file before you delete it.\"}\n\
-         `voice` is a slug from `~/.config/tide/voices.md`. Read that voice's \
-         section first: it says how the voice writes. Use `slack-teammate` when \
-         I named none. `author` is the voice's name. TIDE marks it as a style, \
-         so never write a quote and never say the person wrote it. Write two to \
+         `voice` and `author` are always as above: \
+         one voice, casual and short, the way a teammate writes on Slack. Start \
+         with the bug the user sees, then one example, one snippet, one thing to \
+         watch, and the tl;dr. Write two to \
          five sections. Each `label` is short and lowercase, and each `text` is \
          markdown. A section has at most one `code`, trimmed to the lines that \
          matter, and its `file` is `path:line`. Always include \"one thing to \
