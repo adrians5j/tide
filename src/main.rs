@@ -14124,6 +14124,9 @@ impl Storm {
 
     /// Keys in a card's "Ask …" box: ↩ sends, esc closes it.
     fn explain_q_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // the card sits in the brief deck too, where space and the arrows
+        // step the slides: what is typed here stays here
+        cx.stop_propagation();
         let ks = &ev.keystroke;
         let empty = self.explain_q.text.trim().is_empty();
         if let Some(text) = Self::dictated_paste(ks, empty, cx) {
@@ -37867,7 +37870,9 @@ impl Storm {
             return;
         }
         match key {
-            "right" | "down" | "space" | "enter" => self.brief_step(1, cx),
+            // not ↩: it is the key that sends what you typed, and a question
+            // sent from under a slide took the slide away with it
+            "right" | "down" | "space" => self.brief_step(1, cx),
             "left" | "up" => self.brief_step(-1, cx),
             "escape" | "p" => self.brief_presenting(false, cx),
             _ => {}
@@ -38203,6 +38208,9 @@ impl Storm {
 
     /// Keys in a slide's question box: ↩ sends, esc closes it.
     fn brief_ask_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // every key typed here is the box's: sending clears it, and the same
+        // keystroke reaching the deck's handler then stepped the slide
+        cx.stop_propagation();
         let ks = &ev.keystroke;
         // a dictated question goes without the ⌘↩, same as the composer
         if let Some(ix) = self.brief_ask_at {
