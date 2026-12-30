@@ -2605,6 +2605,106 @@ fn v_scrollbar(handle: &ScrollHandle) -> impl IntoElement {
     )
 }
 
+/// Whether the two sides of a diff scroll together. One switch for the diff
+/// window and the tour card both, on unless it was turned off, and kept
+/// across restarts as the presence of a file.
+static SYNC_SCROLL: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn sync_scroll_off_path() -> Option<PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    Some(PathBuf::from(home).join(".config/tide/sync-scroll-off"))
+}
+
+fn sync_scroll() -> bool {
+    use std::sync::atomic::Ordering;
+    match SYNC_SCROLL.load(Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => {
+            let off = sync_scroll_off_path().is_some_and(|p| p.exists());
+            SYNC_SCROLL.store(if off { 2 } else { 1 }, Ordering::Relaxed);
+            !off
+        }
+    }
+}
+
+fn set_sync_scroll(on: bool) {
+    SYNC_SCROLL.store(if on { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
+    if let Some(p) = sync_scroll_off_path() {
+        if on {
+            let _ = std::fs::remove_file(p);
+        } else {
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let _ = std::fs::write(p, "");
+        }
+    }
+}
+
+/// Moves the side that did not scroll to where the one that did is. `last`
+/// is where both were after the previous frame, which is how the one that
+/// moved is told apart. The target is clamped here, to the side's own end:
+/// left to the layout, a shorter side stopped short, and the next frame read
+/// that as a scroll of its own and pulled the other side back up.
+fn sync_scroll_pair(
+    l: &ScrollHandle,
+    r: &ScrollHandle,
+    last: &mut (f32, f32),
+    l_to_r: impl Fn(f32) -> f32,
+    r_to_l: impl Fn(f32) -> f32,
+) {
+    let y = |h: &ScrollHandle| -f32::from(h.offset().y);
+    let put = |h: &ScrollHandle, to: f32| {
+        let max = f32::from(h.max_offset().y);
+        let to = if max > 0. { to.clamp(0., max) } else { to.max(0.) };
+        h.set_offset(gpui::point(h.offset().x, px(-to)));
+    };
+    if sync_scroll() {
+        let (ly, ry) = (y(l), y(r));
+        if (ly - last.0).abs() > 0.5 {
+            put(r, l_to_r(ly));
+        } else if (ry - last.1).abs() > 0.5 {
+            put(l, r_to_l(ry));
+        }
+    }
+    *last = (y(l), y(r));
+}
+
+/// A pixel offset on one side of a paired block, as the same row and the
+/// same distance into it on the other. Rows wrap to different heights on
+/// each side, so the same pixel is not the same line.
+fn map_row_y(y: f32, from: &[f32], to: &[f32]) -> f32 {
+    let n = from.len().min(to.len());
+    if n < 2 {
+        return y;
+    }
+    let i = from[..n - 1].partition_point(|&t| t <= y).saturating_sub(1);
+    let into = (y - from[i]).min(to[i + 1] - to[i]).max(0.);
+    to[i] + into
+}
+
+/// The switch, drawn the same in both places it appears.
+fn sync_scroll_chip(id: &'static str, size: f32) -> gpui::Stateful<Div> {
+    let on = sync_scroll();
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .px_1()
+        .rounded_md()
+        .cursor_pointer()
+        .text_size(px(size))
+        .text_color(rgb(if on { TEXT } else { LINE_NUMBER }))
+        .hover(|s| s.bg(rgb(HOVER)))
+        .child(check_box(on))
+        .child("sync scroll")
+        .tooltip(tip("Scroll both sides together. Off, each side scrolls on its own"))
+}
+
 /// A search match: which side, row, and the char range [start, end).
 type DiffMatch = (DiffSide, usize, usize, usize);
 
@@ -12007,6 +12107,8 @@ struct Storm {
     /// Set when the block has new rows or new wrapping, and cleared once the
     /// render has scrolled both sides to the stop.
     stop_scroll_pending: bool,
+    /// Where both sides of the block were after the last frame.
+    stop_sync_last: (f32, f32),
     /// Each side of the block scrolls on its own, both ways: a stop can be
     /// twenty lines, and a line of real code is wider than half a card.
     stop_diff_left: gpui::ScrollHandle,
@@ -12757,6 +12859,7 @@ impl Storm {
             stop_full: std::rc::Rc::new(Vec::new()),
             stop_full_at: 0,
             stop_scroll_pending: false,
+            stop_sync_last: (0., 0.),
             stop_diff_left: gpui::ScrollHandle::new(),
             stop_diff_right: gpui::ScrollHandle::new(),
             card_thread: gpui::ScrollHandle::new(),
@@ -32556,6 +32659,13 @@ impl Storm {
             self.stop_diff_left.set_offset(gpui::point(px(0.), px(-tops_l[at])));
             self.stop_diff_right.set_offset(gpui::point(px(0.), px(-tops_r[at])));
         }
+        sync_scroll_pair(
+            &self.stop_diff_left,
+            &self.stop_diff_right,
+            &mut self.stop_sync_last,
+            |y| map_row_y(y, &tops_l, &tops_r),
+            |y| map_row_y(y, &tops_r, &tops_l),
+        );
         let w = self.walk.as_ref()?;
         let stop = w.stops.get(w.at)?;
         // the same count the panel keeps: an appendix numbers within itself
@@ -32885,6 +32995,14 @@ impl Storm {
                                         cx.notify();
                                     })),
                             )
+                            .when(!one_side, |d| {
+                                d.child(sync_scroll_chip("card-sync", 10.).on_click(
+                                    cx.listener(|_this, _e, _w, cx| {
+                                        set_sync_scroll(!sync_scroll());
+                                        cx.notify();
+                                    }),
+                                ))
+                            })
                         })
                         .child(
                             div()
@@ -33133,6 +33251,9 @@ impl Storm {
                             // quotation of it
                             .bg(rgb(BG))
                             .overflow_hidden()
+                            // a scroll on one side moves the other on the
+                            // next render, so a scroll has to cause one
+                            .on_scroll_wheel(cx.listener(|_this, _e, _w, cx| cx.notify()))
                             .flex()
                             .flex_row()
                             // each side scrolls on its own, the way ⌘D does it:
@@ -50431,6 +50552,8 @@ struct DiffWindow {
     focused: bool,
     left_scroll: ScrollHandle,
     right_scroll: ScrollHandle,
+    /// Where both sides were after the last frame, for `sync_scroll_pair`.
+    sync_last: (f32, f32),
     // set when the file (re)loads → next render scrolls to the first change
     pending_scroll: bool,
     sel: Option<DiffSel>,
@@ -50548,6 +50671,7 @@ impl DiffWindow {
             focused: false,
             left_scroll: ScrollHandle::new(),
             right_scroll: ScrollHandle::new(),
+            sync_last: (0., 0.),
             pending_scroll: true,
             sel: None,
             dragging: false,
@@ -51500,6 +51624,12 @@ impl Render for DiffWindow {
                         }
                     }),
             )
+            .child(sync_scroll_chip("dw-sync", 11.).on_click(cx.listener(
+                |_this, _e, _w, cx| {
+                    set_sync_scroll(!sync_scroll());
+                    cx.notify();
+                },
+            )))
             .child(
                 // the review-comment affordance isn't discoverable otherwise
                 div()
@@ -51623,6 +51753,15 @@ impl Render for DiffWindow {
                 self.right_scroll.set_offset(gpui::point(px(0.), px(y)));
             }
         }
+        // the rows are paired one to one and all 18px, so the same offset is
+        // the same line on both sides
+        sync_scroll_pair(
+            &self.left_scroll,
+            &self.right_scroll,
+            &mut self.sync_last,
+            |y| y,
+            |y| y,
+        );
 
         // two panes with a draggable divider between them (pane_split = left share)
         let split = self.pane_split;
@@ -58596,6 +58735,18 @@ mod switcher_grid_tests {
         assert_eq!(switcher_move(&one, 0, 1, 0), 0);
         // a selection that isn't in the grid lands on the first row
         assert_eq!(switcher_move(&cols, 99, 0, 1), 0);
+    }
+
+    #[test]
+    fn a_scroll_lands_on_the_same_row_on_the_other_side() {
+        // row 1 wraps to two lines on the left and one on the right
+        let l = [0., 18., 54., 72.];
+        let r = [0., 18., 36., 54.];
+        assert_eq!(map_row_y(0., &l, &r), 0.);
+        assert_eq!(map_row_y(54., &l, &r), 36.);
+        // halfway into the tall row is the end of the short one, not past it
+        assert_eq!(map_row_y(40., &l, &r), 36.);
+        assert_eq!(map_row_y(27., &r, &l), 27.);
     }
 
     #[test]
